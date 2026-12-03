@@ -17,6 +17,7 @@ def old_database(folder, schema):
     folder.mkdir()
     raw = sqlite3.connect(folder / "history.db")
     raw.executescript(schema)
+
     raw.execute("INSERT INTO snapshot(started, finished) VALUES (?, ?)", (T, T))
     raw.execute("INSERT INTO site VALUES (1, 'a.dev', '{\"pages\": 1}')")
     raw.execute(
@@ -25,6 +26,7 @@ def old_database(folder, schema):
     raw.execute(
         "INSERT INTO finding VALUES (1, 'title-length', 'info', 'Page', 'a.dev', 'a.dev/', 'f', 'a')"
     )
+
     raw.commit()
     raw.close()
 
@@ -49,6 +51,7 @@ def test_an_older_file_is_migrated_and_keeps_its_rows(tmp_path, schema):
     conn = store.open_db(tmp_path / "data")
     assert conn.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 3
     page = store.pages(conn, 1)[0]
+
     assert (
         page["title"] == "T" and page["html_hash"] is None and page["hreflang"] is None
     )
@@ -60,6 +63,7 @@ def test_an_older_file_is_migrated_and_keeps_its_rows(tmp_path, schema):
         fresh
     )  # the migration and a new file make the same tables
     assert [r[1] for r in conn.execute("PRAGMA table_info(page)")] == [*PAGE_COLS]
+
     conn.close()
     fresh.close()
 
@@ -69,14 +73,17 @@ def test_a_version_2_file_is_read_as_a_migrated_copy_and_stays_unchanged(tmp_pat
     old_database(folder, V2_SCHEMA)
     before = (folder / "history.db").read_bytes()
     conn = store.open_ro(folder)
+
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
     assert store.pages(conn, 1)[0]["hreflang"] is None
     assert store.known_urls(conn) == [] and store.reports(conn) == []
+
     conn.execute(
         "INSERT INTO tracked VALUES ('x.dev')"
     )  # the copy is in memory: no effect on the file
     conn.close()
     assert (folder / "history.db").read_bytes() == before
+
     raw = sqlite3.connect(folder / "history.db")
     assert raw.execute("PRAGMA user_version").fetchone()[0] == 2
     assert NEW_TABLES.isdisjoint(shape(raw))
@@ -115,8 +122,10 @@ def test_the_extra_keys_of_a_finding_round_trip_in_data(tmp_path):
         "under": "google-sitemap-unsubmitted a.dev/s.xml",
         "members": ["a.dev/q"],
     }
+
     store.replace_findings(conn, snap, "a.dev", [plain, rich])
     got = store.get_findings(conn, snap, "a.dev")
+
     assert got[0] == plain and list(got[0]) == list(store.FINDING_KEYS)
     assert "members" not in got[1] and list(got[1])[:6] == list(store.FINDING_KEYS)
     assert {k: v for k, v in got[1].items() if k not in plain} == {
@@ -139,6 +148,7 @@ def test_a_carried_site_keeps_the_extra_keys_of_its_findings(tmp_path):
     store.replace_findings(conn, s1, "a.dev", [f])
     store.finish_snapshot(conn, s1, T)
     s2, _ = store.open_snapshot(conn, "2026-11-02T08:00:00Z")
+
     assert store.carry_site(conn, s2, "a.dev", {"why": "test"}) == s1
     assert store.get_findings(conn, s2, "a.dev") == [f]
     conn.close()
@@ -156,6 +166,7 @@ def test_a_page_row_copies_the_audit_columns_forward(tmp_path):
         hreflang='{"lang": "en", "links": []}',
     )
     store.finish_snapshot(conn, s1, T)
+
     s2, _ = store.open_snapshot(conn, "2026-11-02T08:00:00Z")
     store.set_pages(conn, s2, "a.dev", {"https://a.dev/": ""})
     row = store.pages(conn, s2)[0]
@@ -171,6 +182,7 @@ def test_answers_are_kept_per_url_and_day(tmp_path):
     store.save_answer(conn, "https://a.dev/", "2026-11-01", "sc-domain:a.dev", a1)
     store.save_answer(conn, "https://a.dev/", "2026-11-02", "sc-domain:a.dev", a2)
     store.save_answer(conn, "https://a.dev/b", "2026-11-02", "sc-domain:a.dev", a1)
+
     got = store.answers(
         conn,
         [
@@ -180,9 +192,11 @@ def test_answers_are_kept_per_url_and_day(tmp_path):
         ],
     )
     assert got == {"https://a.dev/": a1, "https://a.dev/b": a1}
+
     store.save_answer(
         conn, "https://a.dev/", "2026-11-02", "sc-domain:a.dev", a1
     )  # replaces that day's
+
     assert store.answers(conn, [("https://a.dev/", "2026-11-02")]) == {
         "https://a.dev/": a1
     }
@@ -200,6 +214,7 @@ def test_answers_asks_for_many_keys_in_few_queries_and_the_later_key_of_a_url_wi
         url = f"https://a.dev/{n}"
         store.save_answer(conn, url, "2026-11-01", "sc-domain:a.dev", {"n": n})
         keys.append((url, "2026-11-01"))
+
     store.save_answer(
         conn, "https://a.dev/0", "2026-11-02", "sc-domain:a.dev", {"n": "later"}
     )
@@ -210,6 +225,7 @@ def test_answers_asks_for_many_keys_in_few_queries_and_the_later_key_of_a_url_wi
         [*keys, ("https://a.dev/x", "2026-11-01"), ("https://a.dev/0", "2026-11-02")],
     )
     conn.set_trace_callback(None)
+
     assert len(queries) == 3  # 12 keys in batches of 4, not a query for each
     assert got == {
         **{f"https://a.dev/{n}": {"n": n} for n in range(1, 10)},
@@ -226,11 +242,14 @@ def test_calls_left_is_the_budget_minus_the_days_calls(tmp_path):
     conn = store.open_db(tmp_path)
     p = "sc-domain:a.dev"
     assert store.calls_left(conn, "2026-11-01", p, 5) == 5
+
     for _ in range(3):
         store.count_inspect_call(conn, "2026-11-01", p)
+
     assert store.calls_left(conn, "2026-11-01", p, 5) == 2
     assert store.calls_left(conn, "2026-11-02", p, 5) == 5
     assert store.calls_left(conn, "2026-11-01", "sc-domain:b.dev", 5) == 5
+
     for _ in range(4):
         store.count_inspect_call(conn, "2026-11-01", p)
     assert store.calls_left(conn, "2026-11-01", p, 5) == 0  # never negative
@@ -245,6 +264,7 @@ def test_note_urls_keeps_the_first_seen_and_the_best_source(tmp_path):
     store.note_urls(conn, p, [("https://a.dev/x", "a.dev", "search", 12)], "2026-11-02")
     store.note_urls(conn, p, [("https://a.dev/x", "a.dev", "link", None)], "2026-11-03")
     (row,) = store.known_urls(conn, p)
+
     assert (row["source"], row["first_seen"], row["last_seen"], row["impressions"]) == (
         "search",
         "2026-11-01",
@@ -252,6 +272,7 @@ def test_note_urls_keeps_the_first_seen_and_the_best_source(tmp_path):
         12,
     )
     assert row["checked"] is None and row["tried"] is None
+
     store.note_urls(conn, p, [("https://a.dev/x", "a.dev", "import", 5)], "2026-11-04")
     assert store.known_urls(conn, p)[0]["source"] == "import"
     assert store.known_urls(conn, p)[0]["impressions"] == 5
@@ -269,6 +290,7 @@ def test_note_urls_ignores_new_urls_at_the_cap_but_updates_old_ones(
     assert [r["url"] for r in store.known_urls(conn, p)] == [
         f"https://a.dev/{n}" for n in range(3)
     ]
+
     store.note_urls(
         conn,
         p,
@@ -280,6 +302,7 @@ def test_note_urls_ignores_new_urls_at_the_cap_but_updates_old_ones(
     )
     got = {r["url"]: r for r in store.known_urls(conn, p)}
     assert len(got) == 3 and got["https://a.dev/1"]["impressions"] == 9
+
     store.note_urls(conn, q, [("https://b.dev/0", "b.dev", "link", None)], "2026-11-02")
     assert len(store.known_urls(conn, q)) == 1  # the cap is per property
     conn.close()
@@ -297,6 +320,7 @@ def test_known_urls_filter_and_the_checked_and_tried_days(tmp_path):
         ],
         "2026-11-01",
     )
+
     assert [r["url"] for r in store.known_urls(conn, hosts={"blog.a.dev"})] == [
         "https://blog.a.dev/y"
     ]
@@ -304,9 +328,11 @@ def test_known_urls_filter_and_the_checked_and_tried_days(tmp_path):
         len(store.known_urls(conn)) == 2
         and store.known_urls(conn, "sc-domain:z.dev") == []
     )
+
     store.url_tried(conn, p, "https://a.dev/x", "2026-11-02")
     row = store.known_urls(conn, p, {"a.dev"})[0]
     assert row["tried"] == "2026-11-02" and row["checked"] is None
+
     store.url_checked(conn, p, "https://a.dev/x", "2026-11-03")
     row = store.known_urls(conn, p, {"a.dev"})[0]
     assert row["tried"] == row["checked"] == "2026-11-03"
@@ -329,12 +355,14 @@ def test_a_report_round_trips_and_its_digest_is_unique(tmp_path):
         {"reason": "Page with redirect", "source": "Website", "validation": None, "pages": None, "critical": False},
     ]  # fmt: skip
     rid = store.add_report(conn, meta(), rows, [])
+
     assert isinstance(rid, int)
     assert (
         store.add_report(conn, meta(file="again.zip"), rows, []) is None
     )  # same digest: nothing written
     assert conn.execute("SELECT count(*) FROM report").fetchone()[0] == 1
     assert conn.execute("SELECT count(*) FROM report_row").fetchone()[0] == 2
+
     got = store.report_by_digest(conn, "d1")
     assert (
         got["id"] == rid
@@ -346,6 +374,7 @@ def test_a_report_round_trips_and_its_digest_is_unique(tmp_path):
         {**rows[0], "critical": 1},
         {**rows[1], "critical": 0},
     ]
+
     with pytest.raises(sqlite3.IntegrityError):  # the table itself says so too
         conn.execute(
             "INSERT INTO report(property, kind, digest, file, exported, imported, chart) VALUES ('p', 'k', 'd1', 'f', 'e', 'i', '{}')"
@@ -364,6 +393,7 @@ def test_reports_come_newest_export_first_and_can_be_filtered(tmp_path):
     d = store.add_report(
         conn, meta("d", property="sc-domain:b.dev", exported="2026-11-30"), [], []
     )
+
     assert [r["id"] for r in store.reports(conn)] == [d, b, c, a]
     assert [r["id"] for r in store.reports(conn, "sc-domain:a.dev")] == [b, c, a]
     assert [r["id"] for r in store.reports(conn, "sc-domain:a.dev", "drilldown")] == [c]

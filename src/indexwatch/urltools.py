@@ -49,11 +49,13 @@ def without_query(url, names=None):
     x = urllib.parse.urlsplit(url)
     if names is None:
         return urllib.parse.urlunsplit(x._replace(query=""))
+
     keep = [
         p
         for p in x.query.split("&")
         if p and urllib.parse.unquote_plus(p.split("=", 1)[0]) not in names
     ]
+
     return urllib.parse.urlunsplit(x._replace(query="&".join(keep)))
 
 
@@ -67,11 +69,14 @@ def url_patterns(urls):
     for u in urls:
         x = urllib.parse.urlsplit(u if "://" in u else f"//{u}")
         segs = [re.sub(r"^\d+$", "{n}", s) for s in x.path.split("/") if s]
+
         query = "&".join(
             f"{k}={'{n}' if v.isdigit() else '{v}'}"
             for k, v in sorted(urllib.parse.parse_qsl(x.query, keep_blank_values=True))
         )
+
         parts[u] = (segs, (len(segs), x.path.endswith("/"), query))
+
     for i in range(max((len(s) for s, _ in parts.values()), default=0) - 1, -1, -1):
         buckets = {}
         for u, (segs, shape) in parts.items():
@@ -79,10 +84,12 @@ def url_patterns(urls):
                 buckets.setdefault(
                     (shape, tuple(segs[:i]), tuple(segs[i + 1 :])), []
                 ).append(u)
+
         for members in buckets.values():
             if len({parts[u][0][i] for u in members}) > 1:
                 for u in members:
                     parts[u][0][i] = "{slug}"
+
     return {
         u: "/"
         + "/".join(segs)

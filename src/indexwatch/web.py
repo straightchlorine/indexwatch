@@ -27,11 +27,13 @@ def transient(e):
     """Worth another try: timeouts, connection errors, HTTP 429 and 5xx, Bing's throttle replies."""
     if isinstance(e, urllib.error.HTTPError):
         return e.code == 429 or e.code >= 500 or "Throttle" in getattr(e, "body", "")
+
     status = getattr(
         getattr(e, "resp", None), "status", None
     )  # googleapiclient.errors.HttpError
     if status:
         return status == 429 or status >= 500
+
     return isinstance(e, (OSError, http.client.HTTPException)) or type(e).__name__ in (
         "ServerNotFoundError",
         "TransportError",
@@ -66,6 +68,7 @@ def text_of(body, content_type):
     m = re.search(CHARSET, content_type, re.I) or re.search(
         r"<meta[^>]*?" + CHARSET, head, re.I
     )
+
     try:
         return body.decode(m.group(1) if m else "utf-8", "replace")
     except LookupError:  # a charset Python does not know
@@ -91,6 +94,7 @@ def fetch_full(url, limit=PAGE_MAX, whole=False):
             f"fetch {urltools.bare(url)}: only http and https URLs are fetched"
         )
         return 0, url, {}, ""
+
     if (
         DEAD.get(host, 0) >= 3
     ):  # known limit: no per-host deadline, a host with 3 network-level failures (after the retries) is written off for the run
@@ -102,6 +106,7 @@ def fetch_full(url, limit=PAGE_MAX, whole=False):
             f"{host}: {SKIPPED[host]} requests skipped after repeated network failures"
         )
         return 0, url, {}, ""
+
     try:
         head = urltools.origin(url)  # the host is not percent-encoded
         enc = (
@@ -137,13 +142,16 @@ def fetch_full(url, limit=PAGE_MAX, whole=False):
             v,
         ) in hd.items():  # repeated headers (X-Robots-Tag) are joined, not overwritten
             heads[k.lower()] = f"{heads[k.lower()]}, {v}" if k.lower() in heads else v
+
         if whole and len(body) > limit:
             raise ValueError("response is over 50 MB")
+
         body = body[:limit]
         if body[:2] == b"\x1f\x8b":
             body = zlib.decompressobj(31).decompress(body, SITEMAP_MAX + 1)
             if len(body) > SITEMAP_MAX:
                 raise ValueError("decompressed size is over 50 MB")
+
         return st, final, heads, text_of(body, heads.get("content-type", ""))
     except urllib.error.HTTPError as e:  # still 429/5xx after the retries
         output.FAILS.append(f"fetch {urltools.bare(url)}: {output.msg(e)}")
@@ -170,12 +178,14 @@ def sitemaps_of(site):
     cfg = config.CFG["sites"].get(urltools.host(site), {})
     if cfg.get("sitemaps"):
         return cfg["sitemaps"]
+
     url = urltools.origin(site) + "/robots.txt"
     st, _, _, text = fetch_full(url)
     if st and not (200 <= st < 300 or st in (404, 410, 429) or st >= 500):
         output.FAILS.append(
             f"fetch {urltools.bare(url)}: HTTP {st}"
         )  # 0, 429 and 5xx fetch_full recorded
+
     found = []
     for value in (
         re.findall(r"(?im)^sitemap:[ \t]*(\S+)", text.lstrip("\ufeff"))
@@ -186,10 +196,12 @@ def sitemaps_of(site):
             sm = urllib.parse.urljoin(url, value)
         except ValueError:  # an address urllib cannot read, such as a broken IPv6 host
             sm = value
+
         if sitemap_loc_ok(sm):
             found.append(sm)
         else:
             sitemap_fail(output.printable(value)[:200], None, "not an http(s) address")
+
     return list(dict.fromkeys(found))
 
 
@@ -211,18 +223,22 @@ def parse_sitemap(xml, tag="url", skipped=None, alternates=None):
     xml = xml.lstrip("\ufeff").strip()
     if not xml:
         return []
+
     if "<!DOCTYPE" in xml or "<!ENTITY" in xml:
         raise ValueError(
             "sitemap has a DOCTYPE or ENTITY declaration, which is not read"
         )
+
     try:
         root = ET.fromstring(xml)
     except ET.ParseError as e:
         raise ValueError(f"sitemap is not valid XML ({e})") from e
+
     rows = []
     for el in root.iter():
         if not isinstance(el.tag, str) or el.tag.rsplit("}", 1)[-1] != tag:
             continue
+
         child, links = {}, []
         for c in el:  # the first loc and lastmod among the direct children
             name = str(c.tag).rsplit("}", 1)[-1]
@@ -239,6 +255,7 @@ def parse_sitemap(xml, tag="url", skipped=None, alternates=None):
                 )
                 if link not in links:
                     links.append(link)
+
         loc = child.get("loc", "")
         if sitemap_loc_ok(loc):
             rows.append((loc, child.get("lastmod", "")))
@@ -248,6 +265,7 @@ def parse_sitemap(xml, tag="url", skipped=None, alternates=None):
                 )
         elif skipped is not None:
             skipped.append(loc)
+
     return rows
 
 
@@ -259,6 +277,7 @@ def sitemap_fail(sm, st, why=None, failed=None):
         st == 0 and urllib.parse.urlsplit(sm).netloc in SKIPPED
     ):
         output.FAILS.append(e)
+
     if failed is not None and sm not in failed:
         failed.append(sm)
 
@@ -276,6 +295,7 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternat
     if st != 200:
         sitemap_fail(sm, st, failed=failed)
         return []
+
     skipped = []
     try:
         rows = parse_sitemap(text, "url", skipped, alternates)
@@ -283,6 +303,7 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternat
     except ValueError as e:
         sitemap_fail(sm, st, str(e), failed)
         return []
+
     if skipped:
         sitemap_fail(
             sm,
@@ -290,19 +311,23 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternat
             f"{len(skipped)} addresses left out, they are not http(s) URLs without spaces",
             failed,
         )
+
     if not kids:
         if not rows and not skipped:
             sitemap_fail(sm, st, "sitemap has no URLs", failed)
         return rows
+
     path = _path + (sm,)
     if len(_path) >= SITEMAP_DEPTH:
         sitemap_fail(
             sm, st, f"index nested deeper than {SITEMAP_DEPTH} levels, not read", failed
         )
         return []
+
     wanted = list(dict.fromkeys(loc for loc, _ in kids))
     if loops := [k for k in wanted if k in path]:
         sitemap_fail(sm, st, f"index lists {loops[0]}, which is above it: a loop")
+
     todo = [k for k in wanted if k not in path and k not in seen]
     cut = 0
     for k in todo:
@@ -313,6 +338,7 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternat
             continue
         seen.add(k)
         rows += sitemap_urls(k, failed, False, path, seen, alternates) or []
+
     # not read: the run is incomplete, and so is whatever is compared with these URLs
     if cut > 0:
         sitemap_fail(
@@ -321,6 +347,7 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternat
             f"{cut} of {len(wanted)} child sitemaps not read (limit {SITEMAP_CHILDREN})",
             failed,
         )
+
     return rows
 
 
@@ -336,6 +363,7 @@ def site_sitemaps(site, failed=None, alternates=None):
         if not declared:
             kw["optional"] = True
         got.append((sm, sitemap_urls(sm, **kw)))
+
     return got
 
 
@@ -356,10 +384,12 @@ def split_site(arg):
         sp.port  # noqa: B018  (raises ValueError on a bad port)
     except ValueError:
         sp = None
+
     if sp is None or sp.scheme.lower() not in ("http", "https") or not sp.hostname:
         output.die(
             f"not a site address: {arg} (examples: example.com, https://example.com, http://localhost:8000)"
         )
+
     return urltools.origin(t), (None if sp.path in ("", "/") and not sp.query else t)
 
 
@@ -369,6 +399,7 @@ def site_host(arg):
     host = urltools.clean_host(sp.hostname or "")
     if ":" in host:
         host = f"[{host}]"
+
     return (
         host
         if sp.port in (None, 443 if sp.scheme == "https" else 80)

@@ -21,6 +21,7 @@ def test_plan_is_linear_for_stale_lines_and_adds(monkeypatch):
     keys = []
     real = url_list.list_key
     monkeypatch.setattr(url_list, "list_key", lambda u: keys.append(u) or real(u))
+
     p = plan(lines, sitemap)
     assert len(keys) <= 6 * n  # a pass over each list, not a pass per line
     assert len(p["add"]) == n and len(p["stale"]) == n
@@ -33,6 +34,7 @@ def test_sync_keeps_crlf_bom_and_odd_notes(cfg, monkeypatch, tmp_path):
     old = b"\xef\xbb\xbfhttps://a.dev/1 note\xc2\x85y\x0cz\r\nhttps://a.dev/2\r\n"
     f.write_bytes(old)
     sm = ["https://a.dev/1", "https://a.dev/2", "https://a.dev/3"]
+
     assert run_list_sync(monkeypatch, f, sm, apply=True) == 0
     assert f.read_bytes() == old + b"https://a.dev/3\r\n"
     assert (tmp_path / "l.txt.bak").read_bytes() == old
@@ -42,6 +44,7 @@ def test_sync_keeps_lf_files_without_bom(cfg, monkeypatch, tmp_path):
     cfg("")
     f = tmp_path / "l.txt"
     f.write_bytes(b"https://a.dev/1\n")
+
     assert (
         run_list_sync(monkeypatch, f, ["https://a.dev/1", "https://a.dev/2"], apply=True)
         == 0
@@ -79,6 +82,7 @@ def test_failed_write_removes_tmp_and_keeps_bak_of_old_list(cfg, monkeypatch, tm
     monkeypatch.setattr(os, "replace", boom)
     with pytest.raises(OSError):
         run_list_sync(monkeypatch, f, ["https://a.dev/1", "https://a.dev/2"], apply=True)
+
     assert not list(tmp_path.glob("*.tmp"))
     assert f.read_text() == "https://a.dev/1\n"
 
@@ -95,6 +99,7 @@ def test_failed_tmp_write_leaves_existing_bak_alone(cfg, monkeypatch, tmp_path):
     monkeypatch.setattr(pathlib.Path, "write_bytes", boom)
     with pytest.raises(OSError):
         run_list_sync(monkeypatch, f, ["https://a.dev/1", "https://a.dev/2"], apply=True)
+
     assert (tmp_path / "l.txt.bak").read_text() == "older"
 
 
@@ -110,6 +115,7 @@ def test_plan_add_and_position():
         ["https://a.dev/1", "https://a.dev/3", "https://b.dev/1", "https://c.dev/1"],
     )
     assert p["add"] == ["https://a.dev/3", "https://c.dev/1"]
+
     assert p["lines"] == [
         "https://a.dev/1",
         "https://b.dev/1",
@@ -127,11 +133,13 @@ def test_plan_root_forms_are_equal():
     ):
         p = plan([have], [sm])
         assert p == {"add": [], "remove": [], "stale": [], "lines": [have]}
+
     p = plan(["https://x.dev/", "https://x.dev"], ["https://x.dev/"])
     assert (
         p["remove"] == [{"line": "https://x.dev", "reason": "duplicate"}]
         and p["add"] == []
     )
+
     p = plan(["https://a.dev/en"], ["https://a.dev/en/"])
     assert p["remove"] == [{"line": "https://a.dev/en", "reason": "slash variant"}]
 
@@ -161,19 +169,23 @@ def test_plan_slash_variant_both_directions():
     )
     assert p["remove"] == [{"line": "https://a.dev/en", "reason": "slash variant"}]
     assert p["lines"] == ["https://a.dev/z", "https://a.dev/en/"]
+
     # list has /en/, sitemap has /en: same the other way
     p = plan(["https://a.dev/en/"], ["https://a.dev/en"])
     assert p["remove"] == [
         {"line": "https://a.dev/en/", "reason": "slash variant"}
     ] and p["add"] == ["https://a.dev/en"]
+
     # both forms listed, the sitemap one is kept whichever comes first
     p = plan(["https://a.dev/en", "https://a.dev/en/"], ["https://a.dev/en/"])
     assert (
         p["remove"] == [{"line": "https://a.dev/en", "reason": "slash variant"}]
         and p["add"] == []
     )
+
     p = plan(["https://a.dev/en/", "https://a.dev/en"], ["https://a.dev/en"])
     assert p["remove"] == [{"line": "https://a.dev/en/", "reason": "slash variant"}]
+
     # neither form in a sitemap: the first occurrence stays (and is stale)
     p = plan(["https://a.dev/q/", "https://a.dev/q"], [])
     assert p["remove"] == [{"line": "https://a.dev/q", "reason": "slash variant"}] and p[
@@ -212,20 +224,24 @@ def test_list_sync_apply(cfg, monkeypatch, tmp_path, capsys):
     old = "https://a.dev/1\nhttps://b.dev/#x\nhttps://a.dev/keep\n"
     f.write_text(old)
     sm = ["https://a.dev/1", "https://a.dev/2"]
+
     assert run_list_sync(monkeypatch, f, sm) == 1  # dry run with work to do
     assert f.read_text() == old and not (tmp_path / "list.txt.bak").exists()
+
     doc = json.loads(capsys.readouterr().out)
     assert (
         doc["command"] == "list sync"
         and doc["add"] == ["https://a.dev/2"]
         and doc["exit"] == 1
     )
+
     assert run_list_sync(monkeypatch, f, sm, apply=True) == 0
     assert (tmp_path / "list.txt.bak").read_text() == old
     assert (
         f.read_text() == "https://a.dev/1\nhttps://a.dev/keep\nhttps://a.dev/2\n"
     )  # fragment gone, stale kept, add after the last a.dev line
     capsys.readouterr()
+
     assert run_list_sync(monkeypatch, f, sm, apply=True) == 0  # no-op
     assert f.read_text() == "https://a.dev/1\nhttps://a.dev/keep\nhttps://a.dev/2\n"
     assert run_list_sync(monkeypatch, f, sm) == 0
@@ -236,6 +252,7 @@ def test_list_sync_failed_sitemap_exits_3_and_writes_nothing(cfg, monkeypatch, t
     cfg("")
     f = tmp_path / "list.txt"
     f.write_text("https://a.dev/1\n")
+
     assert (
         run_list_sync(
             monkeypatch, f, [], failed=["https://a.dev/sitemap.xml"], apply=True
@@ -257,6 +274,7 @@ def test_list_findings(cfg, tmp_path):
     assert [(x["severity"], x["source"]) for x in got] == [("warning", "List")] * 2 + [
         ("info", "List")
     ] * 2
+
     assert [x["finding"] for x in got] == [
         "1 list lines are fragment URLs",
         "1 list lines are duplicates or slash variants",
@@ -264,6 +282,7 @@ def test_list_findings(cfg, tmp_path):
         "1 list lines not in any sitemap",
     ]
     assert all("indexwatch list sync" in x["action"] for x in got)
+
     missing = url_list.list_findings(tmp_path / "nope.txt", [], [])
     assert sev(missing) == [("info", "Bing URL list not found")]
 
@@ -275,6 +294,7 @@ def test_list_sync_apply_through_symlink_keeps_link_and_mode(cfg, monkeypatch, t
     os.chmod(target, 0o640)
     link = tmp_path / "link.txt"
     link.symlink_to(target)
+
     assert (
         run_list_sync(
             monkeypatch, link, ["https://a.dev/1", "https://a.dev/2"], apply=True
@@ -299,6 +319,7 @@ def test_sitemap_scan_records_failed_sitemap_in_fails(cfg, monkeypatch, capsys):
     monkeypatch.setattr(engines, "all_sites", lambda: ["https://a.dev/"])
     monkeypatch.setattr(web, "sitemaps_of", lambda s: ["https://a.dev/s.xml"])
     fake_net(monkeypatch, {})
+
     assert submit.sitemap_scan() == ([], ["https://a.dev/s.xml"])
     submit.sitemap_scan()
     assert output.FAILS == ["sitemap https://a.dev/s.xml: HTTP 404"]
@@ -316,10 +337,12 @@ def test_list_sync_failed_sitemap_with_plan_writes_nothing(
         monkeypatch,
         {"https://a.dev/s.xml": (200, {}, "<url><loc>https://a.dev/2</loc></url>")},
     )  # b.dev answers 404
+
     f = tmp_path / "list.txt"
     f.write_text("https://a.dev/1\n")
     a = argparse.Namespace(list=str(f), apply=True, json=True, cmd="list", sub="sync")
     assert submit.cmd_list_sync(a) == 3
+
     doc = json.loads(capsys.readouterr().out)
     assert doc["add"] == ["https://a.dev/2"] and doc["written"] is False
     assert doc["errors"] == ["sitemap https://b.dev/s.xml: HTTP 404"]
@@ -352,6 +375,7 @@ def test_bom_in_list_and_env_file(cfg, tmp_path, monkeypatch):
     f.write_bytes(b"\xef\xbb\xbfhttps://a.dev/1\nhttps://a.dev/2\n")
     cfg("")
     assert url_list.read_list(f) == ["https://a.dev/1", "https://a.dev/2"]
+
     e = tmp_path / "e.env"
     e.write_bytes(b"\xef\xbb\xbfBING_API_KEY=abc\n")
     cfg(f'env_file = "{e}"\n')
@@ -363,6 +387,7 @@ def test_list_sync_writes_utf8(cfg, monkeypatch, tmp_path):
     cfg("")
     f = tmp_path / "l.txt"
     f.write_text("https://a.dev/1 \u017c\n", encoding="utf-8")
+
     assert (
         run_list_sync(
             monkeypatch, f, ["https://a.dev/1", "https://a.dev/z\u017c"], apply=True
@@ -377,6 +402,7 @@ def test_plan_list_and_read_list_agree_on_urls(cfg, tmp_path):
     f = tmp_path / "l.txt"
     f.write_text("httpfoo\nhttps://a.dev/1\nhttp-note x\n")
     assert url_list.read_list(f) == ["https://a.dev/1"]
+
     p = plan(["httpfoo", "http-note x", "https://a.dev/1"], ["https://a.dev/1"])
     assert (
         p["remove"] == []

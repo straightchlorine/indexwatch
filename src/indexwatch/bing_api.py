@@ -46,6 +46,7 @@ def bing(method, body=None, tries=4, base=2.0, key=None, **params):
     key is a key to try (connect bing); without it the stored key is used."""
     if key:
         output.KEY = key
+
     url = f"{BING}{method}?{urllib.parse.urlencode({'apikey': key or config.bing_key(), **params})}"
     data = json.dumps(body).encode() if body is not None else None
     headers = {"User-Agent": f"indexwatch/{__version__}"}
@@ -67,7 +68,10 @@ def bing(method, body=None, tries=4, base=2.0, key=None, **params):
         return web.retry(once, tries=tries, base=base)
     except urllib.error.HTTPError as e:
         if web.transient(e):
-            output.FAILS.append(f"Bing {method}: HTTP {e.code}")
+            output.FAILS.append(
+                f"Bing {method}: "
+                + ("throttled" if throttled(e.body) else f"HTTP {e.code}")
+            )
         return e.code, output.redact(e.body)[:200]
     except Exception as e:  # URLError, timeout, bad JSON
         if web.transient(e):
@@ -111,6 +115,7 @@ def keep_valid_rows(method, rows):
     check = ROW_CHECKS.get(method)
     if check is None:
         return rows
+
     good = []
     for r in rows:
         try:
@@ -118,10 +123,12 @@ def keep_valid_rows(method, rows):
             good.append(r)
         except (KeyError, TypeError, AttributeError, ValueError):
             pass
+
     if len(good) < len(rows):
         output.FAILS.append(
             f"Bing {method}: {len(rows) - len(good)} unexpected rows skipped"
         )
+
     return good
 
 
@@ -184,6 +191,7 @@ def bing_state(key=None):
         return "network", st
     if st == 429 or st >= 500:
         return "network", st
+
     return "rejected", st
 
 
@@ -204,6 +212,7 @@ def sites_of_pages(sites, pages):
                 found = found or s
             else:
                 other = other or s
+
     return found, other
 
 
@@ -220,12 +229,17 @@ def window(rows, key, days):
     )
 
 
+def throttled(body):
+    """True for Bing's throttle answer: {"ErrorCode":4,"Message":"ERROR!!! ThrottleUser"}, in either of its words."""
+    return bool(re.search(r"\"ErrorCode\"\s*:\s*4\b|Throttle", str(body)))
+
+
 def skip_reason(code, body):
     return (
         "network error"
         if code == 0
         else "throttled"
-        if "Throttle" in str(body)
+        if throttled(body)
         else f"HTTP {code}"
     )
 
@@ -234,6 +248,7 @@ def bing_lookup_values(code, d):
     """({page columns}, None) from a GetUrlInfo answer, or (None, why there is none)."""
     if code != 200:
         return None, skip_reason(code, d)
+
     try:
         seen, crawled = day(d["DiscoveryDate"]), day(d["LastCrawledDate"])
     except (
@@ -243,6 +258,7 @@ def bing_lookup_values(code, d):
         ValueError,
     ):  # day() raises ValueError for a huge value
         return None, "unexpected answer"
+
     known = bing_date(seen) is not None
     return {
         "b_known": int(known),
@@ -292,16 +308,20 @@ def bing_page_traffic(days, sites=None, info=None):
         rows, ok = bing_ok("GetPageStats", siteUrl=site)
         if not ok and info is not None:
             info["failed"] = True
+
         for r in rows:
             k = (urltools.norm(r["Query"]), r["Date"])
             if k not in seen or r["Impressions"] > seen[k]["Impressions"]:
                 seen[k] = r
+
     if info is not None:
         info["through"] = max((day(r["Date"]) for r in seen.values()), default=None)
+
     res = {}
     for (page, _), r in seen.items():
         if (config.TODAY - day(r["Date"])).days < days:
             t = res.setdefault(page, [0, 0])
             t[0] += r["Clicks"]
             t[1] += r["Impressions"]
+
     return res

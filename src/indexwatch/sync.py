@@ -39,6 +39,7 @@ def config_findings(count):
                         "check the sitemap, or update pages in the config",
                     )
                 )
+
     return f
 
 
@@ -55,13 +56,16 @@ def cmd_sites(a):
             )
         elif a.all:
             store.set_tracked(conn, [])
+
         chosen, counts = store.tracked(conn), store.page_counts(conn)
     finally:
         conn.close()
+
     found, _ = engines.discover()
     rows = {s["host"]: s for s in found}
     for h in chosen:
         rows.setdefault(h, {"host": h, "engines": []})
+
     d = {
         "database": database(),
         "chosen": bool(chosen),
@@ -83,6 +87,7 @@ def cmd_sites(a):
                 "or run: indexwatch sites --only HOST. To see what is set up: indexwatch doctor"
             )
             return
+
         t = output.table("host", "tracked", "known to", "pages", right=("pages",))
         for s in d["sites"]:
             t.add_row(
@@ -91,6 +96,7 @@ def cmd_sites(a):
                 ", ".join(s["engines"]) or "-",
                 "-" if s["pages"] is None else str(s["pages"]),
             )
+
         output.out.print(t)
         output.out.print(
             "[muted]sites --only HOST... chooses the tracked sites, sites --all tracks every site again[/]"
@@ -129,6 +135,7 @@ def run_sync(a, conn, found, bsites, bing_on, google_on, dfail=False):
         store.keep_hosts(
             conn, snap, tracked
         )  # sites untracked since the run was interrupted
+
     output.progress(
         f"sync: {'continuing' if resumed else 'starting'} snapshot {snap}, "
         f"{len(read_hosts)} of {len(tracked)} sites to read"
@@ -139,6 +146,7 @@ def run_sync(a, conn, found, bsites, bing_on, google_on, dfail=False):
     google = gather.read_google(run, google_on, dfail)
     gather.inspect_google(run, google)
     gather.look_up_bing(run, bing)
+
     write_sites(run, bing, google)
     return finish_sync(run, google)
 
@@ -151,6 +159,7 @@ def choose_hosts(a, conn, by_host, bing_on, google_on, dfail):
     if not chosen and not (bing_on and google_on and not dfail):
         # an engine that cannot name its sites now must not make its sites leave the tracked set
         tracked += [h for h in store.last_hosts(conn) if h not in tracked]
+
     tracked = sorted(tracked)
     if not tracked:
         output.die(
@@ -158,10 +167,12 @@ def choose_hosts(a, conn, by_host, bing_on, google_on, dfail):
             "Or name a site: indexwatch sites --only HOST\n"
             "To see what is set up: indexwatch doctor"
         )
+
     names = list(dict.fromkeys(web.site_host(x) for x in a.sites))
     for h in names:
         if h not in tracked:
             output.die(f"{h} is not a tracked site (see: indexwatch sites)")
+
     return tracked, [h for h in tracked if not names or h in names]
 
 
@@ -180,17 +191,21 @@ def write_site(run, bing, google, host, config_found):
     before = (store.get_site(run.conn, prev, host) if prev else None) or {}
     f = page_findings(run, host, prev, old)
     f += [x for x in config_found if x["where"] == host]
+
     data["errors"] = site_errors(read, host, bing, google)
     data["not_connected"] = [
         n for n, on in (("bing", bing.on), ("google", google.on)) if not on
     ]
+
     data_bing, found = bing_site(read, host, bing, google, old)
     if data_bing is not None:
         data["bing"] = data_bing
+
     f += found
     data_google, found = google_site(run, host, google, old, before, f)
     if data_google is not None:
         data["google"] = data_google
+
     f += found
     store.replace_findings(run.conn, run.snap, host, output.absorb(f))
     store.put_site(run.conn, run.snap, host, data)
@@ -204,6 +219,7 @@ def page_findings(run, host, prev, old):
     by_where = {}
     for x in old:
         by_where.setdefault((x["source"], x["where"]), []).append(x)
+
     f = []
     for u in read.urls:
         f += (
@@ -211,12 +227,14 @@ def page_findings(run, host, prev, old):
             if u in read.page_findings
             else by_where.get(("Page", urltools.bare(u)), [])
         )
+
     incomplete = bool(read.bad and prev)
     if incomplete:
         f += [x for x in old if x["source"] == "Page" and x["code"] in audit.HOST_CODES]
     else:
         facts = {p["url"]: p for p in store.pages(run.conn, run.snap, {host})}
         f += audit.cross_findings(facts) + audit.og_findings(read.extras)
+
     if read.urls and not incomplete:
         netloc = urllib.parse.urlsplit(read.base).netloc
         f += audit.host_findings(
@@ -225,8 +243,10 @@ def page_findings(run, host, prev, old):
             netloc in read.extras["inline"],
             guess_api=False,
         )
+
     if read.missing:
         f += audit.missing_findings([read.base])
+
     return f
 
 
@@ -234,6 +254,7 @@ def site_errors(read, host, bing, google):
     errs = []
     if read.bad:
         errs.append(f"{len(read.bad)} pages could not be fetched")
+
     if host in google.now:
         errs += [
             f"Google: {x} could not be read" for x in google.unread[google.prop[host]]
@@ -244,6 +265,7 @@ def site_errors(read, host, bing, google):
             errs.append(
                 f"{google.known[host]['failed']} Google inspections of other URLs failed"
             )
+
     if host in bing.site_of:
         errs += [
             f"Bing: {m} failed"
@@ -253,8 +275,10 @@ def site_errors(read, host, bing, google):
             errs.append("Bing: the traffic could not be read")
         if bing.now[host]["failed"]:
             errs.append(f"{bing.now[host]['failed']} Bing lookups failed")
+
     if google.hosts_unknown and host not in google.now:
         errs.append("Google: the host list could not be read")
+
     return errs
 
 
@@ -263,6 +287,7 @@ def bing_site(read, host, bing, google, old):
     kept = [x for x in old if x["source"] == "Bing"]
     if not bing.on:  # what the last snapshot knew stays, as the page values do
         return None, kept
+
     site = bing.site_of.get(host)
     if not site:
         data = {
@@ -282,6 +307,7 @@ def bing_site(read, host, bing, google, old):
             ),
             **bing.now[host],
         }
+
     mine = [x for x in bing.findings if x["where"].split("/")[0].lower() == host]
     if host in bing.other_scheme and not site:
         mine.append(
@@ -289,6 +315,7 @@ def bing_site(read, host, bing, google, old):
                 host, bing.other_scheme[host], read.base, read.urls
             )
         )
+
     if (  # a host only the config names: it has a Search Console property, and Bing has no site of it
         not site
         and host not in bing.other_scheme
@@ -296,6 +323,7 @@ def bing_site(read, host, bing, google, old):
         and not any(x["code"] == "bing-host-missing" for x in mine)
     ):
         mine += engines.missing_host_findings([read.base], bing.sites)
+
     return data, kept if site and data["failed_reports"] else mine
 
 
@@ -355,24 +383,29 @@ def google_site(run, host, google, old, before, page_f):
             "known": host in google.now or (None if google.hosts_unknown else False),
             "property": google.prop.get(host),
         }
+
         if host in google.now:
             data.update(google_numbers(run, host, google, before))
             maps = google.maps[google.prop[host]]
             if maps is not None:
                 gsc = sitemap_dates(maps)
+
             f += (
                 engines.google_sitemap_findings(host_sitemaps(host, maps))
                 if maps is not None
                 else old_sitemap_findings(old)
             )
+
     if not google.on or (google.hosts_unknown and host not in google.now):
         f += old_sitemap_findings(old)  # as for Bing
+
     kept = kept_sitemaps(before)  # the sitemap list of the earlier snapshot
     if gsc is None and kept is not None:
         gsc = {
             m["path"]: {"downloaded": m["downloaded"], "submitted": m["submitted"]}
             for m in kept
         }
+
     return data, f + google_findings(run, host, google, before, page_f, gsc)
 
 
@@ -383,6 +416,7 @@ def sitemap_data(maps, mine, before):
     if maps is None:
         g = before.get("google") or {}
         return {k: g[k] for k in ("sitemaps", "sitemaps_read") if k in g}
+
     return {
         "sitemaps": [
             {
@@ -406,6 +440,7 @@ def kept_sitemaps(before):
     kept = g.get("sitemaps")
     if kept is None or not (g.get("sitemaps_read") or kept):
         return None
+
     return kept if all("downloaded" in m for m in kept) else None
 
 
@@ -429,10 +464,12 @@ def google_findings(run, host, google, before, page_f, gsc):
     answers = store.answers(
         run.conn, [(p["url"], p["g_checked"]) for p in pages if p["g_checked"]]
     )
+
     codes = {}
     for x in page_f:
         if x["source"] == "Page":
             codes.setdefault(x["where"], set()).add(x["code"])
+
     listed = run.reads[host].listed if gsc is not None else {}
     site = diagnosis.site_facts(
         host,
@@ -442,11 +479,13 @@ def google_findings(run, host, google, before, page_f, gsc):
         gsc or {},
         {u: codes.get(urltools.bare(u), set()) for u in urls},
     )
+
     prop = google.prop.get(host) or (before.get("google") or {}).get("property")
     known = gather.known_outside_pages(run.conn, prop, {host}, urls) if prop else []
     kanswers = store.answers(
         run.conn, [(k["url"], k["checked"]) for k in known if k["checked"]]
     )
+
     f = diagnosis.google_url_findings(pages, answers, site)
     f += diagnosis.known_url_findings(host, known, kanswers, site)
     return (
@@ -462,6 +501,7 @@ def untracked_hosts(run, google):
     found = {
         (h, p): n for p, hosts in google.untracked.items() for h, n in hosts.items()
     }
+
     earlier = [
         s for s in store.snapshots(run.conn) if s["finished"] and s["id"] < run.snap
     ]
@@ -472,6 +512,7 @@ def untracked_hosts(run, google):
             and x["where"] not in run.tracked
         ):
             found.setdefault((x["where"], x.get("property")), x.get("count", 0))
+
     return [{"host": h, "property": p, "urls": n} for (h, p), n in sorted(found.items())]
 
 
@@ -495,6 +536,7 @@ def finish_sync(run, google):
     me = next(x for x in done if x["id"] == snap)
     before = next((x for x in done if x["id"] < snap), None)
     changes = snapshots.changes_doc(conn, before, me)
+
     d = {
         "snapshot": snap,
         "resumed": run.resumed,
@@ -504,6 +546,7 @@ def finish_sync(run, google):
         "skipped": skipped_work(run),
         "changes": changes,
     }
+
     return output.finish(run.a, d, show_sync, 1 if changes["worse"] else 0)
 
 
@@ -516,6 +559,7 @@ def skipped_work(run):
             skipped.append(
                 {"host": h, "what": "the whole site, carried forward", "why": c["why"]}
             )
+
         g = run.data[h].get("google") or {}
         if g.get("left"):
             skipped.append(
@@ -525,6 +569,7 @@ def skipped_work(run):
                     "why": g["stopped"],
                 }
             )
+
         other = g.get("other") or {}
         if other.get("left"):
             skipped.append(
@@ -534,6 +579,7 @@ def skipped_work(run):
                     "why": other["stopped"],
                 }
             )
+
         b = run.data[h].get("bing") or {}
         if b.get("left"):
             skipped.append(
@@ -543,6 +589,7 @@ def skipped_work(run):
                     "why": "lookups kept failing",
                 }
             )
+
     return skipped
 
 
@@ -556,11 +603,13 @@ def show_sync(d):
                 + f": {escape(c['why'])}"
             )
             continue
+
         bits = [f"{s.get('pages', 0)} pages"]
         if "audit" in s:
             bits.append(f"audited {s['audit']['fetched']}")
             if s["audit"]["incomplete"]:
                 bits.append(f"[bad]{s['audit']['incomplete']} not fetched[/]")
+
         g, b = s.get("google"), s.get("bing")
         if g and g["known"]:
             o = g.get("other") or {}
@@ -575,12 +624,14 @@ def show_sync(d):
                     else ""
                 )
             )
+
         if b and b["known"]:
             bits.append(
                 f"Bing looked up {b['looked_up']}"
                 + (f", {b['left']} left" if b["left"] else "")
                 + (f", [bad]{b['failed']} failed[/]" if b["failed"] else "")
             )
+
         if g is not None and g["known"] is None:
             bits.append("Google not read")
         elif g is not None and not g["known"]:
@@ -591,8 +642,10 @@ def show_sync(d):
                 if "other_site" in b
                 else "not known to Bing"
             )
+
         bits += [f"{n} not connected" for n in s.get("not_connected", [])]
         output.out.print(f"[strong]{escape(s['host'])}[/]: {', '.join(bits)}")
+
     for u in d["untracked"]:
         output.out.print(
             "[unsure]not tracked:[/] "
@@ -601,10 +654,12 @@ def show_sync(d):
                 f'to track it add [sites."{u["host"]}"] to the config'
             )
         )
+
     for n in sorted({n for s in d["sites"] for n in s.get("not_connected", [])}):
         output.out.print(
             f"[muted]{n.capitalize()} is not connected: run indexwatch connect {n}[/]"
         )
+
     output.out.print(
         f"\nsnapshot {d['snapshot']} {'continued and ' if d['resumed'] else ''}finished; data in {escape(d['database'])}\n"
     )

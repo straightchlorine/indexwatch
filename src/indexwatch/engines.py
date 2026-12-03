@@ -42,6 +42,7 @@ def cmd_bing_status(a):
         )
         tr = bing_api.bing_rows("GetRankAndTrafficStats", siteUrl=site)
         c = cs[-1] if cs else None
+
         c30, c60 = (
             bing_api.window(cs, "CrawledPages", 30),
             bing_api.window(cs, "CrawledPages", 60),
@@ -60,6 +61,7 @@ def cmd_bing_status(a):
                 "clicks_30d": bing_api.window(tr, "Clicks", 30),
             }
         )
+
         for f in bing_api.bing_rows("GetFeeds", siteUrl=site):
             if urltools.same_site(site, f["Url"]):
                 d["sitemaps"].append(
@@ -71,9 +73,11 @@ def cmd_bing_status(a):
                         "last_crawled_days": bing_api.bing_days_ago(f["LastCrawled"]),
                     }
                 )
+
     q = bing_api.bing_quota(sites[0]) if sites else None
     if q:
         d["quota"] = {"daily": q["DailyQuota"], "monthly": q["MonthlyQuota"]}
+
     lookups_failed = False
     if a.urls:
         d["urls"] = {"known": 0, "unknown": [], "skipped": []}
@@ -88,6 +92,7 @@ def cmd_bing_status(a):
                         {"url": u, "reason": no_site_reason(u, sites)}
                     )
                     continue
+
                 cols, why = bing_api.bing_lookup_values(*bing_api.url_info(site, u))
                 if cols is None:
                     lookups_failed = True
@@ -96,6 +101,7 @@ def cmd_bing_status(a):
                     d["urls"]["unknown"].append(u)
                 else:
                     d["urls"]["known"] += 1
+
     return output.finish(a, d, show_bing_status, 3 if lookups_failed else 0)
 
 
@@ -121,6 +127,7 @@ def show_bing_status(d):
         "impr 30d",
         "clicks",
     )
+
     t = output.table("site", *num, right=num)
     for s in d["sites"]:
         t.add_row(
@@ -135,6 +142,7 @@ def show_bing_status(d):
             str(s["impressions_30d"]),
             str(s["clicks_30d"]),
         )
+
     maps = output.table("sitemap", "status", "urls", "last crawled", right=("urls",))
     for f in d["sitemaps"]:
         maps.add_row(
@@ -145,19 +153,23 @@ def show_bing_status(d):
             if f["last_crawled_days"] is None
             else output.age(f["last_crawled_days"]),
         )
+
     output.out.print(t)
     output.out.print("[muted]a parent site's row includes its subdomains[/]")
     output.out.print()
     output.out.print(maps)
+
     if d["quota"]:
         output.out.print(
             f"\nURL submission quota left (first site): [strong]{d['quota']['daily']}[/]/day, {d['quota']['monthly']}/month"
         )
+
     if d["urls"]:
         u = d["urls"]
         output.out.print(
             f"\nURL check: known to Bing [good]{u['known']}[/], unknown [bad]{len(u['unknown'])}[/], throttled (not checked) [unsure]{len(u['skipped'])}[/]"
         )
+
         for x in u["unknown"]:
             output.out.print(f"  [bad]UNKNOWN[/]   {output.short(x)}")
         for x in u["skipped"]:
@@ -174,6 +186,7 @@ def google_totals(svc, site):
         "dimensions": ["date"],
         "rowLimit": 1000,
     }
+
     rows = google_api.ex(svc.searchanalytics().query(siteUrl=site, body=body)).get(
         "rows", []
     )
@@ -197,8 +210,10 @@ def perf_property(a, svc):
         return google_api.property_of(
             f"https://{web.site_host(a.site)}/", props
         ) or output.die(f"{a.site} is not in Search Console. Run: indexwatch doctor")
+
     if len(props) == 1:
         return props[0]
+
     output.die(
         "the account has "
         + ("no properties" if not props else f"{len(props)} properties")
@@ -209,6 +224,7 @@ def perf_property(a, svc):
 def cmd_google_perf(a):
     svc = google_api.gsc()
     site = perf_property(a, svc)
+
     d = {
         "sitemaps": [],
         "history_since": None,
@@ -219,6 +235,7 @@ def cmd_google_perf(a):
         "top_pages": [],
         "top_queries": [],
     }
+
     for m in google_api.gsc_sitemaps(svc, site):
         d["sitemaps"].append(
             {
@@ -229,9 +246,11 @@ def cmd_google_perf(a):
                 "pending": bool(m.get("isPending")),
             }
         )
+
     end, by, win = google_totals(svc, site)
     d["through"] = str(end)
     d["history_since"] = min(by) if by else None
+
     for lab, (x, y) in (
         ("last 30 days", (0, 30)),
         ("previous 30", (30, 60)),
@@ -239,11 +258,13 @@ def cmd_google_perf(a):
     ):
         c, i = win(x, y)
         d["windows"].append({"window": lab, "clicks": c, "impressions": i})
+
     months = {}
     for k, r in by.items():
         m = months.setdefault(k[:7], [0, 0])
         m[0] += r["clicks"]
         m[1] += r["impressions"]
+
     d["months"] = [
         {"month": m, "clicks": c, "impressions": i}
         for m, (c, i) in sorted(months.items())
@@ -256,6 +277,7 @@ def cmd_google_perf(a):
             "dimensions": [by],
             "rowLimit": a.top + 20,
         }
+
         rows = google_api.ex(svc.searchanalytics().query(siteUrl=site, body=body)).get(
             "rows", []
         )
@@ -269,6 +291,7 @@ def cmd_google_perf(a):
             for r in rows
             if not r["keys"][0].startswith("site:")
         ][: a.top]
+
     return output.finish(a, d, show_google_perf)
 
 
@@ -282,7 +305,9 @@ def show_google_perf(d):
             m["downloaded"],
             "[unsure]pending[/]" if m["pending"] else "[good]ok[/]",
         )
+
     output.out.print(maps)
+
     t = output.table(
         "window",
         "clicks",
@@ -290,15 +315,20 @@ def show_google_perf(d):
         right=("clicks", "impressions"),
         title=f"Google, history since {d['history_since']}, to {d['through']}",
     )
+
     for w in d["windows"]:
         t.add_row(w["window"], str(w["clicks"]), str(w["impressions"]))
+
     output.out.print()
     output.out.print(t)
+
     mt = output.table("month", "clicks", "impressions", right=("clicks", "impressions"))
     for m in d["months"]:
         mt.add_row(m["month"], str(m["clicks"]), str(m["impressions"]))
+
     output.out.print()
     output.out.print(mt)
+
     for by, key, title in (
         ("page", "top_pages", f"top pages, last {d['days']} days to {d['through']}"),
         (
@@ -317,8 +347,10 @@ def show_google_perf(d):
                 f"{r['position']:.1f}",
                 output.short(r[by]),
             )
+
         output.out.print()
         output.out.print(tt)
+
     output.out.print(
         f"\n[muted]note: the windows above end {d['through']}, the last day with final data. "
         "The totals include queries starting with site:[/]"
@@ -334,6 +366,7 @@ def subtract_children(rows, children):
         )
         for k in bing_api.CRAWL_FIELDS:
             t[k] += r[k]
+
     return [
         {
             **r,
@@ -437,14 +470,18 @@ def bing_findings(sites=None, only=None, data=None, ghosts=None):
     filled with what was read: {site: {"stats": rows, "feeds": rows, "failed": [methods that failed]}}."""
     f, data = [], {} if data is None else data
     sites = bing_api.bing_sites() if sites is None else sites
+
     if ghosts is None:
         ghosts = google_api.google_hosts() if config.google_connected() else []
+
     report = [s for s in sites if only is None or urltools.host(s) in only]
     kids = {s: direct_children(s, sites) for s in report}
+
     f += missing_host_findings(ghosts, sites)
     stats = read_crawl_stats(data, report, kids)
     for site in report:
         f += bing_site_findings(data, site, stats, kids[site])
+
     return f
 
 
@@ -480,8 +517,10 @@ def read_crawl_stats(data, report, kids):
         )
         for site in dict.fromkeys(report + [k for v in kids.values() for k in v])
     }
+
     for site, rows in stats.items():
         data.setdefault(site, {})["stats"] = rows
+
     return stats
 
 
@@ -490,17 +529,21 @@ def bing_site_findings(data, site, stats, kids):
     host = urltools.bare(site)
     if any(data[k].get("failed") for k in kids):
         data[site].setdefault("failed", []).append("GetCrawlStats of a child site")
+
     f = crawl_issue_findings(host, read_report(data, site, "GetCrawlIssues"))
+
     rows, own = stats[site], ""
     if kids:
         rows, own = (
             subtract_children(rows, [r for x in kids for r in stats[x]]),
             " (own: subdomain rows subtracted)",
         )
+
     f += crawl_stats_findings(host, rows, own)
     feeds = read_report(data, site, "GetFeeds")
     data[site]["feeds"] = feeds
     f += bing_sitemap_findings(site, feeds)
+
     if read_report(data, site, "GetBlockedUrls"):
         f.append(
             output.fnd(
@@ -512,6 +555,7 @@ def bing_site_findings(data, site, stats, kids):
                 "check that they should stay blocked",
             )
         )
+
     return f
 
 
@@ -521,6 +565,7 @@ def crawl_issue_findings(host, issues):
         label = crawl_issue_label(i)
         root = host.rstrip("/")
         where = label if label.startswith(f"{root}/") else f"{root}/{label}"
+
         f.append(
             output.fnd(
                 "bing-crawl-issue",
@@ -531,6 +576,7 @@ def crawl_issue_findings(host, issues):
                 "see Bing Webmaster > Reports",
             )
         )
+
     return f
 
 
@@ -538,18 +584,21 @@ def crawl_stats_findings(host, rows, own):
     """Findings from the newest of the crawl stats rows; own says if child sites were subtracted."""
     if not rows:
         return []
+
     c = rows[-1]
     f = [
         output.fnd(code, sev, "Bing", host, f"{c[key]} {what}{own}", advice)
         for key, code, what, sev, advice in CRAWL_COUNTS
         if c[key]
     ]
+
     latest = bing_api.day(c["Date"])
     errs = [
         r
         for r in rows
         if r["CrawlErrors"] and (latest - bing_api.day(r["Date"])).days < 14
     ]
+
     if errs:
         last = max(bing_api.day(r["Date"]) for r in errs)
         total = sum(r["CrawlErrors"] for r in errs)
@@ -563,6 +612,7 @@ def crawl_stats_findings(host, rows, own):
                 "the Bing UI (Site Explorer) shows which URLs",
             )
         )
+
     return f
 
 
@@ -585,9 +635,11 @@ def bing_sitemap_findings(site, feeds):
                 advice = "indexwatch bing submit --apply --force"
             else:
                 continue
+
             f.append(
                 output.fnd(code, sev, "Bing", urltools.bare(fd["Url"]), text, advice)
             )
+
     return f
 
 
@@ -605,6 +657,7 @@ def google_sitemap_findings(sitemaps):
                     "open it in Search Console",
                 )
             )
+
         if int(m.get("warnings", 0)):
             f.append(
                 output.fnd(
@@ -616,6 +669,7 @@ def google_sitemap_findings(sitemaps):
                     "open it in Search Console",
                 )
             )
+
         if m.get("isPending"):
             f.append(
                 output.fnd(
@@ -627,6 +681,7 @@ def google_sitemap_findings(sitemaps):
                     "resubmit it in Search Console",
                 )
             )
+
     return f
 
 
@@ -669,4 +724,5 @@ def discover():
         add(s, "google")
     for s in configured:
         add(s)
+
     return list(found.values()), bing

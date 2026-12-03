@@ -22,6 +22,7 @@ def not_connected_findings(names):
                 config.one_line(config.bing_how()),
             )
         )
+
     if "google" in names:
         f.append(
             output.fnd(
@@ -33,6 +34,7 @@ def not_connected_findings(names):
                 config.one_line(config.google_how()),
             )
         )
+
     return f
 
 
@@ -88,6 +90,7 @@ def diff_pages(old, new):
     d = {k: [] for k, _, _ in KINDS}
     for url in sorted(old.keys() - new.keys()):
         d["pages_removed"].append({"url": url})
+
     for url, n in new.items():
         o = old.get(url)
         if o is None:
@@ -109,8 +112,10 @@ def diff_pages(old, new):
             d["google_state_changed"].append(
                 {"url": url, "old": o["g_state"], "new": n["g_state"]}
             )
+
         if moved(o, n, "b_known"):
             d["bing_gained" if n["b_known"] else "bing_lost"].append({"url": url})
+
         for col, kind in (
             ("status", "status_changed"),
             ("title", "title_changed"),
@@ -118,6 +123,7 @@ def diff_pages(old, new):
         ):
             if moved(o, n, col):
                 d[kind].append({"url": url, "old": o[col], "new": n[col]})
+
     return d
 
 
@@ -129,6 +135,7 @@ def unpaired(fs, others):
             free.remove(x["finding"])
         else:
             rest.append(x)
+
     return rest
 
 
@@ -152,6 +159,7 @@ def diff_findings(old, new):
         before, after = unpaired(before, after), unpaired(after, before)
         appeared += after[len(before) :]
         resolved += before[len(after) :]
+
     return {"findings_appeared": appeared, "findings_resolved": resolved}
 
 
@@ -170,6 +178,7 @@ def traffic_totals(old, new):
             "new": b,
             "diff": None if a is None or b is None else b - a,
         }
+
     return t
 
 
@@ -201,8 +210,10 @@ def changes_doc(conn, old, new, note=None):
         "counts": {"total": 0, "sites": 0, **{k: 0 for k, _, _ in KINDS}},
         "worse": False,
     }
+
     if not (old and new):
         return d
+
     d["days"] = (
         datetime.datetime.strptime(new["finished"], store.STAMP)
         - datetime.datetime.strptime(old["finished"], store.STAMP)
@@ -211,6 +222,7 @@ def changes_doc(conn, old, new, note=None):
     d["new_sites"] = sorted(after.keys() - before.keys())
     d["gone_sites"] = sorted(before.keys() - after.keys())
     both = before.keys() & after.keys()
+
     o = {p["url"]: p for p in store.pages(conn, old["id"], both)}
     n = {p["url"]: p for p in store.pages(conn, new["id"], both)}
 
@@ -220,9 +232,11 @@ def changes_doc(conn, old, new, note=None):
 
     # over all sites, so a page that changed owner is still one page
     moves = diff_pages(o, n)
+    sites = []
     for host in sorted(both) + [""]:  # "" = findings of no site
         oh = {u: p for u, p in o.items() if p["host"] == host}
         nh = {u: p for u, p in n.items() if p["host"] == host}
+
         site = {
             "host": host,
             **{k: [e for e in v if owner(e) == host] for k, v in moves.items()},
@@ -232,15 +246,39 @@ def changes_doc(conn, old, new, note=None):
             ),
             "traffic": traffic_totals(list(oh.values()), list(nh.values())),
         }
+
         site["count"] = sum(len(site[k]) for k, _, _ in KINDS)
         if not site["count"] and not (oh or nh):
             continue
+
+        sites.append(site)
+
+    # A site new to the comparison has nothing to compare with, but its errors are news: they count as appeared.
+    for host in d["new_sites"]:
+        errors = [
+            x
+            for x in store.get_findings(conn, new["id"], host)
+            if x["severity"] == "error"
+        ]
+        if errors:
+            sites.append(
+                {
+                    "host": host,
+                    **{k: [] for k in moves},
+                    **diff_findings([], errors),
+                    "traffic": traffic_totals([], []),
+                    "count": len(errors),
+                }
+            )
+
+    for site in sorted(sites, key=lambda x: (x["host"] == "", x["host"])):
         d["sites"].append(site)
         d["counts"]["total"] += site["count"]
         d["counts"]["sites"] += bool(site["count"])
         for k, _, _ in KINDS:
             d["counts"][k] += len(site[k])
         d["worse"] = d["worse"] or is_worse(site)
+
     return d
 
 
@@ -258,6 +296,7 @@ def change_text(kind, e):
     """The part of a change line after the label."""
     if kind.startswith("findings_"):
         return f"{e['severity']} {escape(e['code'])}  {escape(e['where'])}"
+
     text = output.short(e["url"])
     if kind in ("google_lost", "google_gained"):
         text += f"  ({escape(reason(e['state']))})"
@@ -273,6 +312,7 @@ def change_text(kind, e):
             for v in (e["old"], e["new"])
         )
         text += f"  {escape(a)} -> {escape(b)}"
+
     return text
 
 
@@ -281,17 +321,21 @@ def change_lines(kind, entries):
     CONDENSE and have one URL pattern are one line with their number."""
     if not kind.startswith("findings_"):
         return [change_text(kind, e) for e in entries]
+
     same = {}
     for e in entries:
         same.setdefault((e["code"], e["severity"]), []).append(e)
+
     lines = []
     for (code, severity), es in same.items():
         found = urltools.url_patterns(
             [e["where"] for e in es if output.PLACE.match(e["where"])]
         )
+
         by = {}
         for e in es:
             by.setdefault(found.get(e["where"]), []).append(e)
+
         for pattern, group in by.items():
             if pattern and len(group) > CONDENSE:
                 lines.append(
@@ -299,6 +343,7 @@ def change_lines(kind, entries):
                 )
             else:
                 lines += [change_text(kind, e) for e in group]
+
     return lines
 
 
@@ -312,8 +357,10 @@ def traffic_text(t):
             for m, v in t[engine].items()
             if v["diff"] is not None
         ]
+
         if bits:
             parts.append(f"{engine.capitalize()} {', '.join(bits)}")
+
     return "; ".join(parts)
 
 
@@ -326,16 +373,20 @@ def show_changes(d):
     if d["to"] is None:
         output.out.print(NO_SNAPSHOT)
         return
+
     if d["from"] is None:
         output.out.print(
             f"only one snapshot so far (finished {store.minute(d['to']['finished'])} UTC): "
             "nothing to compare with yet. Run indexwatch sync again in a day or two."
         )
         return
+
     if d["note"]:
         output.out.print(f"[muted]{escape(d['note'])}[/]")
+
     when = [store.minute(x["finished"]) for x in (d["from"], d["to"])]
     c = d["counts"]
+
     apart = (
         f"{d['days']} day{'s' if d['days'] != 1 else ''} apart"
         if d["days"]
@@ -356,18 +407,22 @@ def show_changes(d):
             f"{head}: {c['total']} change{'s' if c['total'] != 1 else ''} "
             f"on {c['sites']} site{'s' if c['sites'] != 1 else ''}"
         )
+
     for s in d["sites"]:
         moved_traffic = traffic_differs(s["traffic"])
         if not s["count"] and not moved_traffic:
             continue
+
         output.out.print(f"\n[strong]{escape(s['host'] or '(not tied to a site)')}[/]")
         for kind, label, color in KINDS:
             for text in change_lines(kind, s[kind]):
                 output.out.print(f"  [{color}]{label:<13}[/] {text}")
+
         if moved_traffic:
             output.out.print(
                 f"  [muted]{'traffic':<13} {escape(traffic_text(s['traffic']))}[/]"
             )
+
     for what, hosts in (
         ("sites new in the later snapshot", d["new_sites"]),
         ("sites no longer in the later snapshot", d["gone_sites"]),
@@ -396,6 +451,7 @@ def cmd_changes(a):
         since_cutoff(
             a.since, {"finished": config.utc_now()}
         )  # a bad --since is a usage error whatever the history holds
+
     conn = config.open_store_ro()
     try:
         done = [x for x in store.snapshots(conn) if x["finished"]]
@@ -413,9 +469,11 @@ def cmd_changes(a):
                         f"no snapshot is as old as {a.since}: compared with the oldest one, "
                         f"snapshot {old['id']}"
                     )
+
         d = changes_doc(conn, old, done[0] if done else None, note)
     finally:
         conn.close()
+
     return output.finish(a, d, show_changes, 1 if d["worse"] else 0)
 
 
@@ -436,10 +494,14 @@ def ago(stamp):
         if secs >= size:
             n = int(secs // size)
             return f"{n} {unit}{'s' if n != 1 else ''} ago"
+
     return "just now"
 
 
-def status_row(host, pages, findings):
+def status_row(host, pages, findings, outside=()):
+    """The status numbers of a host's pages. outside = the engines that do not know the host: the pages they
+    were not asked about are `not_in` the engine, not unchecked."""
+
     def known(col):
         v = [p[col] for p in pages if p[col] is not None]
         return {"yes": sum(v), "asked": len(v)}
@@ -456,6 +518,8 @@ def status_row(host, pages, findings):
         "google_looked_up": g["asked"],
         "bing_known": b["yes"],
         "bing_looked_up": b["asked"],
+        "google_not_in": len(pages) - g["asked"] if "google" in outside else 0,
+        "bing_not_in": len(pages) - b["asked"] if "bing" in outside else 0,
         **{f"{e}_{m}": total(col) for e, m, col in TRAFFIC},
         "findings": {
             s: sum(x["severity"] == s for x in findings)
@@ -469,7 +533,23 @@ def status_doc(conn, snap, newer):
     sites = store.sites(conn, snap["id"])
     pages = store.pages(conn, snap["id"])
     finds = {h: store.get_findings(conn, snap["id"], h) for h in [*sites, ""]}
-    rows = [status_row(h, [p for p in pages if p["host"] == h], finds[h]) for h in sites]
+    rows = [
+        status_row(
+            h,
+            [p for p in pages if p["host"] == h],
+            finds[h],
+            [
+                e
+                for e in ("google", "bing")
+                if (sites[h].get(e) or {}).get("known") is False
+            ],
+        )
+        for h in sites
+    ]
+    total = status_row("total", pages, [x for h in sites for x in finds[h]])
+    for e in ("google", "bing"):
+        total[f"{e}_not_in"] = sum(r[f"{e}_not_in"] for r in rows)
+
     return {
         "snapshot": {k: snap[k] for k in ("id", "started", "finished")},
         "unfinished": newer,
@@ -482,7 +562,7 @@ def status_doc(conn, snap, newer):
             {n for s in sites.values() for n in s.get("not_connected", [])}
         ),
         "sites": rows,
-        "total": status_row("total", pages, [x for h in sites for x in finds[h]]),
+        "total": total,
         "general_findings": len(finds[""]),
         "search_console": report_view.overview_totals(conn),
         "google_not_indexed": [
@@ -502,6 +582,7 @@ def through(sites, *path):
             data = data.get(k) if isinstance(data, dict) else None
         if data:
             found.append(data)
+
     return max(found, default=None)
 
 
@@ -523,6 +604,7 @@ def show_status_header(d):
             else f"[unsure]snapshot {d['unfinished']} was interrupted; showing the latest finished one. "
             "Run indexwatch sync to continue.[/]"
         )
+
     s, t = d["snapshot"], d["through"]
     output.out.print(
         f"snapshot {s['id']} taken {store.minute(s['finished'])} UTC ({ago(s['finished'])}); "
@@ -531,8 +613,24 @@ def show_status_header(d):
             f"; [bad]{n.capitalize()} not connected[/]" for n in d["not_connected"]
         )
     )
+
     for n in d["not_connected"]:
         output.out.print(f"[muted]{n.capitalize()}: run indexwatch connect {n}[/]")
+
+
+def coverage(r, e):
+    """The markup of how many pages of a status row an engine answered about: "3/4+1?" (1 not looked up yet), then
+    "(2 not in Bing)" for pages of hosts the engine does not know; "" when it answered about none and the row has
+    no such page."""
+    asked, absent = r[f"{e}_looked_up"], r[f"{e}_not_in"]
+    name = e.capitalize()
+    if not asked:
+        return f"[muted]not in {name}[/]" if absent else ""
+
+    n = r[f"{e}_{'indexed' if e == 'google' else 'known'}"]
+    return output.frac(n, asked, r["pages"] - asked - absent) + (
+        f" [muted]({absent} not in {name})[/]" if absent else ""
+    )
 
 
 def status_table(d):
@@ -561,24 +659,18 @@ def status_table(d):
         ),
     )
 
-    def cell(r, e):
-        n, asked = (
-            r[f"{e}_{'indexed' if e == 'google' else 'known'}"],
-            r[f"{e}_looked_up"],
-        )
-        return output.frac(n, asked, r["pages"] - asked) if asked else "-"
-
     for r in [*d["sites"], d["total"]]:
         f = r["findings"]
         num = {
             k: "-" if r[k] is None else str(r[k])
             for k in (f"{e}_{m}" for e, m, _ in TRAFFIC)
         }
+
         tb.add_row(
             escape(r["host"]) if r is not d["total"] else "[strong]total[/]",
             str(r["pages"]),
-            cell(r, "google"),
-            cell(r, "bing"),
+            coverage(r, "google") or "-",
+            coverage(r, "bing") or "-",
             num["google_impressions"],
             num["google_clicks"],
             num["bing_impressions"],
@@ -587,6 +679,7 @@ def status_table(d):
             f"[warning]{f['warning']}[/]" if f["warning"] else "0",
             str(f["info"]),
         )
+
     return tb
 
 
@@ -596,12 +689,14 @@ def show_status_footer(d):
         output.out.print(
             f"[muted]{d['general_findings']} more findings belong to no site: indexwatch issues[/]"
         )
+
     for r in d["search_console"]:
         numbers = [
             f"{r[k]} {k.replace('_', ' ')}"
             for k in ("not_indexed", "indexed")
             if r[k] is not None
         ]
+
         output.out.print(
             "[muted]Search Console report"
             + (
@@ -619,6 +714,7 @@ def show_status_footer(d):
             + (f": {', '.join(numbers)}" if numbers else "")
             + ": indexwatch issues[/]"
         )
+
     for title, rows, key in (
         ("not indexed in Google", d["google_not_indexed"], "state"),
         ("unknown to Bing", d["bing_unknown"], None),
@@ -641,6 +737,7 @@ def cmd_status(a):
         d = status_doc(conn, snap, newer) if snap else {"snapshot": None}
     finally:
         conn.close()
+
     return output.finish(a, d, show_status)
 
 
@@ -674,11 +771,13 @@ def issues_doc(conn, snap, old, sites, host=None, members=False):
             g["property"] = prop
             g["link"] = google_api.REPORT_URL.format(urllib.parse.quote(prop, safe=""))
         g["since"] = old and {"snapshot": old["id"]}
+
     reports = report_view.report_groups(conn, site_properties(sites, host), members)
     report_view.link_query_roots(doc["groups"], reports)
     doc["groups"] += [
         {"id": f"g{n}", **g} for n, g in enumerate(reports, len(doc["groups"]) + 1)
     ]
+
     return doc
 
 
@@ -698,11 +797,13 @@ def cmd_issues(a):
             output.die(
                 f"{host} is not in snapshot {snap['id']} (sites: {', '.join(sites) or 'none'})"
             )
+
         doc = (
             issues_doc(conn, snap, old, sites, host, not getattr(a, "json", False))
             if snap
             else output.findings_doc([])
         )
+
         props = site_properties(sites, host)
         reports = [
             r
@@ -711,6 +812,7 @@ def cmd_issues(a):
         ]
     finally:
         conn.close()
+
     d = {
         "snapshot": snap and {k: snap[k] for k in ("id", "started", "finished")},
         "compared_with": old and old["id"],
@@ -735,6 +837,7 @@ def cmd_issues(a):
             for r in reports
         ],
     }
+
     return output.finish(
         a, d, lambda d: show_issues(d, a.all), 1 if d["counts"]["error"] else 0
     )
@@ -745,9 +848,11 @@ def show_issues(d, full=False):
     if d["snapshot"] is None:
         output.out.print(NO_SNAPSHOT)
         return
+
     output.out.print(
         f"[muted]findings of snapshot {d['snapshot']['id']}, finished {store.minute(d['snapshot']['finished'])} UTC[/]"
     )
+
     output.show_findings(d, full)
     show_reports(d, full)
 
@@ -785,6 +890,7 @@ def show_reports(d, full=False):
             )
             + ")[/]"
         )
+
         t = output.table(
             "reason",
             "severity",
@@ -795,6 +901,7 @@ def show_reports(d, full=False):
             "inspected since import",
             right=("pages", "change"),
         )
+
         for g in (g for g in groups if g["property"] == prop):
             r, c = g["refresh"], g["change"]
             t.add_row(
@@ -810,18 +917,21 @@ def show_reports(d, full=False):
                 f"{r['changed']} changed, [bad]{r['still']} still[/]",
             )
         output.out.print(t)
+
         for g in (g for g in groups if g["property"] == prop and g["explained_by"]):
             by = g["explained_by"]
             output.out.print(
                 f"[muted]{escape(output.printable(g['reason']))}: {g['params'][by['param']]} of its "
                 f"{g['refresh']['urls']} URLs carry ?{escape(output.printable(by['param']))}=, which {by['id']} above explains[/]"
             )
+
         for c in top["chart"]:
             output.out.print(
                 f"[muted]{escape(output.printable(c['name']))}: {c['value']} on {escape(output.printable(c['day']))}"
                 + ("" if c["earlier"] is None else f" (28 days before: {c['earlier']})")
                 + "[/]"
             )
+
         for g in groups if full else []:
             if g["property"] == prop and g.get("members"):
                 output.out.print(f"\n{escape(output.printable(g['reason']))}:")

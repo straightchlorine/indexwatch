@@ -1,5 +1,6 @@
 """The Google diagnosis: what Search Console says about a URL (the coverage states and their fixes), the evidence rules that explain it from what the history knows, and the findings and root causes made from the answers."""
 
+import collections
 import json
 import re
 import urllib.parse
@@ -328,6 +329,7 @@ def stored_answer(page):
     page links to this one."""
     if not page.get("g_checked") or page.get("g_indexed") is None:
         return None
+
     return {
         "indexStatusResult": {
             "verdict": "PASS" if page["g_indexed"] else "NEUTRAL",
@@ -348,10 +350,12 @@ def site_facts(host, pages, answers, listed, gsc, audit_codes):
     """What the evidence rules know about the site: its pages by path, the language folders it uses, the sitemap
     each page is listed in (listed: {url: sitemap}), what Search Console says about each sitemap it has
     (gsc: {sitemap: {downloaded, submitted}}), every sitemap named so far, and the audit codes of each page
-    (audit_codes: {url: set of codes})."""
+    (audit_codes: {url: set of codes}), and the html_hash of each app shell (`shells`): HTML that output.SHELL_PAGES
+    pages serve."""
     by_path = {}
     for p in pages:
         by_path.setdefault(urllib.parse.urlsplit(p["url"]).path, p)
+
     langs = sorted(
         {
             segs[1]
@@ -359,14 +363,19 @@ def site_facts(host, pages, answers, listed, gsc, audit_codes):
             if len(segs := path.split("/")) > 2 and LANGUAGE.match(segs[1])
         }
     )
+
     named = {
         s
         for a in answers.values()
         for s in a.get("indexStatusResult", {}).get("sitemap", [])
     }
+
+    hashes = collections.Counter(p["html_hash"] for p in pages if p.get("html_hash"))
+
     return {
         "host": host,
         "pages_by_path": by_path,
+        "shells": {h for h, n in hashes.items() if n >= output.SHELL_PAGES},
         "languages": langs,
         "listed": listed,
         "gsc": gsc,
@@ -392,21 +401,56 @@ def changed(page):
     return web.lastmod_date(page.get("lastmod") or "") if page else None
 
 
+def noindex_unseen(url, idx, site):
+    """Google saw noindex, and this run's audit of the page finds none."""
+    return idx.get("indexingState") in NOINDEX_STATES and not {
+        "noindex-meta",
+        "noindex-header",
+    } & set(site["audit_codes"].get(url, ()))
+
+
+def script_page(page, site):
+    """The raw HTML of the page says little of what Google renders: it is one of several pages that serve the same HTML
+    (an app shell, `site["shells"]`), or it has fewer words of text than min_words."""
+    words = page.get("words")
+    return page.get("html_hash") in site["shells"] or (
+        words is not None and words < config.CFG["min_words"]
+    )
+
+
 def rule_fixed_since_crawl(url, idx, page, site):
-    """R1: Google could not fetch the page, or saw noindex, and the page answers 200 without noindex now."""
+    """R1: Google could not fetch the page, or saw noindex, and the page answers 200 without noindex now. Not for a
+    page of script_page: its noindex may come from JavaScript (R1b)."""
     if not page or page.get("status") != 200 or not crawled(idx):
         return None
+
     fetch, day = idx.get("pageFetchState"), crawled(idx)
     if fetch in FETCH_CHANGED:
         text = f"Google {FETCH_TEXT[fetch]} on {day}; the page answers 200 now"
-    elif idx.get("indexingState") in NOINDEX_STATES and not {
-        "noindex-meta",
-        "noindex-header",
-    } & set(site["audit_codes"].get(url, ())):
+    elif noindex_unseen(url, idx, site) and not script_page(page, site):
         text = f"Google saw noindex on {day}; the page has none now"
     else:
         return None
+
     return text, "recrawl", f"{RECRAWL}, or Validate fix in the Page indexing report"
+
+
+def rule_noindex_by_script(url, idx, page, site):
+    """R1b: Google saw noindex on a page whose raw HTML has none and that JavaScript builds: the page may add it
+    itself. Nothing is claimed to be fixed, and the fix of the state stays."""
+    if (
+        page
+        and page.get("status") == 200
+        and script_page(page, site)
+        and noindex_unseen(url, idx, site)
+    ):
+        return (
+            "the server HTML has no noindex; if your JavaScript adds one, Google sees it when it renders the page",
+            "noindex-script",
+            None,
+        )
+
+    return None
 
 
 def rule_unsubmitted_sitemap(url, idx, page, site):
@@ -418,6 +462,7 @@ def rule_unsubmitted_sitemap(url, idx, page, site):
             "sitemap",
             "submit the sitemap: indexwatch submit --apply",
         )
+
     return None
 
 
@@ -426,6 +471,7 @@ def rule_sitemap_read(url, idx, page, site):
     sm = site["listed"].get(url)
     if not page or not sm or sm not in site["gsc"] or state_of(idx) != UNKNOWN:
         return None
+
     read, last = (site["gsc"][sm].get("downloaded") or "")[:10], changed(page)
     where = urltools.bare(sm)
     if not read:
@@ -434,12 +480,14 @@ def rule_sitemap_read(url, idx, page, site):
             "recrawl",
             f"{RECRAWL}, and link to it from a page Google has indexed",
         )
+
     if last and read < str(last):
         return (
             f"listed in {where}, which Google last read on {read}, before the page changed on {last}",
             "recrawl",
             f"resubmit the sitemap (indexwatch submit --apply --force), then {RECRAWL}",
         )
+
     return (
         f"listed in {where}, which Google read on {read}"
         + (f"; last changed {last}" if last else ""),
@@ -463,6 +511,7 @@ def rule_crawled_before_change(url, idx, page, site):
             "recrawl",
             f"{RECRAWL} so Google reads the current version",
         )
+
     return None
 
 
@@ -478,12 +527,14 @@ def twin_of(url, page, site):
     segs = urllib.parse.urlsplit(url).path.split("/")
     own = segs[1] if len(segs) > 2 and LANGUAGE.match(segs[1]) else None
     rest = segs[1:] if own is None else segs[2:]  # the path without its language folder
+
     paths = [] if own is None else ["/".join(["", *rest])]
     paths += ["/".join(["", lang, *rest]) for lang in site["languages"] if lang != own]
     for path in paths:
         twin = site["pages_by_path"].get(path)
         if twin and twin["g_indexed"] == 1:
             return path, twin
+
     return None
 
 
@@ -507,15 +558,18 @@ def rule_twin_no_hreflang(url, idx, page, site):
     from the page head, the Link header or the sitemap alike, so each counts."""
     if not page or state_of(idx) not in TWIN_STATES:
         return None
+
     found = twin_of(url, page, site)
     if found is None:
         return None
+
     path, twin = found
     mine, theirs = hreflang_of(page), hreflang_of(twin)
     lang = ((theirs or {}).get("lang") or "").upper() or "other"
     head = f"the {lang} version {path} is indexed"
     if mine is None or theirs is None:
         return head, None, None
+
     ab, ba = declared_to(mine, twin["url"]), declared_to(theirs, url)
     if ab and ba:
         how = (
@@ -524,6 +578,7 @@ def rule_twin_no_hreflang(url, idx, page, site):
             else "the pair is declared in the sitemap"
         )
         return f"{head}; {how}", None, None
+
     how = (
         "and there is no hreflang link between the two"
         if not (ab or ba)
@@ -547,6 +602,7 @@ def rule_shell(url, idx, page, site):
                 "content",
                 "prerender the text of this route so Google does not have to run JavaScript",
             )
+
     return None
 
 
@@ -574,6 +630,7 @@ def rule_canonical_js_only(url, idx, page, site):
             "canonical-html",
             "put the canonical link in the server HTML",
         )
+
     return None
 
 
@@ -597,12 +654,14 @@ def rule_canonical_query_only(url, idx, page, site):
     gc, base = idx.get("googleCanonical"), idx.get("userCanonical") or url
     if not gc or not query_only(gc, base):
         return None
+
     names = [n for n in urltools.query_names(gc) if n not in urltools.query_names(base)]
     fix = (
         f"drop {' and '.join(f'?{n}=' for n in names)} from your internal links: Google keeps the URL your links use"
         if names
         else ONE_URL_FIX
     )
+
     return (
         f"Google chose {path_query(gc)} over your canonical {path_query(base)}",
         "canonical",
@@ -620,6 +679,7 @@ def rule_canonical_elsewhere(url, idx, page, site):
         and not query_only(gc, idx.get("userCanonical") or url)
     ):
         return f"Google indexes {urltools.bare(gc)} instead", "canonical", ONE_URL_FIX
+
     return None
 
 
@@ -641,6 +701,7 @@ def rule_only_sitemap_links(url, idx, page, site):
         and all(is_sitemap(r, idx, site) for r in refs)
     ):
         return "only the sitemap links here", "links", LINKS_FIX
+
     return None
 
 
@@ -659,6 +720,7 @@ def rule_one_referrer(url, idx, page, site):
             "links",
             LINKS_FIX,
         )
+
     return None
 
 
@@ -671,6 +733,7 @@ def rule_no_referrers(url, idx, page, site):
         and not idx.get("sitemap")
     ):
         return "Google names no page or sitemap that links here", "links", LINKS_FIX
+
     return None
 
 
@@ -683,6 +746,7 @@ def rule_redirect_target(url, idx, page, site):
 
 RULES = (
     rule_fixed_since_crawl,
+    rule_noindex_by_script,
     rule_unsubmitted_sitemap,
     rule_sitemap_read,
     rule_crawled_before_change,
@@ -720,9 +784,11 @@ def explain(results, cause, fix, state=None):
         r is rule_fixed_since_crawl for r, _ in results
     ):
         fixes["state"] = fix
+
     for _, (_, topic, how) in results:
         if how:
             fixes.setdefault(topic, how)
+
     return "; ".join(s for _, (s, _, _) in results) or cause, "; ".join(
         fixes.values()
     ) or fix
@@ -737,9 +803,11 @@ def state_findings(where, state, idx, link, results):
     )
     if not sev:
         return []
+
     fixed = dict(results).get(
         rule_fixed_since_crawl
     )  # Google's trouble is over, as far as the page shows
+
     detail, action = explain(results, cause, fix, state)
     f = []
     for code, wanted in (
@@ -759,6 +827,7 @@ def state_findings(where, state, idx, link, results):
                     link=link,
                 )
             )
+
     return f
 
 
@@ -771,8 +840,10 @@ def check_findings(where, idx, link, results):
         value = idx.get(key)
         if not value or value == ok or "UNSPECIFIED" in value:
             continue
+
         text, how = values.get(value) or values["*"]
         over = fixed if value in FETCH_CHANGED or value in NOINDEX_STATES else None
+
         f.append(
             output.fnd(
                 code,
@@ -785,6 +856,7 @@ def check_findings(where, idx, link, results):
                 link=link,
             )
         )
+
     return f
 
 
@@ -793,6 +865,7 @@ def canonical_findings(where, idx, link, results):
     gc, uc = idx.get("googleCanonical"), idx.get("userCanonical")
     if not (gc and uc and not urltools.same_page(gc, uc)):
         return []
+
     canon = [
         x
         for x in results
@@ -803,6 +876,7 @@ def canonical_findings(where, idx, link, results):
             rule_canonical_elsewhere,
         )
     ]
+
     detail, action = explain(
         canon,
         f"Google indexes {urltools.bare(gc)}, not your canonical {urltools.bare(uc)}",
@@ -833,10 +907,12 @@ def url_findings(url, answer, page, site):
     where, state = urltools.bare(url), state_of(idx)
     indexed = idx.get("verdict") == "PASS" or state in INDEXED
     results = evidence(url, idx, page, site)
+
     f = state_findings(where, state, idx, link, results)
     if indexed:
         f += check_findings(where, idx, link, results)
         f += canonical_findings(where, idx, link, results)
+
     return f + rich_findings(where, answer, link)
 
 
@@ -856,6 +932,7 @@ def rich_findings(w, answer, link):
                 for i in item.get("issues") or []
             ):
                 found.setdefault(key[:2], []).append(key[2])
+
     if not found and rich.get("verdict") not in (
         None,
         "",
@@ -873,6 +950,7 @@ def rich_findings(w, answer, link):
                 link=link,
             )
         ]
+
     return [
         output.fnd(
             "google-rich-results",
@@ -908,6 +986,7 @@ def known_url_findings(host, known, kanswers, site):
     for k in known:
         if not (answer := kanswers.get(k["url"])):
             continue
+
         idx = answer.get("indexStatusResult") or {}
         state = state_of(idx)
         indexed = idx.get("verdict") == "PASS" or state in INDEXED
@@ -916,15 +995,18 @@ def known_url_findings(host, known, kanswers, site):
         )
         if sev is None:
             continue
+
         detail, action = explain(evidence(k["url"], idx, None, site), cause, fix, state)
         example = {
             "where": urltools.bare(k["url"]),
             "detail": detail,
             "link": answer.get("inspectionResultLink"),
         }
+
         groups.setdefault(
             (state or "not indexed", indexed, sev, patterns[k["url"]], action), []
         ).append((-(k.get("impressions") or 0), k["url"], example))
+
     f = []
     for (state, indexed, sev, pattern, action), rows in groups.items():
         for code, wanted in (
@@ -945,6 +1027,7 @@ def known_url_findings(host, known, kanswers, site):
                         examples=[x[2] for x in sorted(rows, key=lambda x: x[:2])[:3]],
                     )
                 )
+
     return f
 
 
@@ -956,6 +1039,7 @@ def sitemap_unsubmitted(listed, gsc, findings):
     places = {}
     for url, sitemap in listed.items():
         places.setdefault(sitemap, []).append(urltools.bare(url))
+
     f = []
     for sitemap, mine in places.items():
         members = [
@@ -965,6 +1049,7 @@ def sitemap_unsubmitted(listed, gsc, findings):
             and x["where"] in mine
             and x["finding"] in (UNKNOWN, DISCOVERED)
         ]
+
         if sitemap not in gsc and members:
             f.append(
                 output.fnd(
@@ -977,6 +1062,7 @@ def sitemap_unsubmitted(listed, gsc, findings):
                     members=members,
                 )
             )
+
     return f
 
 
@@ -1010,6 +1096,7 @@ def query_carriers(pages, answers, known, kanswers):
     for k in known:
         for name in urltools.query_names(k["url"]):
             carry(k["url"], name, kanswers.get(k["url"]))
+
     for p in pages:
         idx = (answers.get(p["url"]) or {}).get("indexStatusResult") or {}
         gc, own = idx.get("googleCanonical"), idx.get("userCanonical") or p["url"]
@@ -1017,12 +1104,14 @@ def query_carriers(pages, answers, known, kanswers):
             for name in set(urltools.query_names(gc)) - set(urltools.query_names(own)):
                 carry(gc, name, answers[p["url"]])
                 members.setdefault(name, set()).add(urltools.bare(p["url"]))
+
         refs = idx.get("referringUrls") or []
         shared = [set(urltools.query_names(r)) for r in refs]
         for name in set.intersection(*shared) if shared else ():
             for r in refs:
                 carry(r, name)
             members.setdefault(name, set()).add(urltools.bare(p["url"]))
+
     return carriers, members
 
 
@@ -1034,12 +1123,14 @@ def canonical_drops(name, carried):
         for a in carried.values()
         if a and (idx := a.get("indexStatusResult") or {}).get("userCanonical")
     ]
+
     drops = [
         idx
         for idx in named
         if name not in urltools.query_names(idx["userCanonical"])
         and name in urltools.query_names(idx.get("googleCanonical") or "")
     ]
+
     return len(named), len(drops)
 
 
@@ -1055,6 +1146,7 @@ def query_root(host, name, carried, members, bases):
         )
     ):
         return None
+
     values = query_values(carried, name)
     return output.fnd(
         "google-query-duplicates",
@@ -1079,9 +1171,11 @@ def query_duplicates(host, pages, answers, known, kanswers, findings):
     outside the sitemaps, findings: the findings made so far. The members are the places of the pages with such a
     canonical or links, and of the groups of known URLs with the parameter."""
     carriers, members = query_carriers(pages, answers, known, kanswers)
+
     bases = {urltools.norm(p["url"]) for p in pages} | {
         urltools.norm(k["url"]) for k in known
     }
+
     f = []
     for name, carried in sorted(carriers.items()):
         groups = {
@@ -1090,7 +1184,9 @@ def query_duplicates(host, pages, answers, known, kanswers, findings):
             if x["code"] == "google-urls-not-indexed"
             and name in urltools.query_names(f"//{x['where']}")
         }
+
         root = query_root(host, name, carried, {*members.get(name, ()), *groups}, bases)
         if root:
             f.append(root)
+
     return f

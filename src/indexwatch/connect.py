@@ -55,7 +55,9 @@ def ask(a, prompt, instead, secret=False):
                 output.die(
                     f"stdin is not a terminal, so there is nobody to ask. Use {instead}."
                 )
+
             return getpass.getpass(prompt).strip()
+
         say(a, prompt)
         return input().strip()
     except EOFError:
@@ -69,6 +71,7 @@ def put_env_key(path, key):
         old = config.env_lines(path)
     except OSError as e:
         output.die(f"cannot read {path}: {type(e).__name__}")
+
     keep = [x for x in old if config.env_key_value(x) is None]
     config.write_private(
         path, ("\n".join([*keep, f"BING_API_KEY={key}"]) + "\n").encode()
@@ -84,6 +87,7 @@ def already_connected(a, old):
             "could not reach Bing, so the key in use could not be checked. Try again later.",
             3,
         )
+
     if state == "ok":
         ok, bad = bing_api.split_sites(rows)
         # a key that only lives in the shell is gone in the next terminal: say where it is
@@ -101,6 +105,7 @@ def already_connected(a, old):
                 f"Bing is already connected: the key works and sees {len(ok)} verified sites.\nIt comes from {source}.\nTo store a different key: indexwatch connect bing --replace\nTo see everything: indexwatch doctor",
             ),
         )
+
     say(a, "The Bing key now in use is not accepted. Enter a new one.\n")
 
 
@@ -112,6 +117,7 @@ def new_bing_key(a):
             "BING_API_KEY is set in your environment, and indexwatch uses that variable, not the stored key.\n"
             "The key you store now only takes effect once you unset the variable.\n",
         )
+
     if a.key_stdin:
         key = sys.stdin.read().strip()
     else:
@@ -119,8 +125,10 @@ def new_bing_key(a):
         key = ask(
             a, "Paste the key here (it is not shown): ", "--key-stdin", secret=True
         )
+
     if not key:
         output.die("no key given. Nothing was stored.")
+
     state, rows = bing_api.bing_state(key)
     if state == "network":
         output.die(
@@ -131,6 +139,7 @@ def new_bing_key(a):
         output.die(
             f"Bing did not accept the key (HTTP {rows}). Nothing was stored.\nCopy the whole key from API Access, then run: indexwatch connect bing"
         )
+
     return key, rows
 
 
@@ -148,6 +157,7 @@ def show_bing_stored(a, path, ok, bad):
             f"\nNot verified yet ({len(bad)}), left out until Bing verifies them:"
             + "".join(f"\n  {u}" for u in bad),
         )
+
     say(
         a,
         f'\nA site missing? Add it in Bing Webmaster Tools ({config.BING_URL}). "Import from Google Search Console" there is the quick way.',
@@ -157,6 +167,7 @@ def show_bing_stored(a, path, ok, bad):
             a,
             "BING_API_KEY is set in your environment and is used before this file. Unset it (unset BING_API_KEY) or put this key in it.",
         )
+
     say(a, "\nNext: indexwatch doctor")
 
 
@@ -166,6 +177,7 @@ def cmd_connect_bing(a):
         done = already_connected(a, old)
         if done is not None:
             return done
+
     key, rows = new_bing_key(a)
     path = config.CFG["env_file"]
     put_env_key(path, key)
@@ -203,17 +215,20 @@ def verify_google(a, creds, save, email=None):
             output.die(
                 "Google says the Search Console API is not enabled in this project.\nEnable it (APIs & Services, Library, Google Search Console API), wait a minute, then run this command again. The credentials are stored."
             )
+
         if web.transient(e):
             save()
             output.die(
                 f"could not reach Google ({output.msg(e, 100)}). The credentials are stored.\nRun indexwatch doctor when the network is back.",
                 3,
             )
+
         in_use = config.google_source()
         output.die(
             f"Google did not accept the credentials: {output.msg(e, 150)}\nNothing was stored."
             + (f" The credentials in use are still {in_use[1]}." if in_use else "")
         )
+
     save()
     props = google_api.property_levels(entries)
     seen = [p for p in props if p["level"] != "unverified"]
@@ -234,8 +249,10 @@ def verify_google(a, creds, save, email=None):
                     a,
                     f"Log in with the Google account that owns the property: {config.GOOGLE_LOGIN}",
                 )
+
             say(a, "\nThen run: indexwatch doctor")
             return
+
         say(
             a,
             f"Google accepted the credentials. They see {len(seen)} properties:"
@@ -246,6 +263,7 @@ def verify_google(a, creds, save, email=None):
                 a,
                 "\nReading works. Full permission would be needed for `indexwatch submit`.",
             )
+
         say(a, "\nNext: indexwatch doctor")
 
     return props, render
@@ -272,11 +290,13 @@ def note_other_credentials(a, stored, what):
 def oauth_login(a):
     if a.key_file:
         output.die("use either --key-file or --oauth, not both.")
+
     secrets = Path(a.oauth).expanduser()
     if not secrets.is_file():
         output.die(
             f"{secrets} not found. Download the OAuth client file (type Desktop app) from the Google Cloud console."
         )
+
     from google_auth_oauthlib.flow import InstalledAppFlow
 
     say(
@@ -297,10 +317,12 @@ def oauth_login(a):
         show_url  # the library would print it on stdout, before the JSON
     )
     creds = flow.run_local_server(port=0, authorization_prompt_message="")
+
     path = config.token_path()
     props, render = verify_google(
         a, creds, lambda: config.write_private(path, creds.to_json().encode())
     )
+
     doc = {
         "kind": "oauth",
         "stored": str(path),
@@ -328,6 +350,7 @@ def read_key_file(path):
         output.die(
             f"cannot read {path} as a JSON file. Use the .json file the service account's Keys page downloaded."
         )
+
     if (
         isinstance(data, dict)
         and data.get("type") == "service_account"
@@ -335,10 +358,12 @@ def read_key_file(path):
         and data.get("private_key")
     ):
         return data
+
     if isinstance(data, dict) and ("installed" in data or "web" in data):
         output.die(
             f"{path} is an OAuth client file, not a service account key.\nFor a browser login use: indexwatch connect google --oauth {path}"
         )
+
     output.die(
         f"{path} is not a service account key. It must be the JSON key of a service account\n(its Keys page: Add key, Create new key, JSON)."
     )
@@ -349,6 +374,7 @@ def cmd_connect_google(a):
         output.die(
             "--write only goes with --oauth. A service account gets its rights from Search Console."
         )
+
     check_libraries()
     if a.oauth:
         return oauth_login(a)
@@ -357,6 +383,7 @@ def cmd_connect_google(a):
     else:
         say(a, GOOGLE_STEPS)
         given = ask(a, "Path of the downloaded key file: ", "--key-file PATH")
+
     src = Path(given.strip("\"' ")).expanduser()
     data = read_key_file(src)
     path = config.CFG["credentials"]
@@ -371,10 +398,12 @@ def cmd_connect_google(a):
             f"{src} cannot be loaded as a service account key ({type(e).__name__}). Nothing was stored.\n"
             "Download a new key from the service account's Keys page."
         )
+
     email = data["client_email"]
     props, render = verify_google(
         a, creds, lambda: config.write_private(path, src.read_bytes()), email
     )
+
     doc = {
         "kind": "service_account",
         "stored": str(path),

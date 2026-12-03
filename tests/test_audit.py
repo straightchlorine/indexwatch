@@ -50,6 +50,7 @@ def test_control_characters_do_not_reach_facts_or_findings(monkeypatch):
         '<meta name=description content="D\x1b[31mesc">'
         '<link rel=canonical href="https://example.com/a\x1b[2J">'
     )
+
     facts, f, _ = audit_html(monkeypatch, html(head))
     assert facts["title"] == "T]0;xitle"
     assert facts["description"] == "D[31mesc"
@@ -91,6 +92,7 @@ def test_canonical_compare_ignores_case_and_default_port(monkeypatch):
     for canon in ("https://Example.com/a", "https://example.com:443/a", "/a/"):
         head = f'<link rel=canonical href="{canon}">'
         assert "canonical-elsewhere" not in codes(audit_html(monkeypatch, html(head)))
+
     other = audit_html(
         monkeypatch, html('<link rel=canonical href="https://example.com/b">')
     )
@@ -161,6 +163,7 @@ def test_words_without_head_or_body_tags():
         "<title>a b c</title><meta charset=utf-8><h1>one two</h1><p>three four five six</p><script>x y z</script>"
     )
     assert p.words == 6
+
     q = audit.PageFacts()
     q.feed(
         "<html><head><title>a b</title><meta name=description content='x y'><body><p>one two three</p>"
@@ -172,6 +175,7 @@ def test_rule_thin():
     f = audit.rule_thin("app.example.com/", 8, 50)
     assert sev(f) == [("warning", "8 words of text in the raw HTML (threshold 50)")]
     assert "prerender" in f[0]["action"]
+
     assert audit.rule_thin("w", 50, 50) == [] and audit.rule_thin("w", 400, 50) == []
     assert (
         audit.rule_thin("hub/work", facts("page.html").words, 50) == []
@@ -185,6 +189,7 @@ def test_rule_thin():
 def test_shared_canonical_portal_routes():
     home, about = facts("shell.html"), facts("shell.html")
     assert home.canonical == about.canonical
+
     canons = {}
     for w, p in (
         ("app.example.com/", home),
@@ -192,6 +197,7 @@ def test_shared_canonical_portal_routes():
         ("www.example.com/work", facts("page.html")),
     ):
         canons.setdefault((w.split("/")[0], p.canonical), []).append(w)
+
     f = audit.rule_shared_canonical(canons)
     assert len(f) == 1 and f[0]["severity"] == "warning"
     assert f[0]["finding"] == f"2 routes share one canonical: {home.canonical}"
@@ -238,6 +244,7 @@ def test_robots_blocks_configured_api():
     f = audit.rule_robots("h.dev", API, "User-agent: *\nDisallow: /api/\n")
     assert sev(f) == [("error", f"robots.txt blocks the API the pages load: {API}")]
     assert "Soft 404" in f[0]["action"]
+
     assert (
         sev(audit.rule_robots("h.dev", API, "User-agent: Googlebot\nDisallow: /api/\n"))[
             0
@@ -278,6 +285,7 @@ def test_page_facts_collects_icon_links():
         '<link rel="icon" href="/f.svg"><link rel="icon" href="data:image/png;base64,AAA">'
     )
     assert p.icons == ["https://a.dev/f.svg", "https://a.dev/x/f.ico"]
+
     h = audit.PageFacts("https://www.example.com/work")
     h.feed(fx("page.html"))
     assert h.icons == ["https://www.example.com/icon?abc123"]
@@ -289,10 +297,12 @@ def test_icons():
         (404, "text/html"),
         (200, "text/html; charset=utf-8"),
     )
+
     assert audit.rule_icons("h", {"https://h/a.png": ok}, None) == []
     assert (
         audit.rule_icons("h", {"https://h/a.png": ok}, gone) == []
     )  # a declared icon works: /favicon.ico is not looked at
+
     f = audit.rule_icons(
         "h",
         {
@@ -306,6 +316,7 @@ def test_icons():
         ("warning", "declared icon does not resolve: https://h/b.png"),
         ("warning", "declared icon does not resolve: https://h/c.png"),
     ]
+
     assert sev(audit.rule_icons("h", {}, shell)) == [
         ("warning", "no icon: pages declare none and /favicon.ico is missing")
     ]
@@ -331,6 +342,7 @@ def test_host_findings_fetches_each_declared_icon_once(cfg, monkeypatch):
         "https://h.dev/a.png",
         "https://h.dev/b.png",
     ]
+
     seen.clear()
     audit.host_findings("https://h.dev", [])
     assert [u for u in seen if "robots" not in u] == ["https://h.dev/favicon.ico"]
@@ -340,6 +352,7 @@ def test_audit_with_fake_network(cfg, monkeypatch):
     cfg('[sites."api.example.com"]\napi = "https://api.example.com/api/stats"\n')
     html = {"content-type": "text/html"}
     shell, hub = fx("shell.html"), fx("page.html")
+
     fake_net(
         monkeypatch,
         {
@@ -370,6 +383,7 @@ def test_audit_with_fake_network(cfg, monkeypatch):
             ),
         },
     )
+
     f = audit.audit_findings(
         [
             "https://u.dev/",
@@ -380,6 +394,7 @@ def test_audit_with_fake_network(cfg, monkeypatch):
             "https://api.example.com/",
         ]
     )
+
     got = {(x["where"], x["finding"].split(":")[0]) for x in f}
     assert ("u.dev/gone", "sitemap URL returns HTTP 404") in got
     assert ("u.dev/old", "sitemap URL redirects to https") in got
@@ -388,6 +403,7 @@ def test_audit_with_fake_network(cfg, monkeypatch):
     assert ("api.example.com/", "3 words of text in the raw HTML (threshold 50)") in got
     assert ("u.dev", "2 routes share one canonical") in got
     assert ("u.dev", "declared icon does not resolve") in got
+
     assert not [
         x for x in f if x["where"] == "api.example.com" and "icon" in x["finding"]
     ]
@@ -397,6 +413,7 @@ def test_audit_with_fake_network(cfg, monkeypatch):
         for x in f
         if x["where"] == "u.dev/gone" and x["finding"] != "sitemap URL returns HTTP 404"
     ]  # HTML rules skipped
+
     assert not [
         x
         for x in f
@@ -413,14 +430,17 @@ def test_audit_relative_canonical_first_title_no_body_none_robots(cfg, monkeypat
         "<html lang=en><head><title>First</title><meta name=robots content='none'><link rel=canonical href='/p'></head>"
         "<svg><title>icon</title></svg> one two three four five"
     )
+
     p = audit.PageFacts()
     p.feed(page)
     assert (
         p.title == "First" and p.noindex and p.words == 5
     )  # the svg title is not text of the page
+
     fake_net(
         monkeypatch, {"https://a.dev/p": (200, {"content-type": "text/html"}, page)}
     )
+
     f = audit.audit_findings(["https://a.dev/p"])
     got = [x["finding"] for x in f]
     assert "meta robots noindex" in got
@@ -443,6 +463,7 @@ def audit_page(cfg, monkeypatch, desc):
         + "word " * 60
         + "</body></html>"
     )
+
     fake_net(
         monkeypatch,
         {
@@ -450,6 +471,7 @@ def audit_page(cfg, monkeypatch, desc):
             "https://a.dev/i.png": (200, {"content-type": "image/png"}, ""),
         },
     )
+
     return [
         x
         for x in audit.audit_findings(["https://a.dev/p"])
@@ -491,9 +513,11 @@ def test_description_length_rule(cfg, monkeypatch):
 def test_noindex_directive(content, hit):
     assert audit.noindex(content) is hit
     assert (sev(audit.rule_xrobots("w", {"x-robots-tag": content})) != []) is hit
+
     p = audit.PageFacts()
     p.feed(f'<meta name="robots" content="{content}">')
     assert p.noindex is hit
+
     assert (
         sev(audit.rule_api_header("https://a/api", 200, {"x-robots-tag": content})) == []
     ) is hit
@@ -510,6 +534,7 @@ def audit_one(cfg, monkeypatch, headers, body, url="https://a.dev/p"):
             "https://a.dev/favicon.ico": (200, b"", {"Content-Type": "image/x-icon"}),
         },
     )
+
     return audit.audit_findings([url])
 
 
@@ -520,6 +545,7 @@ def test_pdf_in_sitemap_gets_no_html_findings(cfg, monkeypatch):
         )
         == []
     )
+
     codes = {
         x["code"]
         for x in audit_one(
@@ -527,6 +553,7 @@ def test_pdf_in_sitemap_gets_no_html_findings(cfg, monkeypatch):
         )
     }
     assert "title-missing" in codes
+
     assert "title-missing" in {
         x["code"]
         for x in audit_one(
@@ -539,13 +566,16 @@ def test_pdf_in_sitemap_gets_no_html_findings(cfg, monkeypatch):
 def test_data_icon_counts_as_declared(cfg, monkeypatch):
     cfg("")
     page = '<html><head><link rel="icon" href="data:image/png;base64,AAA"></head><body>x</body></html>'
+
     p = audit.PageFacts("https://a.dev/p")
     p.feed(page)
     assert p.icons == [] and p.icon_inline
+
     seen = serve(
         monkeypatch,
         {"https://a.dev/p": (200, page.encode(), HTML), "https://a.dev/robots.txt": b""},
     )
+
     f = audit.audit_findings(["https://a.dev/p"])
     assert "icon-none" not in {x["code"] for x in f}
     assert not [u for u in seen if "favicon" in u or u.startswith("data:")]
@@ -567,6 +597,7 @@ def test_cjk_and_thai_words():
     assert audit.count_words("\u3053\u3093\u306b\u3061\u306f") == 5
     assert audit.count_words("\u4f60\u597d\u4e16\u754c abc def") == 6
     assert audit.count_words("\u0e2a\u0e27\u0e31\u0e2a\u0e14\u0e35") == 6
+
     p = audit.PageFacts()
     p.feed("<body><p>" + "\u4e2d" * 60 + "</p></body>")
     assert p.words == 60 and audit.rule_thin("w", p.words, 50) == []
@@ -586,6 +617,7 @@ def test_page_that_stays_429_or_5xx_is_incomplete_not_a_finding(
             "https://a.dev/favicon.ico": (200, b"", {"Content-Type": "image/x-icon"}),
         },
     )
+
     assert audit.audit_findings(["https://a.dev/p"]) == []
     assert output.FAILS and "fetch a.dev/p" in output.FAILS[0]
 
@@ -594,6 +626,7 @@ def test_icon_miss_is_only_4xx_or_html_200():
     for st in (0, 429, 500, 503):
         assert audit.rule_icons("h", {"https://h/a.png": (st, "")}, None) == []
         assert audit.rule_icons("h", {}, (st, "")) == []
+
     assert len(audit.rule_icons("h", {"https://h/a.png": (410, "")}, None)) == 1
     assert len(audit.rule_icons("h", {}, (200, "text/html"))) == 1
 
@@ -603,6 +636,7 @@ def test_googlebot_meta_and_canonical_case():
     p = audit.PageFacts()
     p.feed('<meta name="googlebot" content="noindex"><link rel="Canonical" href="/x">')
     assert p.noindex and p.canonical == "/x"
+
     q = audit.PageFacts()
     q.feed('<meta name="googlebot" content="all"><link rel="CANONICAL" href="/y">')
     assert not q.noindex and q.canonical == "/y"
@@ -631,6 +665,7 @@ def test_hreflang_follows_base_href_and_a_page_without_any_has_none():
         '<base href="https://b.dev/docs/"><link rel="alternate" hreflang="de" href="de/x/">'
     )
     assert p.hreflang == [("de", "https://b.dev/docs/de/x/")]
+
     q = audit.PageFacts("https://a.dev/")
     q.feed(fx("gsc/wiki-shell.html"))
     assert q.hreflang == [] and q.lang == "en"
@@ -640,6 +675,7 @@ def test_audit_page_facts_hold_the_hash_of_the_html_and_the_hreflang_json(monkey
     text = fx("gsc/blog-hreflang.html")
     url = "https://blog.example.dev/en/02-eda/"
     got, _, _ = audit_html(monkeypatch, text, url)
+
     assert got["html_hash"] == hashlib.sha256(text.encode()).hexdigest()[:16]
     assert json.loads(got["hreflang"]) == {
         "lang": "en",
@@ -649,8 +685,10 @@ def test_audit_page_facts_hold_the_hash_of_the_html_and_the_hreflang_json(monkey
             ["x-default", "https://blog.example.dev/02-eda/"],
         ],
     }
+
     other, _, _ = audit_html(monkeypatch, text + " ", url)
     assert other["html_hash"] != got["html_hash"] and len(got["html_hash"]) == 16
+
     nolang, _, _ = audit_html(monkeypatch, "<html><body><h1>x</h1></body></html>")
     assert json.loads(nolang["hreflang"]) == {"lang": None, "links": []}
 
@@ -667,6 +705,7 @@ def test_a_page_that_is_not_html_or_not_200_has_no_hash(monkeypatch):
             ),
         },
     )
+
     for url in (PAGE, "https://example.com/p.pdf"):
         facts_, _, _ = audit.audit_page(url)
         assert facts_["html_hash"] is None and facts_["hreflang"] is None
@@ -686,6 +725,7 @@ def shell_findings(cfg, monkeypatch, paths, page=None):
 def test_three_routes_that_serve_the_same_shell_are_one_root_cause(cfg, monkeypatch):
     f = shell_findings(cfg, monkeypatch, ["/t/Rojda", "/t/Animas", "/t/Tahoe"])
     (root,) = [x for x in f if x["code"] == "app-shell"]
+
     place = "wiki.example.dev: Wiki: Article Explorer"
     assert (root["severity"], root["source"], root["where"]) == (
         "warning",
@@ -695,6 +735,7 @@ def test_three_routes_that_serve_the_same_shell_are_one_root_cause(cfg, monkeypa
     assert root["finding"].startswith(
         '3 pages serve the same HTML: title "Wiki: Article Explorer", '
     )
+
     assert (
         root["finding"].endswith(" words of text, no canonical")
         and "None" not in root["finding"]
@@ -704,6 +745,7 @@ def test_three_routes_that_serve_the_same_shell_are_one_root_cause(cfg, monkeypa
         == "render each route on the server or prerender it, with its own title, text and canonical"
     )
     assert "members" not in root  # absorb() took it
+
     under = {x["code"]: x.get("under") for x in f if x["code"] != "app-shell"}
     mine = f"app-shell {place}"
     assert under["title-duplicate"] == mine and under["description-duplicate"] == mine
@@ -763,11 +805,13 @@ def test_rule_app_shell_reads_the_stored_rows_and_skips_rows_with_no_hash():
             "T", "h1"
         ),  # the same HTML on another host is another count
     }
+
     (root,) = audit.rule_app_shell(pages)
     assert root["where"] == "a.dev: T" and root["finding"].startswith(
         "3 pages serve the same HTML"
     )
     assert root["members"] == ["a.dev/1", "a.dev/2", "a.dev/3", "a.dev: T", "a.dev: d"]
+
     untitled = {f"https://a.dev/{n}": row(None, "x", description=None) for n in range(3)}
     (root,) = audit.rule_app_shell(untitled)
     assert root["where"] == "a.dev: (no title)" and root["members"] == [
@@ -783,9 +827,11 @@ def test_check_reports_a_shell_with_its_members_marked(bare_env, monkeypatch, ca
     table = page_table(host, paths)
     for path in paths:
         table[f"https://{host}{path}"] = (200, SHELL.encode(), HTMLH)
+
     serve(monkeypatch, table)
     code, out, _ = run_cli(monkeypatch, capsys, "check", host, "--json")
     (site,) = json.loads(out)["sites"]
+
     roots = [x for x in site["findings"] if x["code"] == "app-shell"]
     assert len(roots) == 1 and "members" not in roots[0]
     assert any(
@@ -806,6 +852,7 @@ def test_header_alternates_reads_rel_alternate_links_with_an_hreflang():
         '<mailto:x@example.dev>; rel="alternate"; hreflang="de", '
         '<https://blog.example.dev/x/>; rel="nofollow alternate"; hreflang="x-default"'
     )
+
     assert audit.header_alternates(url, value) == [
         ("pl", "https://blog.example.dev/02-eda/"),
         ("en", "https://blog.example.dev/en/02-eda/"),
@@ -823,6 +870,7 @@ def test_a_link_with_an_hreflang_that_is_not_rel_alternate_is_no_alternate():
         '<link hreflang="it" href="/it/x/">'
     )
     assert p.hreflang == []
+
     value = '</fr.css>; rel="preload"; hreflang="fr", </de/>; hreflang="de"'
     assert audit.header_alternates("https://a.dev/en/x/", value) == []
 
@@ -831,6 +879,7 @@ def test_the_link_header_adds_to_the_head_links_in_the_hreflang_json(monkeypatch
     url = "https://blog.example.dev/en/02-eda/"
     text = fx("gsc/blog-hreflang.html")
     head, _, _ = audit_html(monkeypatch, text, url)
+
     both, _, _ = audit_html(
         monkeypatch,
         text,
@@ -840,6 +889,7 @@ def test_the_link_header_adds_to_the_head_links_in_the_hreflang_json(monkeypatch
             '<https://blog.example.dev/de/02-eda/>; rel="alternate"; hreflang="de"'
         },
     )
+
     assert json.loads(both["hreflang"])["links"] == [
         *json.loads(head["hreflang"])["links"],
         [
@@ -855,6 +905,7 @@ def test_the_sitemap_pairs_of_a_page_are_kept_in_its_hreflang_json_when_it_has_a
     url = "https://blog.example.dev/en/02-eda/"
     html = "<html lang=en><head><title>t</title></head><body><h1>h</h1></body></html>"
     fake_net(monkeypatch, {url: (200, {"content-type": "text/html"}, html)})
+
     config.CFG.setdefault("min_words", 0)
     pairs = [("pl", "https://blog.example.dev/02-eda/"), ("en", url)]
     with_pairs, _, _ = audit.audit_page(url, pairs)
@@ -863,6 +914,7 @@ def test_the_sitemap_pairs_of_a_page_are_kept_in_its_hreflang_json_when_it_has_a
         "links": [],
         "sitemap": [list(x) for x in pairs],
     }
+
     plain, _, _ = audit.audit_page(url)
     assert json.loads(plain["hreflang"]) == {
         "lang": "en",

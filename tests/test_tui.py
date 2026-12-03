@@ -58,6 +58,7 @@ def snapshot(conn, n, sites):
             store.update_page(conn, snap, f"https://{host}{p}", **values)
         store.put_site(conn, snap, host, {"pages": len(pages), **data})
         store.replace_findings(conn, snap, host, finds)
+
     store.finish_snapshot(conn, snap, when)
     return snap
 
@@ -78,6 +79,7 @@ def make_db(folder, upto=3, bing=True):
     """Three snapshots of a.dev and b.dev (empty.dev joins in the third); returns the folder."""
     conn = store.open_db(folder)
     data = DATA if bing else {**DATA, "bing": {}, "not_connected": ["bing"]}
+
     off = (
         {}
         if bing
@@ -101,6 +103,7 @@ def make_db(folder, upto=3, bing=True):
         "/old": pg(),
     }
     snapshot(conn, 1, {"a.dev": (a1, data, [title]), "b.dev": ({"/": pg()}, data, [])})
+
     a2 = {
         "/": pg(),
         "/a": pg(title="A page"),
@@ -110,6 +113,7 @@ def make_db(folder, upto=3, bing=True):
     b2 = {"/": pg(), "/old": pg()}
     if upto > 1:
         snapshot(conn, 2, {"a.dev": (a2, data, [title]), "b.dev": (b2, data, [])})
+
     a3 = {
         "/": pg(g_impressions=50),
         "/a": pg(
@@ -136,6 +140,7 @@ def make_db(folder, upto=3, bing=True):
         ),
         LONG: pg(),
     }
+
     f3 = [
         find(
             "google-not-indexed", "error", "a.dev/a", "Crawled - currently not indexed"
@@ -143,6 +148,7 @@ def make_db(folder, upto=3, bing=True):
         find("title-length", "warning", "a.dev/new"),
         title,
     ]
+
     sites = {
         "a.dev": (a3, data, f3),
         "b.dev": (
@@ -152,8 +158,10 @@ def make_db(folder, upto=3, bing=True):
         ),
         "empty.dev": ({}, data, []),
     }
+
     if upto > 2:
         snapshot(conn, 3, sites)
+
     conn.close()
     return folder
 
@@ -241,6 +249,7 @@ async def test_sites_view_rows_and_header(db):
             "Bing impr",
             "changes since previous",
         ]
+
         assert rows(app) == [
             [
                 "a.dev",
@@ -265,6 +274,7 @@ async def test_sites_view_rows_and_header(db):
                 "2 lost, 1 new, 4 other",
             ],
         ]
+
         first, second = shown(app, "#head").splitlines()
         assert first == "indexwatch  sites"
         assert second.startswith("snapshot 3 taken 2026-11-14 08:30 UTC (")
@@ -280,6 +290,7 @@ async def test_pages_sort_filter_and_page_history(db):
     async with app.run_test(**kw) as pilot:
         await press(pilot, "enter")  # a.dev
         assert shown(app, "#head").startswith("indexwatch  sites > a.dev")
+
         assert rows(app)[0] == [
             "/",
             "indexed",
@@ -291,6 +302,7 @@ async def test_pages_sort_filter_and_page_history(db):
             "",
         ]
         assert paths(app)[:2] == ["/", "/a"] and paths(app)[3:] == ["/install/", "/new"]
+
         by_url = lambda: [r[0][:3] for r in rows(app)]  # noqa: E731
         await press(pilot, "G")  # not indexed first, then not checked, then indexed
         assert paths(app)[:2] == ["/a", "/new"] and paths(app)[2] == "/"
@@ -300,11 +312,13 @@ async def test_pages_sort_filter_and_page_history(db):
         assert paths(app)[0] == "/" and paths(app)[-1] == "/new"
         await press(pilot, "I")  # the same key again reverses
         assert paths(app)[0] == "/new" and paths(app)[-1] == "/"
+
         await press(pilot, "U")
         assert by_url() == ["/", "/a", "/do", "/in", "/ne"]
         await press(pilot, "U")
         assert by_url() == ["/ne", "/in", "/do", "/a", "/"]
         await press(pilot, "U")
+
         # the filter reads the visible text of the row, in any case, as you type
         await type_filter(pilot, "CRAWLED")
         assert paths(app) == ["/a"]
@@ -314,17 +328,21 @@ async def test_pages_sort_filter_and_page_history(db):
         )
         await press(pilot, "escape")  # clears it
         assert len(paths(app)) == 5 and app.top["filter"] == ""
+
         await press(pilot, *["down"] * paths(app).index("/a"))
         await type_filter(pilot, "zzz")
         assert paths(app) == [] and "nothing matches the filter 'zzz'" in shown(
             app, "#note"
         )
+
         await press(pilot, "escape")  # closes the line and clears the filter
         assert len(paths(app)) == 5 and not app.query_one("#line").display
+
         # into a page
         assert cursor(app) == "https://a.dev/a"  # the cursor stayed on the row
         await press(pilot, "enter")
         assert shown(app, "#head").startswith("indexwatch  sites > a.dev > /a")
+
         body = shown(app, "#body")
         assert "state         not indexed: Crawled - currently not indexed" in body
         assert "known since   2026-10-01" in body and "canonical     none" in body
@@ -334,6 +352,7 @@ async def test_pages_sort_filter_and_page_history(db):
         )
         assert "error   google-not-indexed  Crawled - currently not indexed" in body
         assert body.index("History") < body.index("first seen")
+
         assert tui_data.history("https://a.dev/a") == [
             (
                 "2026-11-14 08:30",
@@ -342,6 +361,7 @@ async def test_pages_sort_filter_and_page_history(db):
             ("2026-11-08 08:30", "title A -> A page"),
             ("2026-11-01 08:30", "first seen"),
         ]
+
         await press(pilot, "escape")
         assert shown(app, "#head").startswith("indexwatch  sites > a.dev\n")
         assert cursor(app) == "https://a.dev/a"  # where you were
@@ -357,6 +377,7 @@ async def test_page_view_says_not_checked_and_not_connected(db):
         await press(
             pilot, "enter", "down", "down", "down", "down", "enter"
         )  # a.dev /new
+
         body = shown(app, "#body")
         assert "state         not checked" in body
         assert (
@@ -366,6 +387,7 @@ async def test_page_view_says_not_checked_and_not_connected(db):
         assert "no, Bing" not in body and "state         no," not in body
         assert "title         none" in body and "HTTP status   200" in body
         assert "title-length" in body
+
         assert tui_data.history("https://a.dev/new") == [
             ("2026-11-14 08:30", "first seen")
         ]
@@ -381,6 +403,7 @@ async def test_changes_view_and_enter(db):
     async with app.run_test(**kw) as pilot:
         await type_in(pilot, "colon", "changes")
         await press(pilot, "enter")
+
         assert shown(app, "#head").startswith(
             "indexwatch  sites > changes (snapshot 2 to 3)"
         )
@@ -393,15 +416,18 @@ async def test_changes_view_and_enter(db):
             ["new finding", "b.dev", "b.dev", "info lastmod-missing"],
             ["added", "a.dev", "/new", "Google not checked, Bing not checked"],
         ]
+
         await press(pilot, "down", "down", "enter")  # a page that is gone
         assert shown(app, "#head").startswith("indexwatch  sites > changes")
         assert "not a page of the latest snapshot" in shown(app, "#msg")
+
         await press(pilot, "up", "up", "enter")
         assert shown(app, "#head").startswith(
             "indexwatch  sites > changes (snapshot 2 to 3) > /a"
         )
         await press(pilot, "escape")
         assert shown(app, "#head").startswith("indexwatch  sites > changes")
+
         await type_in(pilot, "colon", "sites")
         await press(pilot, "enter")
         assert shown(app, "#head").startswith("indexwatch  sites\n")
@@ -413,6 +439,7 @@ async def test_issues_view_and_enter(db):
     async with app.run_test(**kw) as pilot:
         await type_in(pilot, "colon", "issues")
         await press(pilot, "enter")
+
         assert rows(app) == [  # the groups, closed
             ["+", "error", "a.dev", "Crawled - currently not indexed: /a", "1", "new"],
             [
@@ -433,14 +460,18 @@ async def test_issues_view_and_enter(db):
             ],
             ["+", "info", "b.dev", "no lastmod", "1", "new"],
         ]
+
         assert "fix it" in shown(app, "#note")  # the group's action
         await press(pilot, "enter")  # open the first group
         assert [r[0] for r in rows(app)] == ["-", "", "+", "+", "+"]
         assert rows(app)[1][3] == "  /a  Crawled - currently not indexed"
+
         await press(pilot, "down", "enter")
         assert shown(app, "#head").startswith("indexwatch  sites > issues > /a")
+
         await press(pilot, "escape", "up", "enter")  # close the group again
         assert [r[0] for r in rows(app)] == ["+"] * 4
+
         await press(pilot, "down", "down", "down", "enter", "down", "enter")
         assert "not a page of the latest snapshot" in shown(
             app, "#msg"
@@ -455,8 +486,10 @@ async def test_command_line_and_help(db):
         await type_in(pilot, "colon", "nope")
         await press(pilot, "enter")
         assert "unknown command 'nope'" in shown(app, "#msg")
+
         await press(pilot, "colon", "escape")  # Esc closes the command line first
         assert app.mode is None and not app.query_one("#line").display
+
         await press(pilot, "question_mark")
         assert isinstance(app.screen, tui.HelpScreen)
         help_text = str(app.screen.query_one("Static").render())
@@ -465,10 +498,12 @@ async def test_command_line_and_help(db):
             and "Columns" in help_text
             and "not connected" in help_text
         )
+
         await press(pilot, "slash")  # nothing behind the help reacts
         assert app.mode is None
         await press(pilot, "escape")
         assert not isinstance(app.screen, tui.HelpScreen)
+
         exits = []
         app.exit = lambda *a, **k: exits.append(1)
         await type_in(pilot, "colon", "quit")
@@ -487,14 +522,17 @@ async def test_o_g_and_b_open_the_browser(db, web):
         assert web == ["https://a.dev/"]
         await press(pilot, "g")  # no page selected
         assert web == ["https://a.dev/"] and "select a page first" in shown(app, "#msg")
+
         await press(pilot, "b")
         assert web[-1] == "https://www.bing.com/webmasters"
         await press(pilot, "enter", "down", "o")  # /a
         assert web[-1] == "https://a.dev/a"
+
         await press(pilot, "g")  # /a has no stored link
         assert len(web) == 3 and "no Google link is stored for this page" in shown(
             app, "#msg"
         )
+
         await press(pilot, "down", "down", "g")  # /install/
         assert web[-1] == LINK
         await press(pilot, "enter", "o")  # from the page itself
@@ -554,8 +592,10 @@ async def test_r_runs_one_sync_shows_progress_and_reloads(db, procs, tmp_path):
         (proc,) = procs
         assert "-P" in proc.args[:3] and proc.args[-2:] == ["sync", "--json"]
         assert proc.kw["stdin"] == subprocess.DEVNULL
+
         await press(pilot, "r")  # one at a time
         assert len(procs) == 1 and "already running" in shown(app, "#msg")
+
         proc.lines.put("Google: inspected 10 pages\n")
         await settle(pilot, lambda: "Google: inspected 10 pages" in shown(app, "#head"))
         assert (
@@ -563,15 +603,18 @@ async def test_r_runs_one_sync_shows_progress_and_reloads(db, procs, tmp_path):
             .splitlines()[0]
             .endswith("sync: Google: inspected 10 pages")
         )
+
         conn = store.open_db(tmp_path / "data")  # what the child would have written
         snapshot(conn, 4, {"a.dev": ({"/": page()}, DATA, [])})
         conn.close()
+
         proc.finish(1, {"changes": {"counts": {"total": 3}}})
         await settle(pilot, lambda: app.proc is None)
         await settle(pilot, lambda: "snapshot 4 taken 2026-11-15" in shown(app, "#head"))
         assert "sync finished: 3 changes" in shown(app, "#msg")
         assert "sync:" not in shown(app, "#head")
         assert keys(rows(app)) == ["a.dev", "total"]
+
         await press(pilot, "r")  # and a new one may start
         assert len(procs) == 2
 
@@ -605,11 +648,13 @@ async def test_one_snapshot_only(cfg, tmp_path):
         await pilot.pause()
         assert rows(app)[0][-1] == "" and rows(app)[-1][-1] == ""  # no changes column
         assert "only one snapshot so far" in shown(app, "#note")
+
         await type_in(pilot, "colon", "changes")
         await press(pilot, "enter")
         assert rows(
             app
         ) == [] and "only one snapshot so far: nothing to compare" in shown(app, "#note")
+
         await press(pilot, "escape")
         await press(pilot, "enter")
         assert app.top["kind"] == "pages" and all(r[-1] == "" for r in rows(app))
@@ -625,8 +670,10 @@ async def test_an_engine_that_is_not_connected(cfg, tmp_path):
         assert site[3] == "not connected" and site[6] == "not connected"
         assert site[2] == "3/4+1?"
         assert "Bing not connected" in shown(app, "#head")
+
         await press(pilot, "enter")
         assert rows(app)[0][3] == "not connected"
+
         await press(pilot, "enter")
         assert "state         not connected" in shown(app, "#body")
 
@@ -637,6 +684,7 @@ async def test_the_interrupted_sync_is_in_the_header(db, tmp_path):
     conn.execute("INSERT INTO snapshot(started) VALUES ('2026-11-15T09:00:00Z')")
     conn.commit()
     conn.close()
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await pilot.pause()
@@ -649,6 +697,7 @@ async def test_a_sync_running_elsewhere_is_not_called_interrupted(db, tmp_path):
     conn.execute("INSERT INTO snapshot(started) VALUES ('2026-11-15T09:00:00Z')")
     conn.commit()
     conn.close()
+
     held = store.lock_sync(tmp_path / "data")
     try:
         app, kw = app_of()
@@ -676,8 +725,10 @@ async def test_a_site_with_no_pages_and_a_long_url_at_80_columns(db):
             "changes since previous",
         ]
         assert max(len(x) for x in screen_lines(app)) <= 80
+
         await press(pilot, "down", "down", "enter")  # empty.dev
         assert rows(app) == [] and "this site has no pages" in shown(app, "#note")
+
         await press(pilot, "escape", "up", "up", "enter")  # a.dev
         assert [c.label.plain for c in app.query_one("#table").columns.values()] == [
             "path",
@@ -687,11 +738,13 @@ async def test_a_site_with_no_pages_and_a_long_url_at_80_columns(db):
             "finds",
             "chg",
         ]
+
         long = rows(app)[2][0]
         assert (
             long.startswith("/docs/") and long.endswith("/index.html") and "..." in long
         )
         assert max(len(x) for x in screen_lines(app)) <= 80
+
         await press(pilot, "down", "down")
         assert LONG in shown(app, "#note")  # the full URL, for the selected row
         assert shown(app, "#note").startswith("https://a.dev" + LONG[:20])
@@ -703,11 +756,13 @@ def test_ui_and_no_arguments_with_no_snapshot(cfg, tmp_path, monkeypatch, capsys
     for argv in (("ui",), ()):
         code, out, _ = run_cli(monkeypatch, capsys, *argv)
         assert code == 0 and "indexwatch has no snapshot yet. Four steps" in out
+
     monkeypatch.setattr(
         cli, "has_terminal", lambda: True
     )  # a terminal changes nothing here
     code, out, _ = run_cli(monkeypatch, capsys)
     assert code == 0 and "has no snapshot yet" in out
+
     code, out, _ = run_cli(monkeypatch, capsys, "ui")
     assert code == 0 and "has no snapshot yet" in out
 
@@ -724,9 +779,11 @@ def test_no_arguments_on_a_terminal_starts_the_ui(db, monkeypatch, capsys):
     started = []
     monkeypatch.setattr(cli, "has_terminal", lambda: True)
     monkeypatch.setattr(tui, "run", lambda: started.append(1) or 0)
+
     assert run_cli(monkeypatch, capsys)[0] == 0
     assert run_cli(monkeypatch, capsys, "ui")[0] == 0
     assert started == [1, 1]
+
     code, out, _ = run_cli(monkeypatch, capsys, "--json")  # --json asks for the document
     assert code == 0 and json.loads(out)["command"] == "status" and started == [1, 1]
 
@@ -734,6 +791,7 @@ def test_no_arguments_on_a_terminal_starts_the_ui(db, monkeypatch, capsys):
 def test_other_commands_do_not_import_textual(db, tmp_path):
     config = tmp_path / "config.toml"
     config.write_text(f'data_dir = "{tmp_path / "data"}"\n')
+
     code = (
         "import sys\n"
         "from indexwatch import cli\n"
@@ -746,6 +804,7 @@ def test_other_commands_do_not_import_textual(db, tmp_path):
         "        pass\n"
         "print('textual' in sys.modules)\n"
     )
+
     done = subprocess.run(
         [sys.executable, "-c", code],
         capture_output=True,
@@ -753,6 +812,7 @@ def test_other_commands_do_not_import_textual(db, tmp_path):
         stdin=subprocess.DEVNULL,
         env={**__import__("os").environ, "INDEXWATCH_CONFIG": str(config)},
     )
+
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip().endswith("False")
 
@@ -766,6 +826,7 @@ async def test_a_sync_that_cannot_start_is_said_in_the_footer(db, monkeypatch):
         raise FileNotFoundError(2, "No such file or directory")
 
     monkeypatch.setattr(subprocess, "Popen", refuse)
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await press(pilot, "r")
@@ -778,6 +839,7 @@ def test_run_returns_the_return_code_of_the_app(db, monkeypatch):
         tui.IndexwatchApp, "run", lambda self, **k: setattr(self, "_return_code", 7)
     )
     assert tui.run() == 7
+
     monkeypatch.setattr(tui.IndexwatchApp, "run", lambda self, **k: None)
     assert tui.run() == 0
 
@@ -790,6 +852,7 @@ async def test_the_childs_last_line_is_cleaned_and_cut_to_the_width(db, procs):
         await press(pilot, "r")
         procs[0].lines.put("\x1b]0;PWNED\x07\x1b[31mred\x1b[0m\r" + "z" * 4000 + "\n")
         await settle(pilot, lambda: "zzzz" in shown(app, "#head"))
+
         head = shown(app, "#head").splitlines()
         assert len(head) == 2 and len(head[0]) <= 100
         assert "\x1b" not in head[0] and "\x07" not in head[0] and "\r" not in head[0]
@@ -802,15 +865,18 @@ async def test_o_on_a_row_of_no_site_opens_nothing(cfg, tmp_path, web):
     """Item 13: a finding that belongs to no site has an empty host."""
     folder = tmp_path / "data"
     cfg(f'data_dir = "{folder}"\n')
+
     conn = store.open_db(folder)
     sites = {"a.dev": ({"/": page()}, DATA, [])}
     snapshot(conn, 1, sites)
     snap2 = snapshot(conn, 2, sites)
+
     store.replace_findings(
         conn, snap2, "", [find("sitemap-missing", "warning", "(list)")]
     )
     conn.commit()
     conn.close()
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await type_in(pilot, "colon", "changes")
@@ -825,6 +891,7 @@ def test_the_ui_data_loads_without_creating_or_writing(cfg, tmp_path):
     cfg(f'data_dir = "{tmp_path / "data"}"\n')
     assert tui_data.load() is None and tui_data.history("https://a.dev/") == []
     assert not (tmp_path / "data").exists()
+
     folder = make_db(tmp_path / "ro")
     cfg(f'data_dir = "{folder}"\n')
     before = sorted(x.name for x in folder.iterdir())
@@ -844,11 +911,14 @@ async def test_the_sync_child_does_not_run_code_from_the_current_directory(
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await press(pilot, "r")
+
     monkeypatch.setattr(subprocess, "Popen", REAL_POPEN)
     argv = procs[0].args[:-2] + ["--version"]
+
     planted = tmp_path / "planted"
     planted.mkdir()
     (planted / "html.py").write_text("raise SystemExit(7)\n")
+
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     done = subprocess.run(argv, cwd=planted, env=env, capture_output=True, text=True)
     assert done.returncode == 0 and "indexwatch" in done.stdout
@@ -929,6 +999,7 @@ async def test_a_text_mode_browser_is_not_started_where_the_ui_cannot_be_suspend
         yield
 
     monkeypatch.setattr(tui.IndexwatchApp, "suspend", cannot)
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await press(pilot, "o")
@@ -943,6 +1014,7 @@ async def test_o_says_so_when_webbrowser_knows_no_browser_at_all(db, monkeypatch
 
     monkeypatch.setattr("webbrowser.get", none)
     monkeypatch.setattr("webbrowser.open", lambda url, *a, **k: False)
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await press(pilot, "o")
@@ -963,6 +1035,7 @@ async def test_a_sync_whose_output_cannot_be_read_does_not_stay_running(
             yield
 
     monkeypatch.setattr(subprocess, "Popen", Broken)
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await press(pilot, "r")
@@ -1003,6 +1076,7 @@ async def test_a_sync_that_ends_with_exit_3_after_storing_the_snapshot(db, procs
             "errors": ["Bing: GetUrlInfo failed"],
         }
         procs[0].finish(3, doc)
+
         await settle(pilot, lambda: app.proc is None)
         await pilot.pause()
         assert (
@@ -1019,6 +1093,7 @@ async def test_typing_a_filter_draws_the_table_once(db, monkeypatch):
     monkeypatch.setattr(
         tui.IndexwatchApp, "fill", lambda self: drawn.append(1) or real(self)
     )
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await press(pilot, "enter")
@@ -1035,9 +1110,11 @@ def lone_site(cfg, tmp_path, pages, finds=()):
     folder = tmp_path / "data"
     cfg(f'data_dir = "{folder}"\n')
     conn = store.open_db(folder)
+
     snap = snapshot(conn, 1, {"a.dev": (pages, DATA, [])})
     if finds:
         store.replace_findings(conn, snap, "", list(finds))
+
     conn.commit()
     conn.close()
 
@@ -1062,6 +1139,7 @@ async def test_stored_text_with_control_characters_is_clean_on_screen(cfg, tmp_p
         await press(pilot, "enter")
         assert all("\x1b" not in c and "\x07" not in c for r in rows(app) for c in r)
         assert "\x1b" not in shown(app, "#note")
+
         await press(pilot, "enter")
         assert "\x1b" not in shown(app, "#body") + shown(app, "#head")
         assert not any("\x1b" in line for line in screen_lines(app))
@@ -1089,9 +1167,11 @@ async def test_the_layout_follows_the_new_size_at_once(db):
             return [c.label.plain for c in app.query_one("#table").columns.values()]
 
         assert "Google crawl" in titles()
+
         await pilot.resize_terminal(80, 40)
         await pilot.pause()
         assert "Google crawl" not in titles() and "G impr" in titles()
+
         await pilot.resize_terminal(140, 40)
         await pilot.pause()
         assert "Google crawl" in titles() and "Google impr" in titles()
@@ -1113,6 +1193,7 @@ async def test_the_error_and_warning_counts_fit_on_the_sites_view(db, size):
 @pytest.mark.asyncio
 async def test_the_help_fits_80_columns_scrolls_and_q_closes_it(db):
     assert max(cell_len(x) for x in tui.HELP.splitlines()) <= 76
+
     app, kw = app_of((80, 24))
     async with app.run_test(**kw) as pilot:
         await press(pilot, "question_mark")
@@ -1120,6 +1201,7 @@ async def test_the_help_fits_80_columns_scrolls_and_q_closes_it(db):
         screen = "\n".join(screen_lines(app))
         for line in tui.HELP.splitlines()[:12]:
             assert line.strip() in screen
+
         await press(pilot, "q")
         assert not isinstance(app.screen, tui.HelpScreen)
 
@@ -1146,9 +1228,11 @@ async def test_the_sites_total_counts_the_findings_the_issues_view_lists(cfg, tm
             find("list-stale", "info", "(list)"),
         ],
     )
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         assert rows(app)[-1][4] == "0/1"
+
         await type_in(pilot, "colon", "issues")
         await press(pilot, "enter")
         listed = [r[1] for r in rows(app)]
@@ -1163,6 +1247,7 @@ async def test_a_filter_opens_every_group_and_clearing_it_closes_them_again(db):
         await type_in(pilot, "colon", "issues")
         await press(pilot, "enter")
         assert len(rows(app)) == 4 and app.top["open"] == set()
+
         await type_filter(pilot, "/new")
         assert [r[0] for r in rows(app)] == [
             "-",
@@ -1170,12 +1255,15 @@ async def test_a_filter_opens_every_group_and_clearing_it_closes_them_again(db):
         ]  # the group and the member that has the text
         assert rows(app)[0][3] == "title outside 50-60 characters: /new"
         assert rows(app)[1][3] == "  /new  something"
+
         await press(pilot, "escape")
         assert len(rows(app)) == 4 and [r[0] for r in rows(app)] == ["+"] * 4
+
         await type_filter(
             pilot, "lastmod"
         )  # the text is in a group's own row: all its members stay
         assert [r[0] for r in rows(app)] == ["-", ""]
+
         await type_filter(pilot, "zzz")
         assert rows(app) == [] and "nothing matches the filter" in app.empty
 
@@ -1187,10 +1275,12 @@ def test_only_the_open_groups_get_rows_for_their_members(db, monkeypatch):
     monkeypatch.setattr(
         tui_data, "member_row", lambda *a: built.append(a[3]) or real(*a)
     )
+
     cols, closed, _ = tui_data.issues_rows(data, False, set())
     assert [r.head for r in closed] == [True] * 4 and built == [] and len(cols) == 6
     _, one, _ = tui_data.issues_rows(data, False, {"g2"})
     assert len(one) == 5 and len(built) == 1
+
     _, every, _ = tui_data.issues_rows(data, False, None)
     assert len(every) == 8
 
@@ -1200,12 +1290,15 @@ def test_a_group_of_hundreds_costs_no_member_rows_until_it_is_opened(
 ):
     many = [find("title-length", "warning", f"a.dev/t/{n}") for n in range(600)]
     lone_site(cfg, tmp_path, {"/": page()}, many)
+
     data = tui_data.load()
     (group,) = data.groups
     assert (group["pattern"], group["count"]) == ("/t/{n}", 600)
+
     built = []
     real = tui_data.member_row
     monkeypatch.setattr(tui_data, "member_row", lambda *a: built.append(1) or real(*a))
+
     _, closed, _ = tui_data.issues_rows(data, False, set())
     assert built == [] and len(closed) == 1
     _, opened, _ = tui_data.issues_rows(data, False, {group["id"]})
@@ -1225,6 +1318,7 @@ def reported_site(cfg, tmp_path):
     folder = tmp_path / "data"
     cfg(f'data_dir = "{folder}"\n')
     conn = store.open_db(folder)
+
     root = output.fnd(
         "google-sitemap-unsubmitted",
         "error",
@@ -1233,6 +1327,7 @@ def reported_site(cfg, tmp_path):
         "sitemap is not in Search Console",
         "indexwatch submit --apply",
     )
+
     under = "google-sitemap-unsubmitted a.dev/s.xml"
     kids = [
         output.fnd(
@@ -1246,6 +1341,7 @@ def reported_site(cfg, tmp_path):
         )
         for n in ("a", "b")
     ]
+
     snap = snapshot(
         conn,
         1,
@@ -1257,6 +1353,7 @@ def reported_site(cfg, tmp_path):
             )
         },
     )
+
     chart = {"columns": ["Date", "Not indexed"], "rows": [["2026-11-20", 7]]}
     meta = {"property": PROP, "through": "2026-11-20", "chart": chart}
     store.add_report(
@@ -1287,6 +1384,7 @@ def reported_site(cfg, tmp_path):
         ],
         [],
     )
+
     urls = ["https://a.dev/a", "https://a.dev/gone", "https://a.dev/later"]
     store.add_report(
         conn,
@@ -1310,9 +1408,11 @@ def reported_site(cfg, tmp_path):
         ],
         [(u, "2026-11-20") for u in urls],
     )
+
     store.note_urls(
         conn, PROP, [(u, "a.dev", "import", None) for u in urls], "2026-11-22"
     )
+
     for u, state, verdict in (
         (urls[0], "Submitted and indexed", "PASS"),
         (urls[1], CRAWLED, "NEUTRAL"),
@@ -1321,6 +1421,7 @@ def reported_site(cfg, tmp_path):
         store.save_answer(
             conn, u, "2026-11-23", PROP, indexed(u, state, verdict)["inspectionResult"]
         )
+
     conn.commit()
     conn.close()
     return snap
@@ -1331,10 +1432,12 @@ async def test_report_groups_are_listed_after_the_findings_and_their_urls_are_th
     cfg, tmp_path, web
 ):
     reported_site(cfg, tmp_path)
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await type_in(pilot, "colon", "issues")
         await press(pilot, "enter")
+
         got = rows(app)
         assert [r[:3] for r in got] == [
             ["+", "error", "a.dev"],  # the root cause; its two findings are inside it
@@ -1343,6 +1446,7 @@ async def test_report_groups_are_listed_after_the_findings_and_their_urls_are_th
         ]
         assert got[1][3:] == [f"{CRAWLED} (Failed)", "12", ""]
         assert got[2][3:] == ["Soft 404 (Passed)", "3", ""]
+
         await press(pilot, "down", "enter")  # open the critical reason
         assert [r[0] for r in rows(app)] == ["+", "-", "", "", "", "+"]
         assert [r[3] for r in rows(app)[2:5]] == [
@@ -1350,12 +1454,15 @@ async def test_report_groups_are_listed_after_the_findings_and_their_urls_are_th
             f"  a.dev/gone  still: {CRAWLED}",
             "  a.dev/later  not inspected since the import",
         ]
+
         await press(pilot, "g")  # a group row: its Search Console page
         assert web == [REPORT_LINK]
+
         await press(
             pilot, "down", "down", "enter"
         )  # a URL that is no page of the snapshot
         assert "not a page of the latest snapshot" in shown(app, "#msg")
+
         await press(pilot, "up", "enter")  # a page of the snapshot
         assert shown(app, "#head").startswith("indexwatch  sites > issues > /a")
         await press(pilot, "escape", "up", "enter")  # close the group
@@ -1376,12 +1483,14 @@ async def test_the_findings_a_root_cause_explains_are_under_it_when_it_is_open(
             rows(app)[0][3] == "sitemap is not in Search Console"
             or "sitemap" in rows(app)[0][3]
         )
+
         await press(pilot, "enter")
         got = rows(app)
         assert [r[0] for r in got] == ["-", "", "+", "+", "+"]
         assert got[1][3] == "  /s.xml  sitemap is not in Search Console"
         assert got[2][3] == f"  {CRAWLED}: /{{slug}}" and got[2][4] == "2"
         assert app.rows["g2"].head and app.rows["g2"].group == "g2"
+
         await press(pilot, "down", "down", "enter")  # open the explained group
         assert [r[0] for r in rows(app)] == ["-", "", "-", "", "", "+", "+"]
 
@@ -1389,6 +1498,7 @@ async def test_the_findings_a_root_cause_explains_are_under_it_when_it_is_open(
 @pytest.mark.asyncio
 async def test_the_page_view_has_what_google_answered(cfg, tmp_path, web):
     lone_site(cfg, tmp_path, {"/a": page(g_link=None), "/b": page(g_link=None)})
+
     conn = store.open_db(tmp_path / "data")
     answer = indexed("https://a.dev/a")["inspectionResult"]
     idx = answer["indexStatusResult"]
@@ -1399,13 +1509,16 @@ async def test_the_page_view_has_what_google_answered(cfg, tmp_path, web):
         userCanonical="https://a.dev/a?x=1",
         googleCanonical="https://a.dev/a",
     )
+
     store.save_answer(conn, "https://a.dev/a", "2026-11-13", PROP, answer)
     conn.commit()
     conn.close()
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await press(pilot, "enter", "enter")  # /a
         body = shown(app, "#body")
+
         assert f"console link  {answer['inspectionResultLink']}" in body
         assert "you declared  https://a.dev/a?x=1" in body
         assert (
@@ -1416,8 +1529,10 @@ async def test_the_page_view_has_what_google_answered(cfg, tmp_path, web):
             "referred by   https://a.dev/r0, https://a.dev/r1, https://a.dev/r2 (and 2 more)"
             in body
         )
+
         await press(pilot, "g")
         assert web == [answer["inspectionResultLink"]]
+
         await press(pilot, "escape", "down", "enter")  # /b has no stored answer
         body = shown(app, "#body")
         assert "console link" not in body and "referred by" not in body
@@ -1435,11 +1550,13 @@ async def test_the_page_view_has_the_detail_and_the_fix_of_a_finding(cfg, tmp_pa
         "link to it from the home page",
         detail="3 pages link here",
     )
+
     folder = tmp_path / "data"
     cfg(f'data_dir = "{folder}"\n')
     conn = store.open_db(folder)
     snapshot(conn, 1, {"a.dev": ({"/a": page()}, DATA, [f])})
     conn.close()
+
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await press(pilot, "enter", "enter")

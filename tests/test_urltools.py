@@ -23,6 +23,7 @@ def test_the_real_wiki_urls_make_two_patterns_by_query():
         if "://wiki.example.dev/t/" in r["keys"][0]
         and r["keys"][0] != "https://wiki.example.dev/t/"
     ]
+
     assert (
         len(urls) > 25
         and any("?size=" in u for u in urls)
@@ -38,6 +39,7 @@ def test_the_real_blog_and_portal_urls_make_one_slug_each():
         if u.startswith("https://blog.example.dev/en/0")
     ]
     assert len(blog) == 3 and patterns(blog) == {"/en/{slug}/"}
+
     portal = [u for u in gsc("inspections.json") if "docs.portal." in u]
     assert len(portal) == 3 and patterns(portal) == {
         "/",
@@ -54,6 +56,7 @@ def test_a_polish_twin_and_the_english_pages_are_different_patterns():
             "https://blog.example.dev/02-eda/",
         ]
     )
+
     assert (
         got["https://blog.example.dev/02-eda/"] == "/02-eda/"
     )  # one of its kind: written as it is
@@ -63,6 +66,7 @@ def test_a_polish_twin_and_the_english_pages_are_different_patterns():
 def test_the_real_shop_pages_are_one_slug_per_depth():
     urls = [u for u in gsc("inspections.json") if "shop." in u]
     got = urltools.url_patterns(urls)
+
     assert len(urls) == 14
     assert got["https://shop.example.dev/"] == "/"
     assert {
@@ -76,6 +80,7 @@ def test_the_real_shop_pages_are_one_slug_per_depth():
 def test_a_blog_page_and_a_work_page_stay_literal():
     got = urltools.url_patterns(["https://a.dev/blog/x", "https://a.dev/work/y"])
     assert set(got.values()) == {"/blog/x", "/work/y"}
+
     got = urltools.url_patterns(
         ["https://a.dev/blog/x", "https://a.dev/blog/z", "https://a.dev/work/y"]
     )
@@ -93,6 +98,7 @@ def test_digits_and_query_values_are_written_as_n_and_v():
             "https://a.dev/p/3?sort=old&page=7",
         ]
     )
+
     assert got["https://a.dev/p/1"] == "/p/{n}"
     assert got["https://a.dev/p/22?page=2&sort=new"] == "/p/{n}?page={n}&sort={v}"
     assert (

@@ -49,8 +49,10 @@ def check_bing(doc):
     except output.Die as e:  # an env file that is not UTF-8 text
         b.update(state="problem", problem=e.text)
         return
+
     if b["source"] is None:
         return
+
     b["state"], rows = bing_api.bing_state()
     if b["state"] == "ok":
         b["verified"], b["unverified"] = bing_api.split_sites(rows)
@@ -79,9 +81,11 @@ def check_google(doc):
     if problem := config.google_env_problem():
         g.update(state="problem", kind="environment", problem=problem)
         return
+
     src = config.google_source()
     if src is None:
         return
+
     g["kind"], g["path"] = src[0], str(src[1])
     try:
         import google.auth  # noqa: F401
@@ -95,6 +99,7 @@ def check_google(doc):
             problem="the Google libraries are not installed (pip install --upgrade indexwatch)",
         )
         return
+
     try:
         info = json.loads(src[1].read_text(encoding="utf-8"))
         g["email"] = info.get("client_email")
@@ -108,6 +113,7 @@ def check_google(doc):
             problem=config.unreadable_key(src[1]),
         )
         return
+
     try:
         svc = output.quietly(
             google_api.gsc
@@ -115,6 +121,7 @@ def check_google(doc):
     except output.Die as e:
         g.update(state="problem", problem=e.text.split("\n")[0])
         return
+
     try:
         entries = google_api.gsc_entries(svc)
     except Exception as e:
@@ -126,7 +133,9 @@ def check_google(doc):
                 state="problem",
                 problem=f"Google refused the credentials: {output.msg(e, 100)}",
             )
+
         return
+
     g["state"] = "ok"
     g["properties"] = google_api.property_levels(entries)
     if src[0] != "token":
@@ -143,7 +152,9 @@ def sitemap_locs(base):
                 rows = web.parse_sitemap(text) or web.parse_sitemap(text, "sitemap")
             except ValueError:
                 rows = []
+
             return [loc for loc, _ in rows]
+
     return None
 
 
@@ -157,10 +168,12 @@ def check_sites(doc):
         *(f"https://{h}/" for h in config.CFG["sites"]),
     ):
         bases.setdefault(urltools.host(url), urltools.origin(url) + "/")
+
     props = [p["site"] for p in g["properties"] if p["level"] != "unverified"]
     locs = {h: sitemap_locs(base) for h, base in sorted(bases.items())}
     # the scheme of the pages, as in sync: a Bing site may be http:// while the pages are https://
     pages = {h: urltools.page_base(base, locs[h] or []) for h, base in bases.items()}
+
     doc["sites"] = [
         {
             "host": h,
@@ -185,23 +198,28 @@ def check_untracked(doc):
     doc["untracked"], doc["untracked_problems"] = [], []
     if doc["google"]["state"] != "ok":
         return
+
     config.TODAY = config.today()
     tracked = {s["host"] for s in doc["sites"] if s["tracked"]}
     for p in doc["google"]["properties"]:
         if p["level"] == "unverified":
             continue
+
         seen, hosts = {}, {}
         try:
             google_api.google_page_traffic(28, p["site"], seen=seen)
         except Exception as e:
             if web.transient(e):
                 output.FAILS.append(f"Google searchanalytics.query: {output.msg(e)}")
+
             doc["untracked_problems"].append(f"{p['site']}: {output.msg(e, 100)}")
             continue
+
         for url in seen:
             host = urltools.host(url)
             if host not in tracked:
                 hosts[host] = hosts.get(host, 0) + 1
+
         doc["untracked"] += [
             {"host": h, "property": p["site"], "urls": n}
             for h, n in sorted(hosts.items())
@@ -235,6 +253,7 @@ def next_step(doc):
         return f'add your site in Bing Webmaster Tools ({config.BING_URL}); "Import from Google Search Console" is the quick way'
     if g["state"] == "ok" and not g["properties"]:
         return f"add {g['email'] or who(g)} as a user of the property in Search Console (Settings, Users and permissions)"
+
     for s in sites:
         if s["bing"] is False:
             return f"add {s['host']} in Bing Webmaster Tools ({config.BING_URL})"
@@ -245,8 +264,10 @@ def next_step(doc):
     for s in sites:
         if not s["sitemap"]:
             return f"publish a sitemap for {s['host']} and list it in its robots.txt"
+
     if doc["data"]["snapshots"] == 0:
         return "run indexwatch sync"
+
     return "run indexwatch sync every day or two"
 
 
@@ -377,6 +398,7 @@ def show_sites(doc):
     if not doc["sites"]:
         output.out.print("\nno sites yet")
         return
+
     output.out.print(f"\nsites ({len(doc['sites'])}):")
     for s in doc["sites"]:
         bits = [
@@ -398,6 +420,7 @@ def show_untracked(doc):
             f"{u['host']} has {n} URL{'s' if n != 1 else ''} with Google impressions in the last 28 days; "
             f'to track it add [sites."{u["host"]}"] to the config',
         )
+
     for text in doc["untracked_problems"]:
         line("problem", "google", f"search data not read: {text}")
 
@@ -409,6 +432,7 @@ def cmd_doctor(a):
             "exists": config.CFG["path"].exists(),
         }
     }
+
     for name, check in (
         ("data", lambda: history(doc)),
         ("bing", lambda: check_bing(doc)),
@@ -420,14 +444,17 @@ def cmd_doctor(a):
             net = web.transient(e)
             if net:
                 output.FAILS.append(f"{name}: {output.msg(e)}")
+
             text = f"the check failed: {output.msg(e, 150)}"
             if name == "data":
                 doc["data"]["problem"] = text
             else:
                 doc[name].update(state="network" if net else "problem", problem=text)
+
     check_sites(doc)
     check_untracked(doc)
     doc["next"] = next_step(doc)
+
     bad = (
         doc["bing"]["state"] == "rejected"
         or "problem" in (doc["bing"]["state"], doc["google"]["state"])

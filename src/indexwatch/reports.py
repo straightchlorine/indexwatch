@@ -87,6 +87,7 @@ def read_export(path):
         output.die(f"{path} is not a ZIP file, a folder or a CSV file")
     if path.suffix.lower() == ".zip" and not zipfile.is_zipfile(path):
         output.die(f"{path} is not a ZIP file")
+
     try:
         if path.is_file() and zipfile.is_zipfile(path):
             with zipfile.ZipFile(path) as z:
@@ -119,6 +120,7 @@ def read_export(path):
         ValueError,
     ) as e:
         output.die(f"cannot read {path}: {e}")
+
     texts, ignored = {}, []
     for name, data in got.items():
         role = role_of(name)
@@ -126,6 +128,7 @@ def read_export(path):
             ignored.append(name)
         else:
             texts[role] = data.decode("utf-8-sig", errors="replace")
+
     return texts, ignored
 
 
@@ -147,6 +150,7 @@ def day(text):
             ).isoformat()
         except ValueError:
             pass
+
     return None
 
 
@@ -172,6 +176,7 @@ def read_rows(text):
     rows = read_table(text)
     if not rows:
         return []
+
     keys = [HEADERS.get(k := output.plain(h).lower(), k) for h in rows[0]]
     return [
         {k: cell(c) or None for k, c in zip(keys, row, strict=False)}
@@ -189,6 +194,7 @@ def read_chart(text):
         [d, *(number(c) for c in r[1:])] for r in table[1:] if r and (d := day(r[0]))
     ]
     through = max((r[0] for r in rows if len(r) > 1 and r[1] is not None), default=None)
+
     return {"columns": columns, "rows": rows}, through
 
 
@@ -215,12 +221,14 @@ def read_drilldown(texts):
         for r in read_rows(texts.get("metadata", ""))
     }
     reason = meta.get("issue") or meta.get("reason")
+
     urls = {}
     for r in read_rows(texts["table"]):
         if r.get("url") and urltools.is_url(r["url"]):
             urls.setdefault(
                 r["url"], day(r.get("last_crawled")) or r.get("last_crawled")
             )
+
     return (
         diagnosis.state_label(reason) if reason else None,
         meta.get("validation") or meta.get("validation status"),
@@ -239,6 +247,7 @@ def export_property(name, known, override):
         return override
     if not name:
         return None
+
     asked = name.replace("___", "://").replace("_", "/")
     for p in (
         f"sc-domain:{name}",
@@ -252,6 +261,7 @@ def export_property(name, known, override):
     ):
         if p in known:
             return p
+
     return (
         f"sc-domain:{name}"
         if re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", name)
@@ -287,6 +297,7 @@ def digest_of(prop, texts):
         (role, "\n".join(x.rstrip() for x in text.strip().splitlines()))
         for role, text in texts.items()
     )
+
     return hashlib.sha256(
         repr((prop, same)).encode("utf-8", errors="replace")
     ).hexdigest()
@@ -302,11 +313,13 @@ def parse_export(path, known, override=None):
         output.die(
             f"--property takes sc-domain:example.com or a URL like https://example.com/, not {override}"
         )
+
     texts, ignored = read_export(path)
     if not (texts.keys() & {"critical", "non-critical", "table"}):
         output.die(
             f"{path} is not a Search Console Page indexing export: no Critical issues.csv and no Table.csv in it"
         )
+
     folder = path.parent if path.suffix.lower() == ".csv" else path
     prop = export_property(
         (re.match(r"(?i)(.*?)-Coverage", folder.name) or [None, None])[1],
@@ -317,6 +330,7 @@ def parse_export(path, known, override=None):
         output.die(
             f"cannot tell the property of {folder.name}; run with --property sc-domain:example.com"
         )
+
     overview = bool(texts.keys() & {"critical", "non-critical"})
     try:
         chart, through = read_chart(texts.get("chart", ""))
@@ -333,11 +347,13 @@ def parse_export(path, known, override=None):
                 )
     except (csv.Error, ValueError) as e:  # a field csv cannot hold
         output.die(f"cannot read {path}: {e}")
+
     inside = [x for x in urls if google_api.property_for(x[0], [prop]) == prop]
     if len(inside) < len(urls):
         output.progress(
             f"{path.name}: {len(urls) - len(inside)} of {len(urls)} URLs are not in {prop} and are left out"
         )
+
     return {
         "path": path,
         "ignored": ignored,
@@ -364,6 +380,7 @@ def drilldown_row(conn, x):
         ),
         {},
     )
+
     return {
         "reason": x["reason"],
         "source": wanted.get("source"),
@@ -388,6 +405,7 @@ def import_one(conn, x):
                 "imported": report["imported"][:10],
             }
         }
+
     rows = x["rows"] or [drilldown_row(conn, x)]
     meta = {
         "property": x["prop"],
@@ -400,6 +418,7 @@ def import_one(conn, x):
         "imported": config.utc_now(),
         "chart": x["chart"],
     }
+
     before = report_view.latest_rows(conn, x["prop"]) if x["kind"] == "overview" else []
     rid = store.add_report(conn, meta, rows, x["urls"])
     store.note_urls(
@@ -408,6 +427,7 @@ def import_one(conn, x):
         [(u, urltools.host(u), "import", None) for u, _ in x["urls"]],
         str(config.TODAY),
     )
+
     past = {r["reason"]: r["pages"] for r in before}
     return {
         "imported": {
@@ -441,6 +461,7 @@ def looks_like_export(path):
     export, is none."""
     if not re.search(r"(?i)-coverage", path.name):
         return False
+
     try:
         if path.is_dir():
             names = [f.name for f in path.glob("*.csv")]
@@ -453,6 +474,7 @@ def looks_like_export(path):
             return False
     except (OSError, zipfile.BadZipFile):
         return False
+
     return any(
         role_of(n) in ("critical", "non-critical", "table")
         for n in names
@@ -470,12 +492,14 @@ def find_exports(dirs):
             entries = list(Path(d).iterdir())
         except OSError:
             continue
+
         for p in entries:
             try:
                 if (p.is_dir() or p.suffix.lower() == ".zip") and looks_like_export(p):
                     found[p] = (p.stat().st_mtime, p.name)
             except OSError:
                 continue
+
     return sorted(found, key=found.get)
 
 
@@ -498,10 +522,12 @@ def refresh(conn):
     newest = {}
     for r in store.reports(conn, kind="drilldown"):
         newest.setdefault((r["property"], r["reason"]), r)
+
     known = {
         p: {k["url"]: k for k in store.known_urls(conn, p)}
         for p in {p for p, _ in newest}
     }
+
     todo = {}
     for (prop, _), r in newest.items():
         fixed = {
@@ -509,6 +535,7 @@ def refresh(conn):
             for u, (_, outcome) in report_view.answered_since(conn, r).items()
             if outcome == "fixed"
         }
+
         todo.setdefault(prop, []).append(
             [
                 u["url"]
@@ -518,27 +545,32 @@ def refresh(conn):
                 and gather.stale(known[prop][u["url"]]["checked"], False)
             ]
         )
+
     done = {}
     for prop, lists in todo.items():
         turns = dict.fromkeys(
             u for group in itertools.zip_longest(*lists) for u in group if u
         )
         urls = sorted(turns, key=lambda u: gather.known_order(known[prop][u])[:-1])
+
         limit = store.calls_left(
             conn, str(config.TODAY), prop, config.CFG["inspect_budget"]
         )
         got = gather.inspect_known(conn, prop, urls, limit)
+
         tried = len(got["inspected"]) + len(got["failed"])
         if got["failed"]:
             output.FAILS.append(
                 f"Google URL inspection: {len(got['failed'])} of {tried} failed ({got['errors'][0]})"
             )
+
         done[prop] = {
             "inspected": len(got["inspected"]),
             "failed": len(got["failed"]),
             "left": len(urls) - tried,
             "stopped": got["stopped"] if tried < len(urls) else None,
         }
+
     return {
         "properties": done,
         "reports": [
@@ -553,6 +585,7 @@ def cmd_import(a):
     config.TODAY = config.today()
     if a.refresh:
         config.need_google()
+
     scan = [Path(a.path)] if a.path else find_exports(config.CFG["import_dirs"])
     if not scan and not a.refresh:
         output.die(
@@ -560,6 +593,7 @@ def cmd_import(a):
                 dirs=", ".join(with_tilde(x) for x in config.CFG["import_dirs"])
             )
         )
+
     parsed = parse_scan(a, scan)  # an exit 2 above this line has created nothing
     lock = config.lock_sync()
     try:
@@ -571,6 +605,7 @@ def cmd_import(a):
             conn.close()
     finally:
         lock.close()
+
     return output.finish(a, d, show_import, code)
 
 
@@ -583,6 +618,7 @@ def parse_scan(a, scan):
         known = known_properties(conn)
     finally:
         conn.close()
+
     parsed, refused = [], None
     for path in scan:
         try:
@@ -591,8 +627,10 @@ def parse_scan(a, scan):
             if a.path:
                 raise
             refused = e
+
     if refused and not (parsed or a.refresh):
         raise refused
+
     return parsed
 
 
@@ -606,11 +644,14 @@ def run_import(a, conn, parsed):
             got.get("imported") or got["already"]
         )
         conn.commit()
+
     d["ignored"] = sorted({n for x in d["imported"] for n in x.pop("ignored")})
+
     code = 0
     if a.refresh:
         d["refresh"] = refresh(conn)
         code = int(any(r["still"] for r in d["refresh"]["reports"]))
+
     return d, code
 
 
@@ -621,6 +662,7 @@ def show_import(d):
             if x["kind"] == "overview"
             else f"{x['reason']}, {x['urls']} URLs of {x['property']}"
         )
+
         output.out.print(
             f"imported {escape(output.printable(x['file']))} as report {x['report']}: "
             f"{escape(output.printable(what))}, exported {x['exported']}"
@@ -630,6 +672,7 @@ def show_import(d):
                 else ""
             )
         )
+
         t = output.table(
             "reason",
             "source",
@@ -638,6 +681,7 @@ def show_import(d):
             "change",
             right=("pages", "change"),
         )
+
         for r in x["rows"]:
             t.add_row(
                 escape(output.printable(r["reason"])),
@@ -647,14 +691,17 @@ def show_import(d):
                 output.trend(r["previous"], r["change"]) or "-",
             )
         output.out.print(t)
+
     for x in d["already"]:
         output.out.print(
             f"{escape(output.printable(x['file']))}: already imported on {x['imported']} (report {x['report']}): nothing new"
         )
+
     if d["ignored"]:
         output.out.print(
             f"[muted]ignored files: {escape(output.printable(', '.join(d['ignored'])))}[/]"
         )
+
     if d["refresh"] is not None:
         show_refresh(d["refresh"])
 
@@ -667,6 +714,7 @@ def show_refresh(r):
             + "[/]"
         )
         return
+
     t = output.table(
         "reason",
         "URLs",
@@ -678,6 +726,7 @@ def show_refresh(r):
         "validation",
         right=("URLs", "inspected", "fixed", "changed", "still", "left"),
     )
+
     for x in r["reports"]:
         t.add_row(
             escape(output.printable(x["reason"])),
@@ -690,6 +739,7 @@ def show_refresh(r):
             escape(output.printable(x["validation"] or "-")),
         )
     output.out.print(t)
+
     for prop, p in r["properties"].items():
         output.out.print(
             f"{escape(prop)}: inspected {p['inspected']}"

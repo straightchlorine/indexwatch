@@ -15,11 +15,13 @@ def test_all_sites_is_the_union_of_what_is_connected(cfg, monkeypatch):
     monkeypatch.setattr(
         google_api, "google_hosts", lambda: ["https://g.dev/", "https://b.dev/"]
     )
+
     assert engines.all_sites() == [
         "https://b.dev/",
         "https://conf.dev/",
         "https://g.dev/",
     ]
+
     monkeypatch.setattr(config, "bing_connected", lambda: False)
     monkeypatch.setattr(
         bing_api, "bing_sites", lambda: pytest.fail("Bing is not connected")
@@ -29,6 +31,7 @@ def test_all_sites_is_the_union_of_what_is_connected(cfg, monkeypatch):
         "https://b.dev/",
         "https://conf.dev/",
     ]
+
     monkeypatch.setattr(config, "google_connected", lambda: False)
     monkeypatch.setattr(
         google_api, "google_hosts", lambda: pytest.fail("Google is not connected")

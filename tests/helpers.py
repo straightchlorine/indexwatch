@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS inspect_calls(
     PRIMARY KEY (day, property)
 ) WITHOUT ROWID;
 """
+
 V2_HEAD = """
 BEGIN;
 CREATE TABLE IF NOT EXISTS snapshot(
@@ -96,12 +97,15 @@ CREATE TABLE IF NOT EXISTS finding(
 );
 CREATE INDEX IF NOT EXISTS finding_snapshot ON finding(snapshot_id, host);
 """
+
 V2_TAIL = """
 PRAGMA user_version = 2;
 COMMIT;
 """
+
 V2_SCHEMA = V2_HEAD + V2_INSPECT_CALLS + V2_TAIL
 V1_SCHEMA = (V2_HEAD + V2_TAIL).replace("user_version = 2", "user_version = 1")
+
 HTTP_ERRORS: list[
     urllib.error.HTTPError
 ] = []  # closed after each test by close_http_errors
@@ -182,6 +186,7 @@ class FakeBing:
 
     def __call__(self, method, body=None, tries=4, base=2.0, **params):
         self.calls.append((method, body, tries))
+
         if method == "GetFeeds":
             return 200, [
                 {
@@ -190,8 +195,10 @@ class FakeBing:
                     "LastCrawled": "/Date(1700000000000)/",
                 }
             ]
+
         if method == "GetUrlSubmissionQuota":
             return self.quota
+
         return 200, {}
 
     def submits(self):
@@ -234,8 +241,10 @@ def sub_args(**kw):
 def run_main(monkeypatch, capsys, argv, fn):
     monkeypatch.setattr(sys, "argv", ["indexwatch", *argv])
     monkeypatch.setattr(sync, "cmd_sites", fn)
+
     with pytest.raises(SystemExit) as e:
         cli.main()
+
     cap = capsys.readouterr()
     return e.value.code, cap.out, cap.err
 
@@ -268,10 +277,12 @@ def serve(monkeypatch, table):
             raise r
         if isinstance(r, bytes):
             r = (200, r)
+
         st, body, *h = r
         hd = list((h[0] if h else {}).items())
         if st >= 400:
             raise http_error(req.full_url, st, body=body)
+
         return FakeResp(req.full_url, hd, body, st)
 
     monkeypatch.setattr(urllib.request, "urlopen", uo)
@@ -350,6 +361,7 @@ def good_page(url):
     t = (url + " " + "x" * 60)[:55]
     d = (url + " " + "d" * 200)[:155]
     words = " ".join(["word"] * 60)
+
     return (
         f'<!doctype html><html lang="en"><head><title>{t}</title>'
         f'<meta name="description" content="{d}">'
@@ -364,10 +376,12 @@ def world(paths, robots="Sitemap: https://a.dev/s.xml\n", lastmods=None, sitemap
     """A site at https://a.dev: robots.txt, one sitemap and good pages."""
     urls = [f"https://a.dev{p}" for p in paths]
     lm = lastmods or {}
+
     t = {
         "https://a.dev/robots.txt": robots.encode(),
         "https://a.dev/i.png": (200, b"png", {"Content-Type": "image/png"}),
     }
+
     if sitemap:
         t["https://a.dev/s.xml"] = (
             "<urlset>"
@@ -379,8 +393,10 @@ def world(paths, robots="Sitemap: https://a.dev/s.xml\n", lastmods=None, sitemap
             )
             + "</urlset>"
         ).encode()
+
     for u in urls:
         t[u] = (200, good_page(u), HTMLH)
+
     return t
 
 
@@ -407,6 +423,7 @@ def page_table(host, paths):
             + "</urlset>"
         ).encode(),
     }
+
     t.update({u: (200, good_page(u), HTMLH) for u in urls})
     return t
 
@@ -441,6 +458,7 @@ class World:
             {h: list(paths) for h in hosts},
             list(hosts),
         )
+
         self.table = {}
         self.bing_calls, self.inspected, self.bodies = [], [], []
         self.lookup_fail = {}  # url -> HTTP status Bing answers with
@@ -448,6 +466,7 @@ class World:
         self.answers = {}  # url -> Google inspection answer or exception
         self.g_traffic = {"https://a.dev/a": (2, 10)}
         self.g_sitemaps = None  # the sitemaps Search Console lists: None = each host's s.xml, else dicts
+
         self.rebuild()
         self.seen = serve(monkeypatch, self.table)
         site_open = urllib.request.urlopen
@@ -473,6 +492,7 @@ class World:
         sp = urllib.parse.urlsplit(url)
         method, q = sp.path.rsplit("/", 1)[-1], dict(urllib.parse.parse_qsl(sp.query))
         self.bing_calls.append((method, q.get("url")))
+
         d = []
         if method == "GetUserSites":
             d = [  # a site given as a URL is used as it is
@@ -501,14 +521,17 @@ class World:
         elif method == "GetUrlInfo":
             if self.on_lookup:
                 self.on_lookup(q["url"])
+
             if q["url"] in self.lookup_fail:
                 raise http_error(
                     url, self.lookup_fail[q["url"]], body=f"boom {KEY}".encode()
                 )
+
             d = {
                 "DiscoveryDate": msd(datetime.date(2026, 1, 1)),
                 "LastCrawledDate": msd(datetime.date(2026, 2, 1)),
             }
+
         return FakeResp(url, [], json.dumps({"d": d}).encode())
 
     def service(self):
@@ -519,6 +542,7 @@ class World:
 
         def query(siteUrl, body):
             w.bodies.append(body)
+
             if body["dimensions"] == ["date"]:
                 rows = [
                     {"keys": [str(config.TODAY - datetime.timedelta(days=n))]}
@@ -529,6 +553,7 @@ class World:
                     {"keys": [u], "clicks": c, "impressions": i, "position": 3}
                     for u, (c, i) in w.g_traffic.items()
                 ]
+
             return req(lambda: {"rows": rows})
 
         def inspect(body):
@@ -607,7 +632,9 @@ def bing_4xx(w):
                 "InIndex": 1,
                 "CrawledPages": 1,
             }
+
             return FakeResp(url, [], json.dumps({"d": [row]}).encode())
+
         return orig(url)
 
     w.bing_answer = answer
@@ -646,17 +673,21 @@ def put_snapshot(tmp_path, finished, pages, findings=None, data=None):
         snap = conn.execute(
             "INSERT INTO snapshot(started, finished) VALUES (?, ?)", (finished, finished)
         ).lastrowid
+
         for host, rows in pages.items():
             default = {"pages": len(rows), "not_connected": []}
             store.put_site(conn, snap, host, (data or {}).get(host, default))
+
             for path, cols in rows.items():
                 url = f"https://{host}{path}"
                 conn.execute(
                     "INSERT INTO page(snapshot_id, url, host) VALUES (?, ?, ?)",
                     (snap, url, host),
                 )
+
                 if cols:
                     store.update_page(conn, snap, url, **cols)
+
             store.replace_findings(
                 conn,
                 snap,
@@ -666,6 +697,7 @@ def put_snapshot(tmp_path, finished, pages, findings=None, data=None):
                     for c, sev, where in (findings or {}).get(host, [])
                 ],
             )
+
         conn.commit()
         return snap
     finally:
@@ -716,12 +748,14 @@ def two_syncs(cfg, monkeypatch, capsys, tmp_path, today, lose="/a"):
     conf(cfg, tmp_path)
     w = World(monkeypatch)
     sync_json(monkeypatch, capsys)
+
     today(1)
     w.answers = {
         f"https://a.dev{lose}": indexed(
             f"https://a.dev{lose}", "Crawled - currently not indexed", "NEUTRAL"
         )
     }
+
     return w
 
 
@@ -791,8 +825,10 @@ def run(monkeypatch, capsys, *argv, stdin=None):
     monkeypatch.setattr(sys, "argv", ["indexwatch", *argv])
     if stdin is not None:
         monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+
     with pytest.raises(SystemExit) as e:
         cli.main()
+
     cap = capsys.readouterr()
     return e.value.code, cap.out, cap.err
 
@@ -858,6 +894,7 @@ def fake_google(monkeypatch, svc=None, flow_creds=None):
     rec = types.SimpleNamespace(
         sa=[], sa_info=[], user=[], built=[], flow=[], refreshed=[], user_creds=None
     )
+
     mods = {}
     for name in (
         "google",
@@ -936,6 +973,7 @@ def sa_key(path, email="robot@proj.iam.gserviceaccount.com"):
             }
         )
     )
+
     return path
 
 
@@ -952,6 +990,7 @@ def sitemap_published(
         "sitemaps_of",
         lambda site: [site + "sitemap.xml"] if declared is None else list(declared),
     )
+
     seen = []
 
     def fetch_full(url, limit=0):
@@ -1000,6 +1039,7 @@ def page(url, **kw):
         "hreflang": None,
         "a_checked": "2026-11-27",
     }
+
     return {**row, **kw}
 
 

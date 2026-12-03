@@ -65,7 +65,7 @@ colors and bold switch off by themselves when piped; set NO_COLOR=1 for plain te
 
 exit codes:
   0  ran, nothing to act on
-  1  ran and found problems: check or issues with an error, changes or sync where something got worse, a failed submission, list sync with changes to make, import --refresh with URLs that still have the reported problem
+  1  ran and found problems: check or issues with an error, changes or sync where something got worse (an error of a site new since the snapshot before counts), a failed submission, list sync with changes to make, import --refresh with URLs that still have the reported problem
   2  usage or setup error: missing key, bad config, a key the engine rejects, a sync or import started while another one runs, a file that is no export
   3  an API or the network failed, or lookups kept failing; 3 takes precedence over 1, and the JSON
      document still carries the findings and problem counts. Google lookups left over by inspect_budget
@@ -95,6 +95,7 @@ def cmd_home(a, ui=False):
         have = snapshots.latest_snapshot(conn)[0]
     finally:
         conn.close()
+
     if have and ui and not has_terminal():
         output.die(
             "indexwatch ui needs a terminal; indexwatch status prints the same numbers"
@@ -139,10 +140,12 @@ def whole_number(low):
             n = int(text)
         except ValueError:
             n = low - 1
+
         if n < low:
             raise argparse.ArgumentTypeError(
                 f"{text!r} is not a whole number of {low} or more"
             )
+
         return n
 
     return parse
@@ -178,12 +181,14 @@ def add_setup_commands(sub, add):
         default=200,
         help="check the first N sitemap URLs of a site, 0 = all (default %(default)s)",
     )
+
     c = add(
         sub,
         "connect",
         None,
         "store and check the credentials of an engine (writes only the tool's own files)",
     ).add_subparsers(dest="sub", metavar="engine", required=True)
+
     s = add(
         c,
         "bing",
@@ -201,6 +206,7 @@ def add_setup_commands(sub, add):
         action="store_true",
         help="store a new key even when the one in use works",
     )
+
     s = add(
         c,
         "google",
@@ -221,6 +227,7 @@ def add_setup_commands(sub, add):
         action="store_true",
         help="with --oauth: also allow writing (indexwatch submit --apply); default is read only",
     )
+
     add(
         sub,
         "doctor",
@@ -251,13 +258,14 @@ def add_snapshot_commands(sub, add):
         action="store_true",
         help="ask the engines about every page again, whatever the checked dates say (Google inspections still stop at the day's inspect_budget)",
     )
+
     s = add(
         sub,
         "changes",
         snapshots.cmd_changes,
         "what changed between two snapshots: pages, Google and Bing state, HTTP status, titles, findings, traffic (reads the history)\n"
         "Compares the latest snapshot with the one before it. Exit 1 when something got worse: a page lost in Google or Bing, "
-        "a page that no longer answers 200, a new error or warning finding.",
+        "a page that no longer answers 200, a new error or warning finding, an error finding of a site that is new.",
     )
     s.add_argument(
         "--since",
@@ -265,12 +273,14 @@ def add_snapshot_commands(sub, add):
         help="compare with the newest snapshot at least N days older than the latest, or finished on or before DATE (YYYY-MM-DD); "
         "the oldest one when none is that old",
     )
+
     add(
         sub,
         "status",
         snapshots.cmd_status,
         "one screen from the latest snapshot: pages, indexed in Google, known to Bing, traffic, findings (reads the history, no network)",
     )
+
     s = add(
         sub,
         "issues",
@@ -283,6 +293,7 @@ def add_snapshot_commands(sub, add):
         action="store_true",
         help="every finding, also those a root cause explains, not only three examples of each group",
     )
+
     s = add(
         sub,
         "import",
@@ -311,6 +322,7 @@ def add_snapshot_commands(sub, add):
         metavar="PROP",
         help="the Search Console property, like sc-domain:example.com (default: from the file name)",
     )
+
     add(
         sub,
         "ui",
@@ -318,6 +330,7 @@ def add_snapshot_commands(sub, add):
         "the terminal UI on the stored snapshots: sites, pages, changes, issues (reads the history, no network)\n"
         "Enter opens, Esc goes back, / filters, : switches view, ? shows the keys, r starts a sync.",
     )
+
     s = add(
         sub,
         "sites",
@@ -358,9 +371,11 @@ def add_submit_commands(sub, add):
     only = s.add_mutually_exclusive_group()
     only.add_argument("--bing-only", action="store_true", help="Bing only")
     only.add_argument("--google-only", action="store_true", help="Google only")
+
     lst = add(
         sub, "list", None, "the Bing URL list (url_list of the config)"
     ).add_subparsers(dest="sub", metavar="action", required=True)
+
     s = add(
         lst,
         "sync",
@@ -382,6 +397,7 @@ def add_engine_commands(sub, add):
         None,
         "Bing Webmaster API (needs a key: indexwatch connect bing)",
     ).add_subparsers(dest="sub", metavar="action", required=True)
+
     s = add(
         b,
         "status",
@@ -394,6 +410,7 @@ def add_engine_commands(sub, add):
         help="also check each URL in --list with GetUrlInfo (slow: Bing throttles, 15+ min)",
     )
     s.add_argument("--list", help="URL list (default: url_list of the config)")
+
     s = add(
         b,
         "submit",
@@ -406,7 +423,8 @@ def add_engine_commands(sub, add):
     s.add_argument(
         "--urls",
         action="store_true",
-        help="also plan URL submissions: unknown, changed or stale URLs, within the daily quota (slow)",
+        help="also plan URL submissions: unknown, changed or stale URLs, within the daily quota (slow; Bing throttles the lookups, "
+        "and --apply asks Bing again, so its plan can differ from an earlier dry run's)",
     )
     s.add_argument(
         "--force",
@@ -432,6 +450,7 @@ def add_engine_commands(sub, add):
         None,
         "Google Search Console API (needs credentials: indexwatch connect google; read-only)",
     ).add_subparsers(dest="sub", metavar="action", required=True)
+
     s = add(
         g,
         "perf",
@@ -466,6 +485,7 @@ def build_parser():
         default=argparse.SUPPRESS,
         help="print one JSON document on stdout instead of tables",
     )
+
     p = Parser(
         prog="indexwatch",
         description=__doc__,
@@ -504,6 +524,7 @@ def main():
     ):  # a console that cannot encode a character gets "?" instead of a crash
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+
     p, parsers = build_parser()
     a, extra = p.parse_known_args()
     if extra:
@@ -513,6 +534,7 @@ def main():
         )
     if a.cmd is None:
         a.fn = cmd_home
+
     urllib.request.install_opener(urllib.request.build_opener(web.WebRedirects))
     text = None
     try:
@@ -528,6 +550,7 @@ def main():
     except Exception as e:  # anything else becomes one redacted line
         if os.environ.get("INDEXWATCH_DEBUG"):
             raise
+
         text = (
             "another indexwatch is writing the history database; try again when it has finished"
             if isinstance(e, sqlite3.OperationalError) and "locked" in str(e)
@@ -535,10 +558,12 @@ def main():
         )
         print(text, file=sys.stderr)
         code = 3
+
     if text is not None and getattr(
         a, "json", False
     ):  # --json promises one document on stdout, also when the run died
         output.print_document(output.command_name(a), {}, [output.redact(text)], code)
+
     sys.exit(code)
 
 

@@ -82,9 +82,11 @@ def test_every_state_label_and_alias_resolves_to_a_label_of_the_table():
     for label in diagnosis.GOOGLE_STATES:
         assert diagnosis.state_label(label) == label
         assert diagnosis.state_label(label.upper()) == label
+
     for alias, label in diagnosis.STATE_ALIASES.items():
         assert label in diagnosis.GOOGLE_STATES
         assert diagnosis.state_label(alias) == label
+
     assert len(diagnosis.GOOGLE_STATES) == 23 and diagnosis.INDEXED == tuple(
         list(diagnosis.GOOGLE_STATES)[:4]
     )
@@ -96,6 +98,7 @@ def test_state_label_reads_the_three_spellings_of_the_real_export():
         diagnosis.state_label("Excluded by ‘noindex’ tag") == "Excluded by 'noindex' tag"
     )
     assert diagnosis.state_label("Discovered – currently not indexed") == DISCOVERED
+
     assert (
         diagnosis.state_label("Alternative page with proper canonical tag")
         == "Alternate page with proper canonical tag"
@@ -104,6 +107,7 @@ def test_state_label_reads_the_three_spellings_of_the_real_export():
         diagnosis.state_label("Submitted URL marked 'noindex'")
         == "Excluded by 'noindex' tag"
     )
+
     assert diagnosis.state_label("URL is not on Google") == "URL is unknown to Google"
     assert (
         diagnosis.state_label("Indexed though blocked by robots.txt")
@@ -115,6 +119,7 @@ def test_every_reason_of_the_real_export_is_a_state_of_the_table():
     path = Path(__file__).parent / "fixtures" / "gsc" / "export" / "Critical issues.csv"
     with open(path, encoding="utf-8", newline="") as f:
         reasons = [r["Reason"] for r in csv.DictReader(f)]
+
     assert len(reasons) == 9
     assert all(diagnosis.state_label(r) in diagnosis.GOOGLE_STATES for r in reasons), (
         reasons
@@ -124,6 +129,7 @@ def test_every_reason_of_the_real_export_is_a_state_of_the_table():
 def test_an_unknown_state_text_comes_back_as_ascii_and_the_table_is_ascii():
     assert diagnosis.state_label("Something – new  ‘here’") == "Something - new 'here'"
     assert diagnosis.state_label("") == ""
+
     for label, row in diagnosis.GOOGLE_STATES.items():
         assert label.isascii() and all(x is None or x.isascii() for x in row), label
         assert row[0] in (None, "info", "warning", "error") and row[1] in (
@@ -144,6 +150,7 @@ DISCOVERED = "Discovered - currently not indexed"
 def test_blog_english_page_with_an_indexed_polish_twin_and_no_hreflang():
     pages, site = blog_site()
     url = f"{BLOG}/en/02-eda/"
+
     f = finding(url, RAW[url], pages[3], site)
     assert (f["code"], f["severity"], f["source"], f["where"]) == (
         "google-not-indexed",
@@ -151,11 +158,13 @@ def test_blog_english_page_with_an_indexed_polish_twin_and_no_hreflang():
         "Google",
         "blog.example.dev/en/02-eda/",
     )
+
     assert f["finding"] == "Crawled - currently not indexed"
     assert f["detail"] == (
         "the PL version /02-eda/ is indexed, and there is no hreflang link between the two; "
         "only the sitemap links here"
     )
+
     assert (
         f["action"] == f"{ACTION_HREFLANG}; {ACTION_LINKS}"
     )  # the pair of versions and the links the sentence names: both fixes, not the first of one topic
@@ -172,6 +181,7 @@ def test_blog_pages_with_one_referrer_say_which_and_share_the_action():
     ):
         url = f"{BLOG}/en/{n}/"
         got[n] = finding(url, RAW[url], pages[i], site)
+
     assert got["03-regression-laptime"]["detail"] == (
         "the PL version /03-regression-laptime/ is indexed, and there is no hreflang link between the two; "
         "only /en/05-error-analysis/ links here, as far as Google knows"
@@ -179,6 +189,7 @@ def test_blog_pages_with_one_referrer_say_which_and_share_the_action():
     assert got["04-classification-podium"]["detail"].endswith(
         "only /en/05-error-analysis/ links here, as far as Google knows"
     )
+
     assert len({f["action"] for f in got.values()}) == 1  # one group
     assert got["03-regression-laptime"]["action"] == f"{ACTION_HREFLANG}; {ACTION_LINKS}"
     assert output.plain(got["02-eda"]["detail"]) == got["02-eda"]["detail"]
@@ -191,6 +202,7 @@ def test_tools_home_page_unknown_to_google_while_its_sitemap_was_read():
         page(f"{TOOLS}/en/", g_indexed=1, hreflang=hreflang("en")),
     ]
     site = facts(pages, {url: f"{TOOLS}/sitemap.xml"}, SITEMAPS)
+
     f = finding(url, RAW[url], pages[0], site)
     assert f["finding"] == "URL is unknown to Google" and f["severity"] == "warning"
     assert f["detail"] == (
@@ -205,6 +217,7 @@ def test_docs_portal_thin_pages_with_one_referrer():
         n: page(f"{PORTAL}/{n}/", words=w, lastmod="2026-10-20")
         for n, w in (("about", 109), ("architecture", 242))
     }
+
     site = facts(list(pages.values()))
     for n, w in (("about", 109), ("architecture", 242)):
         f = finding(f"{PORTAL}/{n}/", RAW[f"{PORTAL}/{n}/"], pages[n], site)
@@ -219,6 +232,7 @@ def test_docs_portal_thin_pages_with_one_referrer():
 def test_a_page_crawled_before_its_last_change_with_only_the_sitemap_linking():
     url = f"{HOME}/blog/speech-interrupt-handling"
     row = page(url, lastmod="2026-10-12")
+
     f = finding(url, RAW[url], row, facts([row]))
     assert (
         f["detail"]
@@ -243,6 +257,7 @@ def test_a_page_discovered_and_never_crawled():
 def test_a_new_page_whose_sitemap_was_read_before_it_changed():
     url = f"{DATA}/data-platform/kafka-streaming/"
     row = page(url, lastmod="2026-10-21")
+
     f = finding(url, RAW[url], row, facts([row], {url: f"{DATA}/sitemap.xml"}, SITEMAPS))
     assert f["detail"] == (
         "listed in docs.data.example.dev/sitemap.xml, which Google read on 2026-11-21; last changed 2026-10-21"
@@ -254,6 +269,7 @@ def test_a_page_in_a_sitemap_that_search_console_does_not_have():
     url = "https://shop.example.dev/"
     row = page(url)
     site = facts([row], {url: "https://shop.example.dev/sitemap.xml"}, SITEMAPS)
+
     f = finding(url, RAW[url], row, site)
     assert f["finding"] == "URL is unknown to Google"
     assert (
@@ -267,6 +283,7 @@ def test_a_tracked_wiki_page_whose_canonical_only_javascript_sets():
     url = f"{WIKI}/t/Rojda_Sekers%C3%B6z"  # the sitemap URL; Google inspected it with ?size=8000
     real = RAW[f"{url}?size=8000"]
     row = page(url, canonical=None)
+
     f = finding(url, real, row, facts([row]))
     assert f["finding"] == "Crawled - currently not indexed"
     assert f["detail"] == (
@@ -284,10 +301,12 @@ def test_an_indexed_wiki_page_whose_canonical_google_did_not_take():
     url = f"{WIKI}/t/%C3%81nimas_Trujano_(film)"
     real = RAW[f"{url}?size=32000"]
     row = page(url, g_indexed=1, canonical=None)
+
     found = diagnosis.url_findings(url, real, row, facts([row]))
     assert [x["code"] for x in found] == [
         "google-canonical-differs"
     ]  # the breadcrumbs of the page have no issue
+
     f = found[0]
     assert (
         f["finding"]
@@ -305,6 +324,7 @@ def test_the_real_indexed_pages_have_nothing_to_report():
         (f"{BLOG}/04-classification-podium/", pages[2]),
     ):
         assert diagnosis.url_findings(url, RAW[url], row, site) == []
+
     url = f"{WIKI}/t/13th_Youth_in_Film_Awards"
     row = page(url, g_indexed=1)
     assert (
@@ -326,6 +346,7 @@ def test_r1_a_page_that_is_fine_now_lowers_the_error_to_a_warning():
         lastCrawlTime="2026-10-30T05:08:16Z",
         referringUrls=[],
     )
+
     row = page(url)
     f = finding(url, ans, row, facts([row]))
     assert f["severity"] == "warning" and f["finding"] == "Not found (404)"
@@ -334,6 +355,7 @@ def test_r1_a_page_that_is_fine_now_lowers_the_error_to_a_warning():
         f["action"]
         == "request indexing in Search Console, or Validate fix in the Page indexing report"
     )
+
     gone = page(url, status=404, words=None, canonical=None)
     f = finding(url, ans, gone, facts([gone]))
     assert (
@@ -352,13 +374,89 @@ def test_r1_noindex_that_the_page_no_longer_has():
         lastCrawlTime="2026-10-30T05:08:16Z",
         referringUrls=[],
     )
+
     row = page(url)
     f = finding(url, ans, row, facts([row]))
     assert f["finding"] == "Excluded by 'noindex' tag" and f["severity"] == "warning"
     assert f["detail"] == "Google saw noindex on 2026-10-30; the page has none now"
+
     still = facts([row], codes={url: {"noindex-meta"}})  # this run's audit still sees it
     f = finding(url, ans, row, still)
     assert f["severity"] == "error" and "has none now" not in f["detail"]
+
+
+SCRIPT_NOINDEX = "the server HTML has no noindex; if your JavaScript adds one, Google sees it when it renders the page"
+
+
+def shell_pages():
+    """Three pages of one host that serve the same HTML, the first the page of the answers."""
+    return [page(f"{PORTAL}/{n}/", html_hash="abc") for n in ("about", "other", "third")]
+
+
+def noindex_answer(url):
+    return answer(
+        url,
+        coverageState="Excluded by \u2018noindex\u2019 tag",
+        indexingState="BLOCKED_BY_META_TAG",
+        lastCrawlTime="2026-10-30T05:08:16Z",
+        referringUrls=[],
+    )
+
+
+def test_r1b_a_page_of_an_app_shell_does_not_claim_that_the_noindex_is_gone():
+    shell = shell_pages()
+    url = shell[0]["url"]
+    f = finding(url, noindex_answer(url), shell[0], facts(shell))
+
+    assert f["detail"] == SCRIPT_NOINDEX
+    assert "has none now" not in f["detail"] and "request indexing" not in f["action"]
+    assert f["action"] == diagnosis.GOOGLE_STATES["Excluded by 'noindex' tag"][3]
+    assert f["severity"] == "error"  # nothing shows that the trouble is over
+
+
+def test_r1b_two_pages_with_one_html_are_no_app_shell():
+    two = shell_pages()[:2]
+    url = two[0]["url"]
+    f = finding(url, noindex_answer(url), two[0], facts(two))
+
+    assert f["detail"] == "Google saw noindex on 2026-10-30; the page has none now"
+
+
+def test_r1b_a_page_with_no_real_text_is_judged_the_same_way():
+    row = page(f"{PORTAL}/about/", words=3)
+    url = row["url"]
+    f = finding(url, noindex_answer(url), row, facts([row]))
+
+    assert f["detail"] == SCRIPT_NOINDEX
+    assert f["action"] == diagnosis.GOOGLE_STATES["Excluded by 'noindex' tag"][3]
+
+
+def test_r1b_is_silent_when_the_page_still_shows_noindex_or_is_not_a_200():
+    shell = shell_pages()
+    url = shell[0]["url"]
+    ans = noindex_answer(url)["indexStatusResult"]
+
+    still = facts(shell, codes={url: {"noindex-meta"}})
+    assert diagnosis.rule_noindex_by_script(url, ans, shell[0], still) is None
+    assert diagnosis.rule_noindex_by_script(url, ans, None, facts(shell)) is None
+
+    gone = {**shell[0], "status": 404}
+    assert diagnosis.rule_noindex_by_script(url, ans, gone, facts(shell)) is None
+
+
+def test_r1_still_speaks_for_a_fetch_problem_of_an_app_shell_page():
+    shell = shell_pages()
+    url = shell[0]["url"]
+    ans = answer(
+        url,
+        coverageState="Not found (404)",
+        pageFetchState="NOT_FOUND",
+        lastCrawlTime="2026-10-30T05:08:16Z",
+        referringUrls=[],
+    )
+
+    f = finding(url, ans, shell[0], facts(shell))
+    assert f["detail"] == "Google got 404 on 2026-10-30; the page answers 200 now"
 
 
 def test_r1_does_not_apply_to_a_soft_404_or_a_robots_block_or_a_page_that_is_not_200():
@@ -372,30 +470,35 @@ def test_r1_does_not_apply_to_a_soft_404_or_a_robots_block_or_a_page_that_is_not
             lastCrawlTime="2026-10-30T05:08:16Z",
         )
         assert finding(url, ans, row, facts([row]))["severity"] == "error"
+
     ans = answer(
         url,
         coverageState="Not found (404)",
         pageFetchState="NOT_FOUND",
         lastCrawlTime="2026-10-30T05:08:16Z",
     )
+
     assert (
         diagnosis.rule_fixed_since_crawl(
             url, ans["indexStatusResult"], page(url, status=301), facts([row])
         )
         is None
     )
+
     assert (
         diagnosis.rule_fixed_since_crawl(
             url, ans["indexStatusResult"], None, facts([row])
         )
         is None
     )
+
     no_crawl = answer(
         url,
         coverageState="Not found (404)",
         pageFetchState="NOT_FOUND",
         lastCrawlTime="",
     )
+
     assert (
         diagnosis.rule_fixed_since_crawl(
             url, no_crawl["indexStatusResult"], row, facts([row])
@@ -409,6 +512,7 @@ def test_r2_and_r3_only_for_unknown_or_discovered_pages_in_a_listed_sitemap():
     row, sm = page(url, lastmod="2026-10-21"), f"{DATA}/sitemap.xml"
     idx = idx_of(url)
     site = facts([row], {url: sm}, SITEMAPS)
+
     assert (
         diagnosis.rule_unsubmitted_sitemap(url, idx, row, site) is None
     )  # the sitemap is in Search Console
@@ -416,9 +520,11 @@ def test_r2_and_r3_only_for_unknown_or_discovered_pages_in_a_listed_sitemap():
         "recrawl",
         ACTION_RECRAWL,
     )
+
     not_there = facts([row], {url: sm}, {})
     assert diagnosis.rule_unsubmitted_sitemap(url, idx, row, not_there)[1] == "sitemap"
     assert diagnosis.rule_sitemap_read(url, idx, row, not_there) is None
+
     discovered = {**idx, "coverageState": DISCOVERED}
     assert (
         diagnosis.rule_unsubmitted_sitemap(url, discovered, row, not_there) is not None
@@ -426,6 +532,7 @@ def test_r2_and_r3_only_for_unknown_or_discovered_pages_in_a_listed_sitemap():
     assert (
         diagnosis.rule_sitemap_read(url, discovered, row, site) is None
     )  # R3 is for unknown pages only
+
     crawled = {**idx, "coverageState": "Crawled - currently not indexed"}
     assert diagnosis.rule_unsubmitted_sitemap(url, crawled, row, not_there) is None
     assert (
@@ -440,6 +547,7 @@ def test_r3_the_sitemap_was_read_before_the_page_changed_or_not_at_all():
     url = f"{DATA}/data-platform/kafka-streaming/"
     sm, idx = f"{DATA}/sitemap.xml", idx_of(url)
     late = page(url, lastmod="2026-11-22")  # read on 2026-11-21
+
     got = diagnosis.rule_sitemap_read(url, idx, late, facts([late], {url: sm}, SITEMAPS))
     assert got[0] == (
         "listed in docs.data.example.dev/sitemap.xml, which Google last read on 2026-11-21, "
@@ -449,12 +557,14 @@ def test_r3_the_sitemap_was_read_before_the_page_changed_or_not_at_all():
         got[2]
         == "resubmit the sitemap (indexwatch submit --apply --force), then request indexing in Search Console"
     )
+
     unread = {sm: {"downloaded": None, "submitted": "2026-11-01T00:00:00Z"}}
     got = diagnosis.rule_sitemap_read(url, idx, late, facts([late], {url: sm}, unread))
     assert (
         got[0]
         == "listed in docs.data.example.dev/sitemap.xml, which Google has not read yet"
     )
+
     nolm = page(url)  # no lastmod: nothing to compare
     got = diagnosis.rule_sitemap_read(url, idx, nolm, facts([nolm], {url: sm}, SITEMAPS))
     assert (
@@ -467,6 +577,7 @@ def test_r3_a_sitemap_read_on_the_day_of_the_change_is_not_read_before_it():
     url = f"{DATA}/data-platform/kafka-streaming/"
     sm = f"{DATA}/sitemap.xml"  # read on 2026-11-21
     same_day = page(url, lastmod="2026-11-21")
+
     got = diagnosis.rule_sitemap_read(
         url, idx_of(url), same_day, facts([same_day], {url: sm}, SITEMAPS)
     )
@@ -513,12 +624,14 @@ def thin_changed_page_in_state(state, **more):
 def test_the_fix_of_a_state_with_no_choice_survives_the_rules(state, more):
     assert state in diagnosis.FIXED_STATES
     ans, row, site = thin_changed_page_in_state(state, **more)
+
     (f,) = [
         x
         for x in diagnosis.url_findings(SPEECH, ans, row, site)
         if x["finding"] == state
     ]
     assert f["action"] == diagnosis.GOOGLE_STATES[state][3]
+
     for said in ("before your last change", "words of text", "links here"):
         assert said not in f.get("detail", ""), (
             said
@@ -530,6 +643,7 @@ def test_the_rules_add_to_the_fix_of_a_state_with_no_choice_and_do_not_replace_i
     ans, row, site = thin_changed_page_in_state(
         "Excluded by 'noindex' tag", googleCanonical=other, userCanonical=SPEECH
     )
+
     (f,) = [
         x
         for x in diagnosis.url_findings(SPEECH, ans, row, site)
@@ -547,6 +661,7 @@ def test_r1_replaces_the_fix_of_a_404_that_the_page_has_got_over():
         lastCrawlTime="2026-11-10T07:00:00Z",
     )
     row["status"] = 200
+
     (f,) = [
         x
         for x in diagnosis.url_findings(SPEECH, ans, row, site)
@@ -566,6 +681,7 @@ def test_an_indexing_state_of_robots_txt_is_not_called_noindex():
         coverageState="Submitted and indexed",
         indexingState="BLOCKED_BY_ROBOTS_TXT",
     )
+
     row = page(SPEECH, g_indexed=1)
     (f,) = [
         x
@@ -585,6 +701,7 @@ def test_a_known_url_in_a_state_with_no_choice_keeps_its_fix_too():
         googleCanonical=f"{HOME}/blog/other",
         userCanonical=None,
     )
+
     (f,) = diagnosis.known_url_findings(
         "example.dev", [{"url": url, "impressions": 1}], {url: ans}, facts([])
     )
@@ -617,10 +734,12 @@ def test_each_rule_speaks_only_in_the_states_where_it_can_be_the_reason(
     thin = page(SPEECH, words=100)
     idx = idx_of(SPEECH, coverageState=state, referringUrls=[SITEMAP])
     site = facts([row], {SPEECH: SITEMAP}, SITEMAPS)
+
     assert bool(diagnosis.rule_shell(SPEECH, idx, row, site)) is text
     assert bool(diagnosis.rule_thin(SPEECH, idx, thin, site)) is text
     assert bool(diagnosis.rule_crawled_before_change(SPEECH, idx, row, site)) is crawl
     assert bool(diagnosis.rule_only_sitemap_links(SPEECH, idx, row, site)) is links
+
     one = {**idx, "referringUrls": [f"{HOME}/blog/"]}
     assert bool(diagnosis.rule_one_referrer(SPEECH, one, row, site)) is links
 
@@ -629,12 +748,14 @@ def test_r4_the_page_changed_after_the_crawl_and_not_when_it_is_the_same_day():
     url = f"{HOME}/blog/speech-interrupt-handling"
     idx = idx_of(url)
     site = facts([page(url)])
+
     assert (
         diagnosis.rule_crawled_before_change(
             url, idx, page(url, lastmod="2026-10-12"), site
         )[1]
         == "recrawl"
     )
+
     assert (
         diagnosis.rule_crawled_before_change(
             url, idx, page(url, lastmod="2026-09-15"), site
@@ -647,12 +768,14 @@ def test_r4_the_page_changed_after_the_crawl_and_not_when_it_is_the_same_day():
         )
         is None
     )
+
     assert (
         diagnosis.rule_crawled_before_change(
             url, idx, page(url, lastmod="2026-10-12T08:00:00Z"), site
         )
         is not None
     )
+
     assert diagnosis.rule_crawled_before_change(url, idx, page(url), site) is None
     assert (
         diagnosis.rule_crawled_before_change(
@@ -660,6 +783,7 @@ def test_r4_the_page_changed_after_the_crawl_and_not_when_it_is_the_same_day():
         )
         is None
     )  # not a date
+
     never = idx_of(f"{HOME}/work/watchdog")
     assert (
         diagnosis.rule_crawled_before_change(
@@ -672,17 +796,20 @@ def test_r4_the_page_changed_after_the_crawl_and_not_when_it_is_the_same_day():
 def test_r5_only_for_a_discovered_url_with_no_crawl():
     url = f"{HOME}/work/watchdog"
     idx, row = idx_of(url), page(url)
+
     assert diagnosis.rule_never_crawled(url, idx, row, facts([row])) == (
         "Google has not crawled it yet",
         None,
         None,
     )
+
     assert (
         diagnosis.rule_never_crawled(
             url, {**idx, "lastCrawlTime": "2026-10-01T00:00:00Z"}, row, facts([row])
         )
         is None
     )
+
     assert (
         diagnosis.rule_never_crawled(
             url, {**idx, "coverageState": "URL is unknown to Google"}, row, facts([row])
@@ -708,21 +835,26 @@ def test_r6_the_hreflang_links_between_two_versions():
         None,
         None,
     )
+
     one = said(hreflang("en", ("pl", twin)), hreflang("pl"))
     assert (
         one[0]
         == "the PL version /02-eda/ is indexed, and the hreflang link goes only one way"
         and one[1] == "hreflang"
     )
+
     other_way = said(hreflang("en"), hreflang("pl", ("en", url)))
     assert "only one way" in other_way[0]
+
     none = said(hreflang("en"), hreflang("pl"))
     assert (
         none[0].endswith("no hreflang link between the two")
         and none[2] == ACTION_HREFLANG
     )
+
     unaudited = said(None, hreflang("pl"))  # no stored links: no claim about them
     assert unaudited == ("the PL version /02-eda/ is indexed", None, None)
+
     nolang = said(hreflang("en"), hreflang(""))
     assert nolang[0].startswith("the other version /02-eda/ is indexed")
     assert (
@@ -740,11 +872,13 @@ def test_r6_counts_a_pair_declared_in_the_sitemap_like_one_in_the_head():
 
     en = hreflang("en", sitemap=[("en", url), ("pl", twin), ("x-default", twin)])
     pl = hreflang("pl", sitemap=[("pl", twin), ("en", url), ("x-default", twin)])
+
     assert said(en, pl) == (
         "the PL version /02-eda/ is indexed; the pair is declared in the sitemap",
         None,
         None,
     )  # no finding to act on
+
     mixed = said(
         hreflang("en", ("pl", twin)), pl
     )  # one way in the head, the other in the sitemap
@@ -753,14 +887,17 @@ def test_r6_counts_a_pair_declared_in_the_sitemap_like_one_in_the_head():
         None,
         None,
     )
+
     only_sitemap_one_way = said(en, hreflang("pl", sitemap=[("pl", twin)]))
     assert only_sitemap_one_way[0].endswith("and the hreflang link goes only one way")
     other_way = said(hreflang("en", sitemap=[("en", url)]), pl)
     assert "only one way" in other_way[0]
+
     head_one_way_sitemap_the_same_way = said(
         hreflang("en", ("pl", twin), sitemap=[("pl", twin)]), hreflang("pl")
     )
     assert "only one way" in head_one_way_sitemap_the_same_way[0]
+
     nothing = said(
         hreflang("en", sitemap=[("en", url)]), hreflang("pl", sitemap=[("pl", twin)])
     )
@@ -781,6 +918,7 @@ def test_blog_pair_declared_in_the_sitemap_gives_no_hreflang_finding_or_advice()
         else p
         for p in pages
     ]
+
     f = finding(
         en,
         RAW[en],
@@ -802,10 +940,12 @@ def test_r6_finds_the_twin_by_adding_a_language_folder_too():
     ]
     site = facts(pages)
     assert site["languages"] == ["en"]
+
     got = diagnosis.rule_twin_no_hreflang(
         url, idx_of(f"{BLOG}/en/02-eda/"), pages[0], site
     )
     assert got[0].startswith("the EN version /en/02-eda/ is indexed")
+
     other_state = {**idx_of(f"{BLOG}/en/02-eda/"), "coverageState": "Not found (404)"}
     assert (
         diagnosis.rule_twin_no_hreflang(url, other_state, pages[0], site) is None
@@ -820,11 +960,13 @@ def test_r6_finds_the_twin_on_a_site_where_every_language_has_a_folder():
         page(pl, g_indexed=1, hreflang=hreflang("pl")),
     ]
     site = facts(pages)
+
     assert site["languages"] == ["en", "pl"]
     assert diagnosis.twin_of(en, pages[0], site) == ("/pl/a/", pages[1])
     assert (
         diagnosis.twin_of(pl, pages[1], site) is None
     )  # the English page is not indexed
+
     root = [
         page("https://x.dev/en/", hreflang=hreflang("en")),
         page("https://x.dev/pl/", g_indexed=1),
@@ -838,12 +980,14 @@ def test_r6_finds_the_twin_on_a_site_where_every_language_has_a_folder():
 def test_r7_and_r8_little_text_only_where_text_can_be_the_reason():
     url = f"{PORTAL}/about/"
     idx, site = idx_of(url), facts([])
+
     got = diagnosis.rule_shell(url, idx, page(url, words=12), site)
     assert got == (
         "only 12 words of text before JavaScript runs",
         "content",
         "prerender the text of this route so Google does not have to run JavaScript",
     )
+
     assert diagnosis.rule_thin(url, idx, page(url, words=12), site) is None
     assert (
         diagnosis.rule_thin(url, idx, page(url, words=49 + 1), site)[0]
@@ -854,10 +998,12 @@ def test_r7_and_r8_little_text_only_where_text_can_be_the_reason():
         == "299 words of text"
     )
     assert diagnosis.rule_thin(url, idx, page(url, words=300), site) is None
+
     assert diagnosis.rule_shell(url, idx, page(url, words=50), site) is None
     assert diagnosis.rule_shell(url, idx, page(url, words=None), site) is None
     assert diagnosis.rule_shell(url, idx, page(url, words=5, status=404), site) is None
     assert diagnosis.rule_shell(url, idx, None, site) is None
+
     noindex = {**idx, "coverageState": "Excluded by 'noindex' tag"}
     assert (
         diagnosis.rule_thin(url, noindex, page(url, words=100), site) is None
@@ -868,21 +1014,25 @@ def test_r9_only_when_the_server_html_has_no_canonical_and_the_page_was_audited(
     url = f"{WIKI}/t/Rojda_Sekers%C3%B6z"
     idx = idx_of(f"{url}?size=8000")
     site = facts([])
+
     got = diagnosis.rule_canonical_js_only(url, idx, page(url, canonical=None), site)
     assert got[1:] == ("canonical-html", "put the canonical link in the server HTML")
     assert diagnosis.rule_canonical_js_only(url, idx, page(url), site) is None
+
     assert (
         diagnosis.rule_canonical_js_only(
             url, idx, page(url, canonical=None, a_checked=None), site
         )
         is None
     )
+
     assert (
         diagnosis.rule_canonical_js_only(
             url, idx, page(url, canonical=None, status=404), site
         )
         is None
     )
+
     assert (
         diagnosis.rule_canonical_js_only(
             url, {**idx, "userCanonical": ""}, page(url, canonical=None), site
@@ -896,6 +1046,7 @@ def test_r10_and_r11_google_chose_a_url_with_another_query_or_another_url():
     url = f"{WIKI}/t/Rojda_Sekers%C3%B6z"
     site = facts([])
     query = idx_of(f"{url}?size=8000")
+
     got = diagnosis.rule_canonical_query_only(
         url, query, None, site
     )  # also a URL outside the sitemaps
@@ -907,6 +1058,7 @@ def test_r10_and_r11_google_chose_a_url_with_another_query_or_another_url():
     assert (
         diagnosis.rule_canonical_elsewhere(url, query, None, site) is None
     )  # R10 has it
+
     more = {
         **query,
         "googleCanonical": f"{url}?size=8000&sort=new",
@@ -916,11 +1068,13 @@ def test_r10_and_r11_google_chose_a_url_with_another_query_or_another_url():
         "drop ?size= from"
         in diagnosis.rule_canonical_query_only(url, more, None, site)[2]
     )
+
     two = {**query, "googleCanonical": f"{url}?a=1&b=2", "userCanonical": url}
     assert (
         "drop ?a= and ?b= from"
         in diagnosis.rule_canonical_query_only(url, two, None, site)[2]
     )
+
     value = {
         **query,
         "googleCanonical": f"{url}?size=2000",
@@ -930,17 +1084,21 @@ def test_r10_and_r11_google_chose_a_url_with_another_query_or_another_url():
         diagnosis.rule_canonical_query_only(url, value, None, site)[2]
         == diagnosis.ONE_URL_FIX
     )  # no new parameter
+
     elsewhere = {**query, "googleCanonical": f"{WIKI}/t/Other", "userCanonical": url}
     assert diagnosis.rule_canonical_query_only(url, elsewhere, None, site) is None
+
     got = diagnosis.rule_canonical_elsewhere(url, elsewhere, None, site)
     assert got == (
         "Google indexes wiki.example.dev/t/Other instead",
         "canonical",
         diagnosis.ONE_URL_FIX,
     )
+
     same = {**query, "googleCanonical": url, "userCanonical": url}
     assert diagnosis.rule_canonical_query_only(url, same, None, site) is None
     assert diagnosis.rule_canonical_elsewhere(url, same, None, site) is None
+
     slash = {**query, "googleCanonical": f"{url}/", "userCanonical": url}
     assert (
         diagnosis.rule_canonical_elsewhere(url, slash, None, site) is None
@@ -951,16 +1109,19 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
     url = f"{PORTAL}/about/"
     row, site = page(url), facts([page(url)], gsc_maps=SITEMAPS)
     sitemap = {**idx_of(url), "referringUrls": [f"{PORTAL}/sitemap.xml"]}
+
     assert diagnosis.rule_only_sitemap_links(url, sitemap, row, site) == (
         "only the sitemap links here",
         "links",
         ACTION_LINKS,
     )
+
     gz = {
         **sitemap,
         "referringUrls": [f"{PORTAL}/sitemap.xml.gz", "https://x.dev/pages/MAP.XML"],
     }
     assert diagnosis.rule_only_sitemap_links(url, gz, row, site) is not None
+
     named = {
         **sitemap,
         "referringUrls": [f"{PORTAL}/feed", f"{PORTAL}/other"],
@@ -969,6 +1130,7 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
     assert (
         diagnosis.rule_only_sitemap_links(url, named, row, site) is None
     )  # one is a page
+
     both = {
         **sitemap,
         "referringUrls": [f"{PORTAL}/sitemap.xml", f"{PORTAL}/getting-started/"],
@@ -978,27 +1140,32 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
     assert (
         diagnosis.rule_only_sitemap_links(url, sitemap, None, site) is None
     )  # not for a URL outside the sitemaps
+
     one = idx_of(url)
     assert (
         diagnosis.rule_one_referrer(url, one, row, site)[0]
         == "only /getting-started/ links here, as far as Google knows"
     )
+
     elsewhere = {**one, "referringUrls": ["https://github.com/acme/wiki/pull/37"]}
     assert diagnosis.rule_one_referrer(url, elsewhere, row, site)[0] == (
         "only github.com/acme/wiki/pull/37 links here, as far as Google knows"
     )
     assert diagnosis.rule_one_referrer(url, one, None, site) is None
+
     none = {**one, "referringUrls": []}
     assert (
         diagnosis.rule_no_referrers(url, none, row, site)[0]
         == "Google names no page or sitemap that links here"
     )
+
     assert (
         diagnosis.rule_no_referrers(
             url, {**none, "sitemap": [f"{PORTAL}/sitemap.xml"]}, row, site
         )
         is None
     )
+
     assert (
         diagnosis.rule_no_referrers(
             url, {**none, "coverageState": "URL is unknown to Google"}, row, site
@@ -1006,6 +1173,7 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
         is None
     )
     assert diagnosis.rule_no_referrers(url, none, None, site) is None
+
     unknown = {**none, "referringUrls": None}  # a stored answer: not known, not none
     assert diagnosis.rule_no_referrers(url, unknown, row, site) is None
     unlisted = {
@@ -1017,6 +1185,7 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
 def test_r15_where_a_redirect_goes_also_for_a_url_outside_the_sitemaps():
     url = f"{WIKI.replace('https', 'http')}/"
     idx = idx_of(url)
+
     assert diagnosis.rule_redirect_target(url, idx, None, facts([])) == (
         "redirects to wiki.example.dev/",
         None,
@@ -1033,6 +1202,7 @@ def test_r15_where_a_redirect_goes_also_for_a_url_outside_the_sitemaps():
 def test_r15_says_nothing_of_a_redirect_whose_target_google_does_not_name():
     url = f"{WIKI.replace('https', 'http')}/"
     idx = {"coverageState": "Page with redirect"}
+
     assert diagnosis.rule_redirect_target(url, idx, None, facts([])) is None
     assert (
         diagnosis.rule_redirect_target(
@@ -1054,7 +1224,8 @@ def test_the_rules_that_are_for_pages_say_nothing_of_a_url_outside_the_sitemaps(
                     diagnosis.rule_canonical_elsewhere,
                     diagnosis.rule_redirect_target,
                 ), (url, rule.__name__)
-    assert len(diagnosis.RULES) == 15
+
+    assert len(diagnosis.RULES) == 16  # R1 to R15 and R1b
 
 
 # ---------------------------------------------------------------- putting the findings together
@@ -1064,6 +1235,7 @@ def test_no_rule_speaks_so_the_state_gives_its_cause_and_fix():
         url, referringUrls=[f"{PORTAL}/a/", f"{PORTAL}/b/"], coverageState="Soft 404"
     )
     row = page(url, words=900)
+
     f = finding(url, ans, row, facts([row]))
     soft = diagnosis.GOOGLE_STATES["Soft 404"]
     assert (f["detail"], f["action"], f["severity"]) == (soft[2], soft[3], "error")
@@ -1076,6 +1248,7 @@ def test_an_unknown_state_text_is_a_warning_with_the_generic_advice():
         coverageState="Something – new",
         referringUrls=[f"{PORTAL}/a/", f"{PORTAL}/b/"],
     )
+
     row = page(url)
     f = finding(url, ans, row, facts([row]))
     assert (f["finding"], f["severity"], f["detail"], f["action"]) == (
@@ -1084,10 +1257,12 @@ def test_an_unknown_state_text_is_a_warning_with_the_generic_advice():
         "Google gives this reason",
         "see the URL in Search Console",
     )
+
     pass_ = answer(url, coverageState="Something indexed", verdict="PASS")
     assert (
         diagnosis.url_findings(url, pass_, row, facts([row])) == []
     )  # indexed, and nothing to say
+
     no_text = answer(url, coverageState="")
     assert finding(url, no_text, row, facts([row]))["finding"] == "not indexed"
 
@@ -1130,6 +1305,7 @@ def test_an_indexed_page_that_google_could_not_fetch_or_that_is_blocked():
         robotsTxtState="DISALLOWED",
         indexingState="BLOCKED_BY_HTTP_HEADER",
     )
+
     row500 = page(url, g_indexed=1, status=500, words=None)
     got = {
         f["code"]: f for f in diagnosis.url_findings(url, ans, row500, facts([row500]))
@@ -1139,10 +1315,12 @@ def test_an_indexed_page_that_google_could_not_fetch_or_that_is_blocked():
         "google-robots-blocked",
         "google-indexing-forbidden",
     }
+
     assert got["google-fetch-failed"]["finding"] == (
         "Google got a server error (5xx) on its last crawl (2026-10-01) and keeps the page for now"
     )
     assert got["google-fetch-failed"]["action"] == "fix it before Google drops the page"
+
     assert got["google-robots-blocked"]["finding"] == "robots.txt now blocks Google"
     assert (
         got["google-robots-blocked"]["action"]
@@ -1153,6 +1331,7 @@ def test_an_indexed_page_that_google_could_not_fetch_or_that_is_blocked():
         == "the page says noindex (an X-Robots-Tag noindex header); Google will drop it"
     )
     assert {f["severity"] for f in got.values()} == {"error"}
+
     # the page answers 200 now: the trouble with the fetch and with noindex is over, robots.txt is not
     fixed = {f["code"]: f for f in diagnosis.url_findings(url, ans, row, site)}
     assert fixed["google-fetch-failed"]["severity"] == "warning"
@@ -1160,11 +1339,13 @@ def test_an_indexed_page_that_google_could_not_fetch_or_that_is_blocked():
         fixed["google-fetch-failed"]["detail"]
         == "Google got a server error (5xx) on 2026-10-01; the page answers 200 now"
     )
+
     assert fixed["google-indexing-forbidden"]["severity"] == "warning"
     assert (
         fixed["google-robots-blocked"]["severity"] == "error"
         and "detail" not in fixed["google-robots-blocked"]
     )
+
     unspecified = answer(
         url,
         pageFetchState="PAGE_FETCH_STATE_UNSPECIFIED",
@@ -1177,6 +1358,7 @@ def test_a_fetch_value_the_table_does_not_know_still_makes_a_finding():
     url = f"{BLOG}/02-eda/"
     row = page(url, g_indexed=1, status=500)
     ans = answer(url, pageFetchState="SOMETHING_NEW")
+
     (f,) = diagnosis.url_findings(url, ans, row, facts([row]))
     assert (
         f["finding"]
@@ -1196,6 +1378,7 @@ def test_a_page_that_is_not_indexed_gets_no_extra_fetch_finding():
 def test_every_finding_carries_the_search_console_link_and_the_six_keys_first():
     pages, site = blog_site()
     url = f"{BLOG}/en/02-eda/"
+
     f = finding(url, RAW[url], pages[3], site)
     assert list(f)[:6] == ["code", "severity", "source", "where", "finding", "action"]
     assert f["link"].startswith(
@@ -1214,6 +1397,7 @@ def test_stored_answer_is_made_from_the_columns_of_a_page_row():
         "g_canonical": "https://a.dev/x",
         "g_link": "https://search.google.com/search-console/inspect?id=1",
     }
+
     got = diagnosis.stored_answer(row)
     assert got == {
         "indexStatusResult": {
@@ -1225,12 +1409,14 @@ def test_stored_answer_is_made_from_the_columns_of_a_page_row():
         },
         "inspectionResultLink": "https://search.google.com/search-console/inspect?id=1",
     }
+
     assert (
         diagnosis.stored_answer({**row, "g_indexed": 1})["indexStatusResult"]["verdict"]
         == "PASS"
     )
     assert diagnosis.stored_answer({**row, "g_checked": None}) is None
     assert diagnosis.stored_answer({**row, "g_indexed": None}) is None
+
     bare = diagnosis.stored_answer({"g_checked": "d", "g_indexed": 1})
     assert bare["indexStatusResult"] == {
         "verdict": "PASS",
@@ -1251,12 +1437,14 @@ def test_google_url_findings_uses_the_answer_or_what_the_row_keeps():
         ),
         page(never, g_checked=None, g_indexed=None),
     ]
+
     site = facts(rows)
     got = diagnosis.google_url_findings(rows, {url: RAW[url]}, site)
     assert [(f["where"], f["finding"]) for f in got] == [
         ("docs.portal.example.dev/about/", "Crawled - currently not indexed"),
         ("docs.portal.example.dev/architecture/", "Crawled - currently not indexed"),
     ]
+
     assert (
         got[0]["link"] and got[1]["link"] is None
     )  # a stored answer has the link of its row only
@@ -1273,6 +1461,7 @@ def test_site_facts_holds_what_the_rules_read():
     answers = {
         pages[3]["url"]: answer(f"{HOME}/work/watchdog")
     }  # names the sitemap in its `sitemap` field
+
     site = diagnosis.site_facts(
         "blog.example.dev", pages, answers, listed, SITEMAPS, {"u": {"noindex-meta"}}
     )
@@ -1281,6 +1470,7 @@ def test_site_facts_holds_what_the_rules_read():
         site["pages_by_path"]["/en/02-eda/"] is pages[3]
         and len(site["pages_by_path"]) == 6
     )
+
     assert (
         site["listed"] is listed
         and site["gsc"] is SITEMAPS
@@ -1298,6 +1488,7 @@ def test_languages_are_the_folders_that_look_like_a_language_and_have_something_
         page(f"https://a.dev{p}")
         for p in ("/", "/en/", "/en/a/", "/de-at/b", "/about/", "/en", "/x/y", "/fr")
     ]
+
     assert facts(pages)["languages"] == [
         "de-at",
         "en",
@@ -1314,6 +1505,7 @@ def test_the_real_breadcrumbs_with_no_issue_give_nothing():
     assert (
         real["richResultsResult"]["detectedItems"][0]["richResultType"] == "Breadcrumbs"
     )
+
     assert diagnosis.rich_findings("w", real, "link") == []
     assert diagnosis.rich_findings("w", {}, None) == []
     assert (
@@ -1334,6 +1526,7 @@ def test_synthetic_breadcrumbs_issues_are_one_finding_for_each_type_and_message(
     assert {f["code"] for f in got} == {"google-rich-results"} and {
         f["link"] for f in got
     } == {"L"}
+
     assert {f["action"] for f in got} == {
         "fix this structured data, then test it with the Rich Results Test"
     }
@@ -1350,6 +1543,7 @@ def test_a_failed_rich_result_with_no_issue_listed_says_the_verdict():
     assert [(f["severity"], f["finding"]) for f in got] == [
         ("warning", "rich results PARTIAL")
     ]
+
     fail = {
         "richResultsResult": {
             "verdict": "FAIL",
@@ -1379,6 +1573,7 @@ def test_a_rich_result_message_is_plain_ascii_text():
             ]
         }
     }
+
     (f,) = diagnosis.rich_findings("w", ans, None)
     assert (
         f["finding"] == 'Product: Missing "aggregateRating" - optional'
@@ -1407,6 +1602,7 @@ def test_known_urls_become_one_finding_per_state_and_pattern():
         f"{WIKI}/t/Brian_Greenspan",
         "http://wiki.example.dev/",
     ]
+
     rows = [known(u, i) for i, u in enumerate(urls)]
     found = diagnosis.known_url_findings("wiki.example.dev", rows, RAW, facts([]))
     by = {(f["finding"], f["where"]): f for f in found}
@@ -1417,6 +1613,7 @@ def test_known_urls_become_one_finding_per_state_and_pattern():
         and unknown["detail"] == "2 URLs Google knows outside the sitemap"
     )
     assert unknown["action"] == diagnosis.GOOGLE_STATES["URL is unknown to Google"][4]
+
     assert [e["where"] for e in unknown["examples"]] == [
         "wiki.example.dev/t/Emily_Gravett",
         "wiki.example.dev/t/Bankhead_Tunnel",
@@ -1424,14 +1621,17 @@ def test_known_urls_become_one_finding_per_state_and_pattern():
     assert unknown["examples"][0]["link"] is None or unknown["examples"][0][
         "link"
     ].startswith("https://")
+
     crawled = by[("Crawled - currently not indexed", "wiki.example.dev/t/{slug}")]
     assert crawled["count"] == 2 and crawled["severity"] == "info"
+
     redirect = by[("Page with redirect", "wiki.example.dev/")]
     assert (
         redirect["count"] == 1
         and redirect["detail"] == "1 URL Google knows outside the sitemap"
     )
     assert redirect["action"] == "nothing to do if the redirect is intended"
+
     assert redirect["examples"] == [
         {
             "where": "wiki.example.dev/",
@@ -1439,6 +1639,7 @@ def test_known_urls_become_one_finding_per_state_and_pattern():
             "link": RAW["http://wiki.example.dev/"]["inspectionResultLink"],
         }
     ]
+
     assert len(found) == 3 and all(
         list(f)[:6] == ["code", "severity", "source", "where", "finding", "action"]
         for f in found
@@ -1455,6 +1656,7 @@ def test_known_urls_with_different_evidence_are_different_findings_and_examples_
         == "Crawled - currently not indexed"
     ]
     assert len(urls) > 6
+
     found = diagnosis.known_url_findings(
         "wiki.example.dev",
         [known(u, 100 - i) for i, u in enumerate(urls)],
@@ -1462,11 +1664,13 @@ def test_known_urls_with_different_evidence_are_different_findings_and_examples_
         facts([]),
     )
     assert len(found) == 1
+
     f = found[0]
     assert f["where"] == "wiki.example.dev/t/{slug}?size={n}" and f["count"] == len(urls)
     assert len(f["examples"]) == 3 and f["examples"][0]["where"] == urltools.bare(
         urls[0]
     )  # most impressions first
+
     assert all(
         "Google chose" in e["detail"] and "over your canonical" in e["detail"]
         for e in f["examples"]
@@ -1475,6 +1679,7 @@ def test_known_urls_with_different_evidence_are_different_findings_and_examples_
         f["action"]
         == "drop ?size= from your internal links: Google keeps the URL your links use"
     )  # R10 changed it
+
     # one URL with another canonical makes another finding: the action is different
     odd = f"{WIKI}/t/Odd"
     RAW_ODD = {
@@ -1491,6 +1696,7 @@ def test_known_urls_with_different_evidence_are_different_findings_and_examples_
 def test_known_urls_skip_the_indexed_ones_without_a_problem_and_the_ones_with_no_answer():
     indexed = f"{WIKI}/t/13th_Youth_in_Film_Awards"
     unanswered = f"{WIKI}/t/Unanswered"
+
     assert (
         diagnosis.known_url_findings(
             "h", [known(indexed), known(unanswered)], RAW, facts([])
@@ -1498,6 +1704,7 @@ def test_known_urls_skip_the_indexed_ones_without_a_problem_and_the_ones_with_no
         == []
     )
     assert diagnosis.known_url_findings("h", [], {}, facts([])) == []
+
     submitted_not = answer(
         indexed, coverageState="Indexed, not submitted in sitemap"
     )  # fine for a URL outside

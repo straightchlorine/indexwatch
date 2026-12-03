@@ -15,6 +15,7 @@ def test_bing_submit_dry_run_makes_no_submit_call(cfg, monkeypatch, capsys):
     cfg("")
     fb = FakeBing()
     submit_setup(monkeypatch, fb)
+
     assert submit.cmd_submit(sub_args()) == 0
     assert fb.submits() == []
     doc = json.loads(capsys.readouterr().out)
@@ -33,12 +34,14 @@ def test_bing_submit_apply_submits_only_planned_once_and_logs(cfg, monkeypatch, 
     monkeypatch.setattr(
         bing_api, "day", lambda s: datetime.date(2026, 11, 10)
     )  # old.xml was crawled 3 days ago: not planned
+
     assert submit.cmd_submit(sub_args(apply=True)) == 0
     assert [(c[1]["siteUrl"], c[1]["feedUrl"]) for c in fb.submits()] == [
         ("https://a.dev/", "https://a.dev/sitemap.xml"),
         ("https://b.dev/", "https://b.dev/new.xml"),
     ]
     assert all(c[2] == 1 for c in fb.submits())  # a POST is tried once
+
     cap = capsys.readouterr()
     assert "SubmitFeed https://a.dev/ https://a.dev/sitemap.xml: submitted" in cap.err
     assert "SubmitFeed https://b.dev/ https://b.dev/new.xml: submitted" in cap.err
@@ -50,6 +53,7 @@ def test_bing_submit_failed_quota_does_not_crash(cfg, monkeypatch):
     submit_setup(monkeypatch, fb)
     a = sub_args(apply=True, urls=True, reserve=5)
     d = submit.plan_bing_submit(a, a.urls, a.reserve)
+
     assert [u["skipped"] for u in d["urls"]] == [
         "quota unavailable: URL submissions skipped"
     ] * 2
@@ -65,6 +69,7 @@ def test_submit_google_config_problem_fails_before_any_bing_write(cfg, monkeypat
     monkeypatch.setattr(
         google_api, "gsc", lambda write=False: output.die("Google credentials not found")
     )
+
     a = sub_args(apply=True)
     a.bing_only = False
     with pytest.raises(SystemExit) as e:
@@ -79,6 +84,7 @@ def test_bing_submit_urls_ignores_impossible_lastmod(cfg, monkeypatch):
     monkeypatch.setattr(
         web, "sitemap_urls", lambda sm: [("https://a.dev/x", "2024-02-30")]
     )
+
     monkeypatch.setattr(
         bing_api,
         "url_info",
@@ -91,6 +97,7 @@ def test_bing_submit_urls_ignores_impossible_lastmod(cfg, monkeypatch):
         ),
     )
     monkeypatch.setattr(config, "TODAY", datetime.date(2023, 11, 15))
+
     d = submit.plan_bing_submit(sub_args(), True, 5)
     assert d["urls"][0]["candidates"] == []
 
@@ -100,11 +107,13 @@ def test_submit_does_the_connected_half_and_says_so(cfg, monkeypatch, capsys):
     submit_setup(monkeypatch, FakeBing())
     monkeypatch.setattr(config, "google_connected", lambda: False)
     monkeypatch.setattr(google_api, "gsc", lambda write=False: pytest.fail("no Google"))
+
     a = sub_args(bing_only=False)
     assert submit.cmd_submit(a) == 0
     doc = json.loads(capsys.readouterr().out)
     assert doc["bing"]["sitemaps"] and doc["google"] is None
     assert doc["not_connected"] == ["Google"]
+
     a = sub_args(bing_only=False, json=False)
     assert submit.cmd_submit(a) == 0
     assert "Google is not connected" in capsys.readouterr().out
@@ -116,14 +125,17 @@ def test_submit_exit_2_when_the_asked_for_or_every_engine_is_missing(
     cfg("")
     submit_setup(monkeypatch, FakeBing())
     monkeypatch.setattr(config, "google_connected", lambda: False)
+
     a = sub_args(bing_only=False, google_only=True)
     with pytest.raises(SystemExit) as e:
         submit.cmd_submit(a)
     assert e.value.code == 2 and "Google is not connected" in capsys.readouterr().err
+
     monkeypatch.setattr(config, "bing_connected", lambda: False)
     with pytest.raises(SystemExit) as e:
         submit.cmd_submit(sub_args(bing_only=False))
     assert e.value.code == 2 and "neither engine" in capsys.readouterr().err
+
     monkeypatch.setattr(config, "google_connected", lambda: True)
     monkeypatch.setattr(config, "bing_key", lambda: output.die("Bing is not connected"))
     with pytest.raises(SystemExit) as e:

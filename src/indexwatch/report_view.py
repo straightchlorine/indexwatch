@@ -24,10 +24,12 @@ def answered_since(conn, report):
         for u in store.report_urls(conn, report["id"])
         if (known.get(u["url"]) or "") >= since
     }
+
     got = {}
     for url, answer in store.answers(conn, list(seen.items())).items():
         idx = answer.get("indexStatusResult") or {}
         state = diagnosis.state_label(idx.get("coverageState"))
+
         got[url] = (
             state,
             "fixed"
@@ -36,6 +38,7 @@ def answered_since(conn, report):
             if state == report["reason"]
             else "changed",
         )
+
     return got
 
 
@@ -67,6 +70,7 @@ def chart_lines(chart):
         have = [r for r in chart["rows"] if len(r) > i and r[i] is not None]
         if not have:
             continue
+
         day = max(r[0] for r in have)
         try:
             back = (
@@ -74,6 +78,7 @@ def chart_lines(chart):
             ).isoformat()
         except ValueError:
             back = None
+
         lines.append(
             {
                 "name": name,
@@ -82,6 +87,7 @@ def chart_lines(chart):
                 "earlier": next((r[i] for r in have if r[0] == back), None),
             }
         )
+
     return lines
 
 
@@ -91,6 +97,7 @@ def overview_totals(conn):
     newest = {}
     for r in store.reports(conn, kind="overview"):
         newest.setdefault(r["property"], r)
+
     return [
         {
             "property": prop,
@@ -114,11 +121,14 @@ def overview_totals(conn):
 
 def severity_of(reason, pages, validation):
     """The severity of a reason of a Search Console report: "info" when it has no page or Google has validated the
-    fix (Passed), else what the table of states says for a page of the sitemap (a reason it does not know is a
-    warning). Search Console files every row of its overview as critical, so that says nothing."""
+    fix (Passed), else what the table of states says for a URL outside the sitemap, since a report covers every URL
+    Google knows and a noindex there is usually deliberate. A reason that failed validation is at least a warning. Search Console files every row of its overview as critical, so that
+    says nothing."""
     if not pages or validation == "Passed":
         return "info"
-    return (diagnosis.GOOGLE_STATES.get(reason) or diagnosis.UNKNOWN_STATE)[0] or "info"
+
+    found = (diagnosis.GOOGLE_STATES.get(reason) or diagnosis.UNKNOWN_STATE)[1] or "info"
+    return "warning" if validation == "Failed" and found == "info" else found
 
 
 def query_params(urls):
@@ -136,6 +146,7 @@ def drilldown_view(conn, drill):
     top, *older = drill
     got = answered_since(conn, top)
     urls = [u["url"] for u in store.report_urls(conn, top["id"])]
+
     examples = [
         {
             "where": u,
@@ -146,11 +157,13 @@ def drilldown_view(conn, drill):
         }
         for u in urls
     ]
+
     refresh = {
         k: v
         for k, v in since_import(conn, top, store.report_rows(conn, top["id"])).items()
         if k not in ("property", "reason", "validation")
     } | {"previous": len(store.report_urls(conn, older[0]["id"])) if older else None}
+
     return examples, refresh, query_params(urls)
 
 
@@ -165,9 +178,11 @@ def report_group(conn, reason, chain, drill, rows):
         if prior is None
         else next((x["pages"] for x in rows[prior["id"]] if x["reason"] == reason), 0)
     )
+
     pages = row["pages"] or 0
     examples, refresh, params = drilldown_view(conn, drill) if drill else ([], None, {})
     prop = chain[0]["property"]
+
     return {
         "kind": "report",
         "site": prop,
@@ -204,26 +219,31 @@ def report_groups(conn, props=None, members=False):
     import. `props` limits the properties. The caller sets the ids."""
     found = [r for r in store.reports(conn) if props is None or r["property"] in props]
     rows = {r["id"]: store.report_rows(conn, r["id"]) for r in found}
+
     groups = []
     for prop in dict.fromkeys(r["property"] for r in found):
         mine = [r for r in found if r["property"] == prop]
         overviews = [r for r in mine if r["kind"] == "overview"]
+
         drills = {}
         for r in mine:
             if r["kind"] == "drilldown":
                 drills.setdefault(r["reason"], []).append(r)
+
         chains = (
             {x["reason"]: overviews for x in rows[overviews[0]["id"]]}
             if overviews
             else {}
         )
         chains.update({k: v for k, v in drills.items() if k not in chains})
+
         for reason, chain in chains.items():
             g = report_group(conn, reason, chain, drills.get(reason), rows)
             if members:
                 g["members"] = g["examples"]
             g["examples"] = g["examples"][:3]
             groups.append(g)
+
     return sorted(groups, key=lambda g: (g["property"], not g["critical"], -g["count"]))
 
 
@@ -237,6 +257,7 @@ def link_query_roots(groups, reports):
             m := re.search(r"\?([^=?&\s]+)=$", where)
         ):
             roots.setdefault((g["property"], m[1]), g["id"])
+
     for r in reports:
         for param in r["params"]:  # the most carried first
             if (r["property"], param) in roots:

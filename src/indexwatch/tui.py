@@ -23,6 +23,7 @@ from indexwatch import config, output, tui_data
 CONSOLE_BROWSERS = {"w3m", "lynx", "links", "links2", "elinks", "browsh", "www-browser"}
 FILTER_DELAY = 0.15  # seconds after the last key before the filter redraws the table
 VIEWS = ("sites", "changes", "issues")
+
 HINTS = {
     "sites": "Enter open  / filter  : view  o site  b Bing  r sync  ? help  q quit",
     "pages": "Enter open  Esc back  / filter  G B I U sort  o open  g Google  b Bing  r sync  ? help  q quit",
@@ -30,6 +31,7 @@ HINTS = {
     "changes": "Enter open page  Esc back  / filter  : view  o open  g Google  b Bing  r sync  ? help  q quit",
     "issues": "Enter open group or page  Esc back  / filter  : view  o open  g Google  b Bing  r sync  ? help  q quit",
 }
+
 HELP = """\
 Esc, ? or q closes this help. The arrow keys scroll it.
 
@@ -73,6 +75,7 @@ class HelpScreen(ModalScreen):
         Binding("question_mark", "app.pop_screen", "close"),
         Binding("q", "app.pop_screen", "close"),
     ]
+
     DEFAULT_CSS = """
     HelpScreen { align: center middle; }
     HelpScreen VerticalScroll {
@@ -107,6 +110,7 @@ class IndexwatchApp(App):
     #msg { height: 1; padding: 0 1; }
     #foot { height: auto; padding: 0 1; background: $panel; }
     """
+
     BINDINGS = [
         Binding("escape", "back", "back"),
         Binding("slash", "filter", "filter"),
@@ -124,6 +128,7 @@ class IndexwatchApp(App):
         super().__init__()
         self.data = data
         self.stack = [self.frame("sites")]
+
         self.mode = None  # "filter" or "command" while the input line is open
         self.rows = {}
         self.proc = None
@@ -149,8 +154,10 @@ class IndexwatchApp(App):
     def compose(self) -> ComposeResult:
         yield Static(id="head")
         yield Table(id="table", cursor_type="row", zebra_stripes=True)
+
         with VerticalScroll(id="page"):
             yield Static(id="body")
+
         yield Static(id="note")
         yield Input(id="line")
         yield Static(id="msg")
@@ -189,27 +196,33 @@ class IndexwatchApp(App):
     def fill(self):
         """Draw the top view: the header, the table or the page, the note and the footer."""
         f = self.top
+
         if self.redraw is not None:
             self.redraw.stop()
             self.redraw = None
+
         table, page = self.query_one("#table", DataTable), self.query_one("#page")
         table.display, page.display = f["kind"] != "page", f["kind"] == "page"
         note = self.query_one("#note")
         self.rows = {}
+
         if f["kind"] == "page":
             self.query_one("#body").update(tui_data.page_text(self.data, f["arg"]))
             note.update("")
             self.paint()
             page.focus()
             return
+
         cols, rows, empty = tui_data.view_rows(self.data, f, self.narrow())
         rows, empty = tui_data.filter_rows(rows, f["filter"], empty)
         self.rows = {r.key: r for r in rows}
         self.draw_table(table, f, cols, rows)
+
         self.empty = empty
         row = self.selected_row()
         note.update(Text(empty or (row.note if row else "")))
         self.paint()
+
         if self.mode is None:
             table.focus()
 
@@ -219,6 +232,7 @@ class IndexwatchApp(App):
             DataTable.RowHighlighted
         ):  # f["cursor"] is the row the person chose
             table.clear(columns=True)
+
             for i, (title, right, _) in enumerate(
                 cols
             ):  # fixed widths: no measuring at idle
@@ -230,8 +244,10 @@ class IndexwatchApp(App):
                     width=width,
                     key=str(i),
                 )
+
             for r, cells in zip(rows, shown, strict=True):
                 table.add_row(*cells, key=r.key)
+
             if f["cursor"] in self.rows:
                 table.move_cursor(row=table.get_row_index(f["cursor"]))
 
@@ -271,15 +287,18 @@ class IndexwatchApp(App):
         row = self.rows.get(key) if key else self.selected_row()
         if row is None or self.top["kind"] == "page":
             return
+
         if row.head:
             self.top["open"] ^= {row.group}
             self.fill()
             return
+
         if row.target is None:
             if row.pinned:
                 return
             self.say("that is not a page of the latest snapshot")
             return
+
         self.push(*row.target)
 
     def action_back(self):
@@ -299,8 +318,10 @@ class IndexwatchApp(App):
         f = self.top
         if f["kind"] != "pages":
             return
+
         label, _, first_reversed = tui_data.SORTS[key]
         f["sort"] = (key, not f["sort"][1] if f["sort"][0] == key else first_reversed)
+
         self.say(
             f"sorted by {label}{', reversed' if f['sort'][1] != first_reversed else ''}"
         )
@@ -319,6 +340,7 @@ class IndexwatchApp(App):
         if mode == "filter" and self.top["kind"] == "page":
             self.say("nothing to filter here")
             return
+
         self.mode = mode
         line = self.query_one("#line", Input)
         line.display = True
@@ -352,9 +374,11 @@ class IndexwatchApp(App):
     def on_input_submitted(self, event):
         mode, text = self.mode, event.value.strip().lstrip(":").strip()
         self.close_line()
+
         if mode == "filter":
             self.fill()
             return
+
         if text in VIEWS:
             self.goto(text)
         elif text in ("q", "quit"):
@@ -375,6 +399,7 @@ class IndexwatchApp(App):
         p = self.current_page()
         if p:
             return self.browse(p["url"])
+
         row = self.selected_row()
         host = row.host if row else None
         if host is None:
@@ -383,6 +408,7 @@ class IndexwatchApp(App):
         if not host:
             self.say("this row belongs to no site, so there is nothing to open")
             return
+
         self.browse(tui_data.home_url(self.data, host))
 
     def action_google(self):
@@ -404,14 +430,17 @@ class IndexwatchApp(App):
         """Open a URL in the person's browser. A text-mode browser would draw over the UI, so it gets the
         terminal while the UI is suspended; one that cannot be waited for is not started."""
         shown = tui_data.cut(output.printable(url), 70, True)
+
         try:
             browser = webbrowser.get()
         except webbrowser.Error:
             browser = None
+
         if getattr(browser, "basename", None) in CONSOLE_BROWSERS:
             if isinstance(browser, webbrowser.BackgroundBrowser):
                 self.say(f"{browser.basename} would draw over this screen: {shown}")
                 return
+
             try:
                 with self.suspend():
                     opened = browser.open(url)
@@ -427,6 +456,7 @@ class IndexwatchApp(App):
         if self.proc is not None:
             self.say("a sync is already running")
             return
+
         out = tempfile.TemporaryFile("w+")
         try:
             self.proc = subprocess.Popen(
@@ -441,9 +471,11 @@ class IndexwatchApp(App):
             out.close()
             self.say(f"cannot start the sync: {e.strerror or type(e).__name__}")
             return
+
         self.progress = "starting"
         self.say("sync started")
         self.paint()
+
         self.run_worker(
             lambda: self.watch(self.proc, out), thread=True, exit_on_error=False
         )
@@ -455,6 +487,7 @@ class IndexwatchApp(App):
                 for text in proc.stderr:
                     if text.strip() and not self.quitting:
                         self.call_from_thread(self.set_progress, text.strip())
+
                 code = proc.wait()
                 out.seek(0)
                 body = out.read()
@@ -462,6 +495,7 @@ class IndexwatchApp(App):
             except Exception:
                 proc.terminate()
                 code, body = proc.wait(), ""
+
             if not self.quitting:
                 self.call_from_thread(self.synced, code, body)
         except RuntimeError:  # the app is already gone
@@ -486,11 +520,14 @@ class IndexwatchApp(App):
         except (SystemExit, sqlite3.Error):
             self.say("the history database cannot be read; showing the old data")
             return
+
         if data is None:
             return
+
         self.data = data
         while len(self.stack) > 1 and not self.still_there(self.top):
             self.stack.pop()
+
         self.fill()
 
     def still_there(self, f):
@@ -518,4 +555,5 @@ def run():
         app.run()
     finally:
         app.stop_child()
+
     return app.return_code or 0

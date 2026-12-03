@@ -140,6 +140,7 @@ def carry(run, host, why):
             run.conn, run.snap, host, {"pages": 0, "carried": {"from": None, "why": why}}
         )
         run.conn.commit()
+
     run.data[host] = store.get_site(run.conn, run.snap, host)
 
 
@@ -149,15 +150,18 @@ def read_site(run, host):
     got = read_sitemaps(run, host, base, alternates)
     if got is None:
         return
+
     urls, listed = {}, {}
     for sm, rows in got:
         for loc, lm in rows or []:
             urls.setdefault(loc, lm)
             listed.setdefault(loc, sm)
+
     urls = store.set_pages(
         run.conn, run.snap, host, urls
     )  # a URL another host has stays with it
     run.conn.commit()
+
     read = run.reads[host] = SiteRead(
         base,
         list(urls),
@@ -174,6 +178,7 @@ def read_site(run, host):
             {"url": sm, "urls": len(rows)} for sm, rows in got if rows is not None
         ],
     }
+
     audit_pages(run, host, read)
     run.data[host]["audit"] = {
         "fetched": len(read.urls) - len(read.bad),
@@ -197,6 +202,7 @@ def read_sitemaps(run, host, base, alternates):
         run.failed_sitemaps += failed or [base]
         carry(run, host, f"the sitemaps could not be read: {why}")
         return None
+
     before = store.site_snapshot(run.conn, host, run.snap)
     if all(rows is None for _, rows in got) and (
         before and store.pages(run.conn, before, {host})
@@ -205,6 +211,7 @@ def read_sitemaps(run, host, base, alternates):
         output.FAILS.append(f"{host}: {why}")
         carry(run, host, why)
         return None
+
     return got
 
 
@@ -212,6 +219,7 @@ def audit_pages(run, host, read):
     for n, u in enumerate(read.urls, 1):
         if n % BATCH == 1:
             output.progress(f"{host}: auditing pages {n}/{len(read.urls)}")
+
         if got_page := audit.audit_page(u, read.alternates.get(u, ())):
             facts, read.page_findings[u], p = got_page
             store.update_page(
@@ -237,6 +245,7 @@ def read_bing(run, bsites, bing_on):
         ]
         bing.findings = engines.bing_findings(bsites, set(run.reads), bing.data, lost)
         read_bing_traffic(run, bing)
+
     return bing
 
 
@@ -251,6 +260,7 @@ def bing_hosts(run, bsites):
             host[name] = found
         if elsewhere:
             other[name] = elsewhere
+
     return host, other
 
 
@@ -266,6 +276,7 @@ def read_bing_traffic(run, bing):
                 store.update_page(
                     run.conn, run.snap, u, b_clicks=t[0], b_impressions=t[1]
                 )
+
         run.conn.commit()
 
 
@@ -281,6 +292,7 @@ def read_google(run, google_on, dfail):
                 google.prop[h] = p
         for p in dict.fromkeys(google.prop.values()):
             read_google_property(run, google, svc, p)
+
     return google
 
 
@@ -297,12 +309,14 @@ def google_client(google):
             if isinstance(e, Exception) and web.transient(e)
             else google_api.google_unusable(e)
         )
+
     if svc is not None:
         try:
             google.props = google_api.gsc_props(svc)
         except Exception as e:
             google.hosts_unknown = True  # the hosts are then treated as the host list failing: nothing changes for them
             output.FAILS.append(f"Google sites.list: {output.msg(e)}")
+
     return svc
 
 
@@ -320,6 +334,7 @@ def read_google_property(run, google, svc, p):
     except Exception as e:
         google.unread[p].append("the sitemap list")
         output.FAILS.append(f"Google sitemaps.list: {output.msg(e)}")
+
     try:
         seen = {}
         traffic = google_api.google_page_traffic(TRAFFIC_DAYS, p, google.info[p], seen)
@@ -329,6 +344,7 @@ def read_google_property(run, google, svc, p):
                 store.update_page(
                     run.conn, run.snap, u, g_clicks=t[0], g_impressions=t[1]
                 )
+
         note_search(run, google, p, seen)
         run.conn.commit()
     except Exception as e:
@@ -357,6 +373,7 @@ def note_search(run, google, p, seen):
     for u in seen:
         if (h := urltools.host(u)) not in run.tracked:
             google.untracked[p][h] = google.untracked[p].get(h, 0) + 1
+
     if not google.untracked[p]:
         del google.untracked[p]
 
@@ -372,11 +389,13 @@ def inspect_google(run, google):
     }
     if not (google.on and google.prop):
         return
+
     inspector = Inspector(run, google)
     props = list(dict.fromkeys(google.prop.values()))
     total = sum(inspector.inspect(p) for p in props)
     for p in props:
         note_links(run, google, p)
+
     if inspector.first_error:
         output.FAILS.append(
             f"Google URL inspection: {len(inspector.first_error)} of {total} failed ({inspector.first_error[0]})"
@@ -439,6 +458,7 @@ class Inspector:
                 x["g_checked"] or "",
             ),
         )
+
         # the calls the property had today, whichever host and snapshot they were for: a failed call counts too
         left_today = store.calls_left(
             run.conn, str(config.TODAY), p, config.CFG["inspect_budget"]
@@ -448,9 +468,11 @@ class Inspector:
             output.progress(f"Google: inspecting {len(batch)} of {len(want)} pages")
             google_api.inspect_urls([x["url"] for x in batch], p, self.save)
             run.conn.commit()
+
         for x in want:
             if x["url"] not in google.tried:
                 google.now[x["host"]]["left"] += 1
+
         google.why_left[p] = (
             "quota spent"
             if p in self.spent
@@ -478,6 +500,7 @@ class Inspector:
             ),
             key=known_order,
         )
+
         if p in self.spent:  # the quota ended with the pages
             got = {"inspected": set(), "failed": set(), "stopped": "quota spent"}
         else:
@@ -488,6 +511,7 @@ class Inspector:
                 // 2
             )
             got = inspect_known(run.conn, p, [k["url"] for k in want], limit)
+
         for k in want:
             counts = google.known[k["host"]]
             counts["inspected"] += k["url"] in got["inspected"]
@@ -495,6 +519,7 @@ class Inspector:
             counts["left"] += k["url"] not in got["inspected"] | got["failed"]
         for answer in got.get("answers", {}).values():
             google.links.setdefault(p, set()).update(linked_urls(answer))
+
         self.first_error += got.get("errors", [])
         google.known_why[p] = got["stopped"]
         return len(got["inspected"]) + len(got["failed"])
@@ -507,6 +532,7 @@ class Inspector:
         if v == "SKIPPED":
             self.spent.add(google.prop[host])
             return
+
         google.tried.add(row["url"])
         # an answered and a failed call both used quota; the count is committed with the page row
         store.count_inspect_call(run.conn, str(config.TODAY), google.prop[host])
@@ -518,6 +544,7 @@ class Inspector:
                 row.get("coverageState") or ("" if v else "no verdict")
             )
             return
+
         store.save_answer(
             run.conn,
             row["url"],
@@ -531,6 +558,7 @@ class Inspector:
         google.links.setdefault(google.prop[host], set()).update(
             linked_urls(row.get("answer", {}))
         )
+
         store.update_page(
             run.conn,
             run.snap,
@@ -545,6 +573,7 @@ class Inspector:
             g_link=row.get("link"),
             g_checked=str(config.TODAY),
         )
+
         run.conn.commit()  # no transaction stays open while the next URL is inspected
         google.now[host]["inspected"] += 1
         self.done += 1
@@ -595,6 +624,7 @@ def inspect_known(conn, prop, urls, limit):
         if v == "SKIPPED":
             got["stopped"] = "quota spent"
             return
+
         store.count_inspect_call(conn, day, prop)
         if not v or v == "ERROR":
             store.url_tried(conn, prop, row["url"], day)
@@ -605,12 +635,14 @@ def inspect_known(conn, prop, urls, limit):
             store.url_checked(conn, prop, row["url"], day)
             got["inspected"].add(row["url"])
             got["answers"][row["url"]] = row.get("answer", {})
+
         conn.commit()
 
     batch = urls[: max(0, limit)]
     if batch:
         output.progress(f"Google: inspecting {len(batch)} of {len(urls)} other URLs")
         google_api.inspect_urls(batch, prop, save)
+
     return got
 
 
@@ -624,6 +656,7 @@ def look_up_bing(run, bing):
     }
     if not (bing.on and bing.now):
         return
+
     rows = [
         p
         for p in store.pages(run.conn, run.snap, set(bing.now))
@@ -640,6 +673,7 @@ def look_up_bing(run, bing):
             output.progress(
                 f"Bing: looking up pages {n}/{len(rows)} (about {(len(rows) - n) * 3 // 60 + 1} min left)"
             )
+
         code, d = bing_api.url_info(
             bing_api.bing_site_of(p["url"], bing.sites), p["url"]
         )
@@ -649,10 +683,12 @@ def look_up_bing(run, bing):
             bing.now[p["host"]]["failed"] += 1
             reasons.append(why)
             continue
+
         streak = 0
         store.update_page(run.conn, run.snap, p["url"], **values)
         run.conn.commit()
         bing.now[p["host"]]["looked_up"] += 1
+
     if reasons:
         output.FAILS.append(
             f"Bing GetUrlInfo: {len(reasons)} of {len(rows)} lookups failed ({reasons[0]})"

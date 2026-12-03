@@ -15,7 +15,6 @@ W3C = re.compile(
     r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$"
 )
 HTML_TYPES = ("text/html", "application/xhtml+xml")
-SHELL_PAGES = 3  # pages of a host with identical HTML before that is one finding
 
 
 # Chinese, Japanese and Thai are written without spaces: each of these characters counts as a word
@@ -59,6 +58,7 @@ class PageFacts(HTMLParser):
             self._head = False  # </head> is optional
         elif tag in ("script", "style", "template", "title"):
             self._skip += 1
+
         if tag == "html":
             self.lang = a.get("lang")
         elif tag == "meta":
@@ -121,6 +121,7 @@ class PageFacts(HTMLParser):
             self._head = False
         if tag in ("script", "style", "template", "title"):
             self._skip = max(0, self._skip - 1)
+
         if tag == self._in:
             if tag == "title":
                 self.title = output.printable(self._buf).strip()
@@ -154,6 +155,7 @@ def rule_status(w, u, st, final):
                 "fix the redirect loop, or list the final URL in the sitemap",
             )
         ]
+
     if st != 200:
         return [
             output.fnd(
@@ -165,6 +167,7 @@ def rule_status(w, u, st, final):
                 "fix the page or remove it from the sitemap",
             )
         ]
+
     if final != u:
         return [
             output.fnd(
@@ -176,6 +179,7 @@ def rule_status(w, u, st, final):
                 "list the final URL in the sitemap",
             )
         ]
+
     return []
 
 
@@ -192,6 +196,7 @@ def rule_thin(w, words, min_words):
                 "content appears only after JavaScript runs: prerender real text for this route",
             )
         ]
+
     return []
 
 
@@ -207,6 +212,7 @@ def rule_xrobots(w, headers):
                 "remove the header if the page should be indexed",
             )
         ]
+
     return []
 
 
@@ -268,6 +274,7 @@ def rule_robots(host, api, robots):
                 "fine only if no page loads data from it; set api for this site in the config to check exactly",
             )
         ]
+
     return []
 
 
@@ -283,6 +290,7 @@ def rule_api_header(api, st, headers):
                 "JSON endpoints can end up in the index: send the header",
             )
         ]
+
     if st not in (0, 200):
         return [
             output.fnd(
@@ -294,6 +302,7 @@ def rule_api_header(api, st, headers):
                 "check the api URL in the config",
             )
         ]
+
     return []
 
 
@@ -318,6 +327,7 @@ def rule_icons(host, declared, favicon=None):
         for u, a in declared.items()
         if miss(a)
     ]
+
     if not declared and favicon and miss(favicon):
         f.append(
             output.fnd(
@@ -329,6 +339,7 @@ def rule_icons(host, declared, favicon=None):
                 'declare one with <link rel="icon"> or serve /favicon.ico',
             )
         )
+
     return f
 
 
@@ -354,11 +365,13 @@ def host_findings(base, icons=(), inline_icon=False, guess_api=True):
     host = urllib.parse.urlsplit(base).netloc
     api = config.CFG["sites"].get(host.lower(), {}).get("api")
     root = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(api)) if api else base
+
     f = (
         rule_robots(host, api, web.fetch(root + "/robots.txt"))
         if api or guess_api
         else []
     )
+
     if api:
         st, _, hd, _ = web.fetch_full(api)
         f += rule_api_header(api, st, hd)
@@ -379,6 +392,7 @@ def rule_title(w, title):
         return [
             output.fnd("title-missing", "error", "Page", w, "no <title>", "add a title")
         ]
+
     if not 50 <= len(title) <= 60:
         return [
             output.fnd(
@@ -390,6 +404,7 @@ def rule_title(w, title):
                 "Bing recommends 50-60",
             )
         ]
+
     return []
 
 
@@ -405,6 +420,7 @@ def rule_description(w, desc):
                 "add one",
             )
         ]
+
     if len(desc) > 160:
         return [
             output.fnd(
@@ -416,6 +432,7 @@ def rule_description(w, desc):
                 "shorten it to 160 or fewer",
             )
         ]
+
     if len(desc) < 150:
         return [
             output.fnd(
@@ -427,6 +444,7 @@ def rule_description(w, desc):
                 "fine if it says what the page is",
             )
         ]
+
     return []
 
 
@@ -442,6 +460,7 @@ def rule_h1(w, h1):
                 "use exactly one",
             )
         ]
+
     return []
 
 
@@ -460,6 +479,7 @@ def rule_canonical(w, u, canonical):
                 "add a self-referencing canonical",
             )
         ]
+
     if not urltools.same_page(canonical, u):
         return [
             output.fnd(
@@ -471,6 +491,7 @@ def rule_canonical(w, u, canonical):
                 "check that this is intended",
             )
         ]
+
     return []
 
 
@@ -488,6 +509,7 @@ def rule_markup(w, p):
                 "remove it if the page should be indexed",
             )
         )
+
     if not p.lang:
         f.append(
             output.fnd(
@@ -499,6 +521,7 @@ def rule_markup(w, p):
                 "add lang",
             )
         )
+
     if not p.viewport:
         f.append(
             output.fnd(
@@ -510,6 +533,7 @@ def rule_markup(w, p):
                 "add one for mobile",
             )
         )
+
     if p.imgs_no_alt:
         f.append(
             output.fnd(
@@ -521,6 +545,7 @@ def rule_markup(w, p):
                 'describe them or use alt=""',
             )
         )
+
     for blob in p.ld:
         try:
             json.loads(blob)
@@ -535,6 +560,7 @@ def rule_markup(w, p):
                     "fix the structured data",
                 )
             )
+
     return f
 
 
@@ -548,6 +574,7 @@ def header_alternates(url, value):
     for target, params in LINK_VALUE.findall(value or ""):
         attrs = {k.lower(): a or b for k, a, b in LINK_PARAM.findall(params)}
         href = urllib.parse.urljoin(url, target.strip())
+
         link = (
             output.printable(attrs.get("hreflang", "")).strip(),
             output.printable(href),
@@ -559,6 +586,7 @@ def header_alternates(url, value):
             and link not in found
         ):
             found.append(link)
+
     return found
 
 
@@ -574,24 +602,30 @@ def audit_page(u, sitemap_links=()):
     p, w = PageFacts(u), urltools.bare(u)
     if code == 0 or code == 429 or code >= 500:  # incomplete fetch: already in FAILS
         return None
+
     f = rule_status(w, u, code, final)
     facts = dict.fromkeys(
         ("title", "description", "canonical", "h1", "words", "html_hash", "hreflang")
     )
     facts["status"] = code
+
     if code != 200:
         return facts, f, None
+
     ctype = hd.get("content-type", "").split(";")[0].strip().lower()
     if ctype not in HTML_TYPES:  # a PDF or an image in the sitemap: no HTML rules
         return facts, f + rule_xrobots(w, hd), None
+
     p.feed(text)
     if p.canonical:
         p.canonical = urllib.parse.urljoin(
             urllib.parse.urljoin(u, p.base or ""), p.canonical
         )  # a relative canonical is relative to the page, or to its <base>
+
     f += rule_thin(w, p.words, config.CFG["min_words"]) + rule_xrobots(w, hd)
     f += rule_title(w, p.title) + rule_description(w, p.desc) + rule_h1(w, p.h1)
     f += rule_canonical(w, u, p.canonical) + rule_markup(w, p)
+
     facts.update(
         title=p.title,
         description=p.desc,
@@ -616,6 +650,7 @@ def audit_page(u, sitemap_links=()):
             }
         ),
     )
+
     return facts, f, p
 
 
@@ -648,7 +683,7 @@ def og_findings(extras):
 
 
 def rule_app_shell(pages):
-    """Several pages of a host serve the same HTML (SHELL_PAGES or more with one html_hash): a JavaScript app that
+    """Several pages of a host serve the same HTML (output.SHELL_PAGES or more with one html_hash): a JavaScript app that
     answers every route with one shell. One root-cause finding for each such group; its `members` are the places
     of the pages, of the title and the description they share, and of the host when they share a canonical.
     pages = {url: facts of audit_page}."""
@@ -658,18 +693,22 @@ def rule_app_shell(pages):
             groups.setdefault(
                 (urllib.parse.urlparse(u).netloc, x["html_hash"]), []
             ).append(u)
+
     f = []
     for (host, _), urls in groups.items():
-        if len(urls) < SHELL_PAGES:
+        if len(urls) < output.SHELL_PAGES:
             continue
+
         first = pages[urls[0]]
         title = first["title"] or ""
+
         members = [urltools.bare(u) for u in urls]
         members += [
             f"{host}: {first[k][:50]}" for k in ("title", "description") if first[k]
         ]
         if first["canonical"] and len({pages[u]["canonical"] for u in urls}) == 1:
             members.append(host)  # the canonical they all declare is canonical-shared
+
         f.append(
             output.fnd(
                 "app-shell",
@@ -682,6 +721,7 @@ def rule_app_shell(pages):
                 members=members,
             )
         )
+
     return f
 
 
@@ -694,6 +734,7 @@ def cross_findings(pages):
             canons.setdefault((host, x["canonical"]), []).append(w)
         seen_t.setdefault((host, x["title"]), []).append(w)
         seen_d.setdefault((host, x["description"]), []).append(w)
+
     f = rule_shared_canonical(canons) + rule_app_shell(pages)
     for seen, label in ((seen_t, "title"), (seen_d, "description")):
         for (host, text), ws in seen.items():
@@ -708,6 +749,7 @@ def cross_findings(pages):
                         f"give each page its own {label}",
                     )
                 )
+
     return f
 
 
@@ -722,6 +764,7 @@ def audit_findings(urls, guess_api=True):
                 f += got[1]
                 if got[2]:
                     note_page(extras, u, got[2])
+
     f += og_findings(extras) + cross_findings(facts)
     with output.err.status("checking robots.txt and icons"):
         for base in dict.fromkeys(
@@ -734,6 +777,7 @@ def audit_findings(urls, guess_api=True):
                 host in extras["inline"],
                 guess_api,
             )
+
     return output.absorb(f)
 
 
@@ -784,11 +828,13 @@ def sitemap_findings(sm, rows):
                 "list the pages in it, or fix the address",
             )
         ]
+
     n = {}
     for _, lm in rows:
         code = lastmod_problem(lm)[0]
         if code:
             n[code] = n.get(code, 0) + 1
+
     return [
         output.fnd(
             code,
@@ -811,6 +857,7 @@ def check_site(base, page, limit):
         "pages_checked": 0,
         "sitemaps": [],
     }
+
     first = len(output.FAILS)
     if (
         web.fetch_full(base + "/robots.txt")[0] == 0
@@ -820,9 +867,11 @@ def check_site(base, page, limit):
             "",
             output.FAILS[first] if len(output.FAILS) > first else "no answer",
         )
+
         del output.FAILS[first:]
         output.FAILS.append(f"{urltools.bare(base)}: cannot connect: {why}")
         return {**doc, "reachable": False, **output.findings_doc([])}
+
     findings, urls = [], [page]
     if not page:
         failed, urls = [], []
@@ -834,19 +883,23 @@ def check_site(base, page, limit):
             findings += sitemap_findings(sm, rows)
             urls += [loc for loc, _ in rows]
         urls = list(dict.fromkeys(urls)) or [base + "/"]
+
     doc["pages_total"] = len(urls)
     todo = urls[:limit] if limit else urls
     doc["pages_checked"] = len(todo)
     findings += audit_findings(todo, guess_api=False)
+
     return {**doc, **output.findings_doc(findings)}
 
 
 def cmd_check(a):
     if a.limit < 0:
         output.die("--limit must be 0 or more")
+
     targets = [
         web.split_site(x) for x in dict.fromkeys(a.sites)
     ]  # every argument is checked before the first fetch
+
     d = {
         "sites": [check_site(base, page, a.limit) for base, page in targets],
         "connected": {
@@ -854,6 +907,7 @@ def cmd_check(a):
             "google": config.google_connected(),
         },
     }
+
     bad = any(s["counts"]["error"] for s in d["sites"])
     return output.finish(a, d, show_check, 1 if bad else 0)
 
@@ -866,6 +920,7 @@ def show_check(d):
             if n < t
             else f"{n} page{'s' if n != 1 else ''} checked"
         )
+
         output.out.print(
             f"[strong]{output.short(s['site'])}[/]: "
             + (
@@ -874,12 +929,14 @@ def show_check(d):
                 else "[bad]could not connect, nothing checked[/]"
             )
         )
+
     for s in d["sites"]:
         if s["findings"]:
             output.out.print()
             output.out.print(
                 output.findings_table(s["findings"], title=urltools.bare(s["site"]))
             )
+
     off = [
         f"indexwatch connect {name}"
         for name, on in (
@@ -888,6 +945,7 @@ def show_check(d):
         )
         if not on
     ]
+
     if not all(s["reachable"] for s in d["sites"]):
         nxt = "Check the address and that the site is up, then run check again."
     else:
@@ -901,6 +959,7 @@ def show_check(d):
             if off
             else "Run indexwatch sync to keep a history of these sites."
         )
+
     output.out.print(f"\n{escape(nxt)}")
 
 

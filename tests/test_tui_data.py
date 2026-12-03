@@ -3,7 +3,7 @@
 from rich.cells import cell_len
 from rich.text import Text
 
-from indexwatch import output, tui_data
+from indexwatch import output, snapshots, tui_data
 
 
 def test_cut_keeps_both_ends_of_a_path():
@@ -57,11 +57,22 @@ def test_a_finished_sync_says_how_it_ended():
 
 
 def test_the_sites_view_cells_carry_the_palette_values_not_its_names():
-    r = {"pages": 5, "google_indexed": 3, "google_looked_up": 4}
+    r = {"pages": 5, "google_indexed": 3, "google_looked_up": 4, "google_not_in": 0}
     cell = tui_data.engine_cell(r, "google", [])
     styles = {str(s.style) for s in cell.spans}
     assert styles == {output.STYLE["unsure"], output.STYLE["muted"]}
     assert not styles & set(output.STYLE) - set(output.STYLE.values())
+
+
+def test_the_sites_view_says_not_in_bing_for_a_host_bing_does_not_know():
+    row = {"pages": 5, "bing_known": 0, "bing_looked_up": 0, "bing_not_in": 5}
+    assert tui_data.engine_cell(row, "bing", ["bing"]).plain == "not in Bing"
+
+    total = {"pages": 9, "bing_known": 3, "bing_looked_up": 4, "bing_not_in": 5}
+    assert tui_data.engine_cell(total, "bing", []).plain == "3/4 (5 not in Bing)"
+
+    nothing = {"pages": 5, "bing_known": 0, "bing_looked_up": 0, "bing_not_in": 0}
+    assert tui_data.engine_cell(nothing, "bing", ["bing"]).plain == "not connected"
 
 
 def test_the_filter_keeps_a_group_with_the_rows_that_have_the_text_or_all_of_them():
@@ -75,15 +86,56 @@ def test_the_filter_keeps_a_group_with_the_rows_that_have_the_text_or_all_of_the
         g("g2", "no lastmod", "g2", True),
         g("g2:0", "b.dev", "g2"),
     ]
+
     kept, _ = tui_data.filter_rows(rows, "LONG", "")
     assert [r.key for r in kept] == [
         "g1",
         "g1:1",
     ]  # the group's row stays for the row that has the text
+
     kept, _ = tui_data.filter_rows(rows, "lastmod", "")
     assert [r.key for r in kept] == [
         "g2",
         "g2:0",
     ]  # the text is in the group's own row: all of it stays
+
     kept, note = tui_data.filter_rows(rows, "nope", "")
     assert kept == [] and note == "nothing matches the filter 'nope'"
+
+
+def sites_view(hosts, columns):
+    """The first column of the sites view for these hosts at this terminal width, as the cells show it."""
+    pages = [
+        {
+            "g_indexed": 1,
+            "b_known": 1,
+            "g_impressions": 5,
+            "g_clicks": 0,
+            "b_impressions": 5,
+            "b_clicks": 0,
+        }
+    ]
+    rows = [snapshots.status_row(h, pages, []) for h in hosts]
+    total = snapshots.status_row("total", pages * len(hosts), [])
+    data = tui_data.Data(
+        snap={},
+        newer=None,
+        status={"sites": rows, "total": total, "not_connected": []},
+        changes=None,
+        sites={},
+        pages={},
+        findings=[],
+        by_url={},
+        counts={"error": 0, "warning": 0},
+    )
+
+    cols, shown, _ = tui_data.sites_rows(data, columns < tui_data.NARROW)
+    return [c[0].plain for c in tui_data.fit_cells(cols, shown, columns)]
+
+
+def test_the_site_column_takes_the_width_of_the_longest_host_when_there_is_room():
+    hosts = ["docs.http-collector.example.dev", "docs.watchdog-service.example.dev"]
+
+    assert sites_view(hosts, 150)[:2] == hosts  # 30 cells were the cap before
+    assert sites_view(hosts, 80)[0] != hosts[0]  # on a narrow terminal it is cut
+    assert all(cell_len(x) <= 80 for x in sites_view(hosts, 80))

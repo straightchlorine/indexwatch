@@ -253,6 +253,7 @@ def private_dir(folder):
     while not folder.exists():
         missing.append(folder)
         folder = folder.parent
+
     for d in reversed(missing):
         d.mkdir(mode=0o700, exist_ok=True)
         d.chmod(0o700)
@@ -271,6 +272,7 @@ def open_db(folder):
                 "PRAGMA journal_mode=WAL"
             )  # a reader can read while a sync writes
             path.chmod(0o600)
+
             version = checked_version(conn, path)
             if version == 0:
                 conn.executescript(SCHEMA)
@@ -281,6 +283,7 @@ def open_db(folder):
             raise
     except (OSError, sqlite3.Error) as e:
         raise StoreError(f"cannot open the history database in {folder}: {e}") from e
+
     return conn
 
 
@@ -292,12 +295,14 @@ def checked_version(conn, path):
         raise StoreError(
             f"{path} has schema version {version}; this indexwatch knows {VERSION}"
         )
+
     have = {
         r[0]
         for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )
     }
+
     if version == 0 and have:
         raise StoreError(
             f"{path} is not an indexwatch history database. Move it aside to start a new one."
@@ -306,6 +311,7 @@ def checked_version(conn, path):
         raise StoreError(
             f"{path} is damaged (no table {', '.join(sorted(missing))}). Move it aside to start a new one."
         )
+
     return version
 
 
@@ -333,6 +339,7 @@ def open_ro(folder):
             return empty()
     except (OSError, sqlite3.Error) as e:
         raise StoreError(f"cannot open the history database in {folder}: {e}") from e
+
     error = None
     for options in ("mode=ro", "mode=ro&immutable=1"):
         if "immutable" in options and has_wal(path):
@@ -340,25 +347,31 @@ def open_ro(folder):
                 f"{path} has changes that are only in {path.name}-wal, and its folder cannot be written to. "
                 "Make the folder writable, then try again."
             )
+
         try:
             conn = sqlite3.connect(f"file:{quote(str(path))}?{options}", uri=True)
         except sqlite3.Error as e:
             error = e
             continue
+
         try:
             conn.row_factory = sqlite3.Row
             version = checked_version(conn, path)
             if version == 0:
                 conn.close()
                 return empty()
+
             if version < VERSION:
                 mem = sqlite3.connect(":memory:")
                 conn.backup(mem)
                 conn.close()
+
                 mem.row_factory = sqlite3.Row
                 for old in range(version, VERSION):
                     mem.executescript(MIGRATIONS[old])
+
                 return mem
+
             return conn
         except sqlite3.Error as e:
             error = e
@@ -366,6 +379,7 @@ def open_ro(folder):
         except BaseException:
             conn.close()
             raise
+
     raise StoreError(f"cannot open the history database in {folder}: {error}")
 
 
@@ -394,6 +408,7 @@ def lock_sync(folder, shared=False):
             raise
     except (OSError, sqlite3.Error) as e:
         raise StoreError(f"cannot take the sync lock in {folder}: {e}") from e
+
     return conn
 
 
@@ -401,12 +416,15 @@ def sync_running(folder):
     """Another process is syncing into <folder> right now. False when it cannot be told (nothing is created)."""
     if not (Path(folder) / LOCK_FILE).exists():
         return False
+
     try:
         probe = lock_sync(folder, shared=True)
     except StoreError:
         return False
+
     if probe is None:
         return True
+
     probe.close()
     return False
 
@@ -429,9 +447,11 @@ def open_snapshot(conn, now):
     one; older unfinished snapshots are deleted with their rows. The check and the insert are one write
     transaction, so two processes starting together do not both insert. Commits."""
     conn.commit()
+
     cutoff = conn.execute(
         "SELECT strftime(?, ?, ?)", (STAMP, now, f"-{RESUME_HOURS} hours")
     ).fetchone()[0]
+
     conn.execute("BEGIN IMMEDIATE")
     try:
         for (old,) in conn.execute(
@@ -441,12 +461,14 @@ def open_snapshot(conn, now):
             for table in ("page", "site", "finding"):
                 conn.execute(f"DELETE FROM {table} WHERE snapshot_id=?", (old,))
             conn.execute("DELETE FROM snapshot WHERE id=?", (old,))
+
         (open_id,) = conn.execute(
             "SELECT max(id) FROM snapshot WHERE finished IS NULL"
         ).fetchone()
         if open_id:
             conn.commit()
             return open_id, True
+
         cur = conn.execute("INSERT INTO snapshot(started) VALUES (?)", (now,))
         conn.commit()
         return cur.lastrowid, False
@@ -528,6 +550,7 @@ def set_pages(conn, snap, host, urls):
         )
     }
     urls = {u: lm for u, lm in urls.items() if u not in taken}
+
     cols = ", ".join(VALUES)
     for url, lastmod in urls.items():
         conn.execute(
@@ -536,6 +559,7 @@ def set_pages(conn, snap, host, urls):
             "ORDER BY snapshot_id DESC LIMIT 1",
             (snap, host, lastmod, url, snap),
         )
+
         conn.execute(
             "INSERT OR IGNORE INTO page(snapshot_id, url, host, lastmod) VALUES (?, ?, ?, ?)",
             (snap, url, host, lastmod),
@@ -544,11 +568,13 @@ def set_pages(conn, snap, host, urls):
             "UPDATE page SET host=?, lastmod=? WHERE snapshot_id=? AND url=?",
             (host, lastmod, snap, url),
         )
+
     for (url,) in conn.execute(
         "SELECT url FROM page WHERE snapshot_id=? AND host=?", (snap, host)
     ).fetchall():
         if url not in urls:
             conn.execute("DELETE FROM page WHERE snapshot_id=? AND url=?", (snap, url))
+
     return urls
 
 
@@ -557,6 +583,7 @@ def update_page(conn, snap, url, **values):
     bad = set(values) - set(VALUES) - {"lastmod"}
     if bad:
         raise ValueError(f"not page columns: {', '.join(sorted(bad))}")
+
     conn.execute(
         f"UPDATE page SET {', '.join(k + '=?' for k in values)} WHERE snapshot_id=? AND url=?",
         (*values.values(), snap, url),
@@ -586,6 +613,7 @@ def page_history(conn, url):
         r["snapshot_id"]: dict(r)
         for r in conn.execute("SELECT * FROM page WHERE url=?", (url,))
     }
+
     found = {}
     for r in conn.execute(
         "SELECT snapshot_id, code, severity, source, place AS 'where', finding, action "
@@ -595,6 +623,7 @@ def page_history(conn, url):
         f = dict(r)
         f["action"] = current_action(f["action"])
         found.setdefault(f["snapshot_id"], []).append(f)
+
     return rows, found
 
 
@@ -673,10 +702,12 @@ def get_findings(conn, snap, host=None, source=None):
         "WHERE snapshot_id=? AND host=coalesce(?, host) AND source=coalesce(?, source) ORDER BY rowid",
         (snap, host, source),
     )
+
     found = []
     for r in map(dict, rows):
         extra = json.loads(r.pop("data"))
         found.append({**r, "action": current_action(r["action"]), **extra})
+
     return found
 
 
@@ -719,15 +750,18 @@ def carry_site(conn, snap, host, note):
     added under "carried"; "pages" is what the host owns now) and its findings. Pages the snapshot already had for
     the host are replaced. Returns that snapshot's id, or None when there is none. Commits."""
     conn.execute("DELETE FROM page WHERE snapshot_id=? AND host=?", (snap, host))
+
     src = site_snapshot(conn, host, snap)
     if src is None:
         return None
+
     cols = ", ".join(("url", "host", "lastmod", *VALUES))
     conn.execute(
         f"INSERT OR IGNORE INTO page(snapshot_id, {cols}) "
         f"SELECT ?, {cols} FROM page WHERE snapshot_id=? AND host=?",
         (snap, src, host),
     )
+
     (n,) = conn.execute(
         "SELECT count(*) FROM page WHERE snapshot_id=? AND host=?", (snap, host)
     ).fetchone()
@@ -737,6 +771,7 @@ def carry_site(conn, snap, host, note):
         host,
         {**get_site(conn, src, host), "pages": n, "carried": {"from": src, **note}},
     )
+
     replace_findings(conn, snap, host, get_findings(conn, src, host))
     conn.commit()
     return src
@@ -765,10 +800,12 @@ def answers(conn, keys):
             + ")",
             [x for key in chunk for x in key],
         )
+
         stored = {(url, day): answer for url, day, answer in rows}
         for key in chunk:
             if key in stored:
                 found[key[0]] = json.loads(stored[key])
+
     return found
 
 
@@ -839,6 +876,7 @@ def add_report(conn, meta, rows, urls):
     or None when a report with the same digest is stored already (nothing is written then). The caller commits."""
     if report_by_digest(conn, meta["digest"]):
         return None
+
     cur = conn.execute(
         "INSERT INTO report(property, kind, reason, digest, file, exported, through, imported, chart) "
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -854,6 +892,7 @@ def add_report(conn, meta, rows, urls):
             json.dumps(meta["chart"], default=str),
         ),
     )
+
     conn.executemany(
         "INSERT INTO report_row VALUES (?, ?, ?, ?, ?, ?)",
         [
@@ -868,10 +907,12 @@ def add_report(conn, meta, rows, urls):
             for x in rows
         ],
     )
+
     conn.executemany(
         "INSERT OR IGNORE INTO report_url VALUES (?, ?, ?)",
         [(cur.lastrowid, url, crawled) for url, crawled in urls],
     )
+
     return cur.lastrowid
 
 

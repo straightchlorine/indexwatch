@@ -105,6 +105,7 @@ LAYERS = {
     "tui": 9,
     "cli": 10,
 }
+
 SRC = Path(indexwatch.__file__).parent
 
 
@@ -131,6 +132,7 @@ def indexwatch_imports(path):
             for alias in node.names:
                 if alias.name.startswith("indexwatch."):
                     found.append((node.lineno, f"!import {alias.name}"))
+
     return found
 
 
@@ -162,6 +164,7 @@ def test_modules_import_only_whole_modules_of_a_lower_layer():
     for path in sorted(SRC.glob("*.py")):
         if path.stem in ("__init__", "__main__"):
             continue
+
         for line, name in indexwatch_imports(path):
             if name.startswith("!"):
                 problems.append(f"{path.name}:{line}: {name}")
@@ -185,9 +188,11 @@ def test_gitignore_keeps_search_console_exports_out_and_the_test_fixtures_in():
     gitignore = Path(__file__).parent.parent / ".gitignore"
     if not gitignore.exists():
         pytest.skip("no .gitignore here: the sdist does not ship it")
+
     lines = gitignore.read_text().splitlines()
     for pattern in ("*-Coverage-*.zip", "*-Coverage-Drilldown-*.zip"):
         assert pattern in lines
+
     # the fixtures are JSON and CSV files, which `*.json` and `*.csv` would hide: the exception comes after them
     assert lines.index("!tests/fixtures/**") > max(
         lines.index("*.json"), lines.index("*.csv")
@@ -198,6 +203,7 @@ def test_no_test_file_imports_another_test_file():
     """Shared test code lives in helpers.py and conftest.py, so a test file never runs another one's module code."""
     tests = Path(__file__).parent
     names = {p.stem for p in tests.glob("test_*.py")}
+
     found = []
     for path in sorted(tests.glob("*.py")):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):

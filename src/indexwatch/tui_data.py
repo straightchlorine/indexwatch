@@ -13,6 +13,7 @@ from indexwatch import config, output, snapshots, store, urltools
 NARROW = 110  # below this many columns the less important columns are dropped
 NOT_CHECKED = "not checked"
 NOT_CONNECTED = "not connected"
+
 SORTS = {  # key: (label, sort key, reversed on the first press)
     "G": ("Google", lambda p: {0: 0, None: 1, 1: 2}[p["g_indexed"]], False),
     "B": ("Bing", lambda p: {0: 0, None: 1, 1: 2}[p["b_known"]], False),
@@ -61,16 +62,20 @@ def load():
         snap, newer = snapshots.latest_snapshot(conn)
         if snap is None:
             return None
+
         done = [s for s in store.snapshots(conn) if s["finished"]]
         status = snapshots.status_doc(conn, snap, newer)
         changes = snapshots.changes_doc(conn, done[1], snap) if len(done) > 1 else None
+
         pages = defaultdict(list)
         for p in store.pages(conn, snap["id"]):
             pages[p["host"]].append(p)
+
         sites = store.sites(conn, snap["id"])
         doc = snapshots.issues_doc(
             conn, snap, done[1] if len(done) > 1 else None, sites, members=True
         )
+
         answers = store.answers(
             conn,
             [
@@ -82,6 +87,7 @@ def load():
         )
     finally:
         conn.close()
+
     d = Data(
         snap,
         newer,
@@ -95,13 +101,16 @@ def load():
         doc["groups"],
         answers,
     )
+
     d.places = {urltools.bare(u): u for u in d.by_url}
     for f in d.findings:
         d.by_place[f["where"]].append(f)
+
     for s in changes["sites"] if changes else []:
         d.changed.update(
             e["url"] for k, _, _ in snapshots.KINDS for e in s[k] if "url" in e
         )
+
     return d
 
 
@@ -114,6 +123,7 @@ def history(url):
         rows, found = store.page_history(conn, url)
     finally:
         conn.close()
+
     lines, prev, seen = [], None, False
     for s in done:
         now, before = rows.get(s["id"]), rows.get(prev)
@@ -132,10 +142,12 @@ def history(url):
                 for k, label, _ in snapshots.KINDS
                 for e in d[k]
             )
+
         seen = seen or bool(now)
         if what:
             lines.append((store.minute(s["finished"]), what))
         prev = s["id"]
+
     return lines[::-1]
 
 
@@ -160,6 +172,7 @@ def take(chars, n):
         if used > n:
             break
         out.append(c)
+
     return "".join(out)
 
 
@@ -220,25 +233,29 @@ def view_rows(data, frame, narrow):
 def sites_rows(data, narrow):
     changes = data.changes
     per = {s["host"]: s for s in changes["sites"]} if changes else {}
+
     cols = [
-        ("site", False, 30),
+        ("site", False, None),
         ("pages", True, 8),
-        ("Google indexed", False, 22),
-        ("Bing known", False, 22),
+        ("Google indexed", False, 32),
+        ("Bing known", False, 32),
     ]
     cols.append(("err/warn", True, 9))
     if not narrow:
         cols += [("Google impr", True, 14), ("Bing impr", True, 14)]
     cols.append(("changes since previous", False, 24))
+
     rows = [
         site_row(data, r, per, narrow)
         for r in [*data.status["sites"], data.status["total"]]
     ]
+
     note = "" if rows[:-1] else "no sites in this snapshot"
     if changes is None and not note:
         note = (
             "only one snapshot so far: the changes column fills in after the next sync"
         )
+
     return cols, rows, note
 
 
@@ -259,11 +276,13 @@ def site_row(data, r, per, narrow):
         engine_cell(r, "bing", nc),
         txt(f"{f['error']}/{f['warning']}", True),
     ]
+
     if not narrow:
         cells += [impressions_cell(r, "google", nc), impressions_cell(r, "bing", nc)]
     cells.append(
         txt(site_changes(data.changes, per, host, total) if data.changes else "")
     )
+
     return Row(
         "total" if total else host,
         cells,
@@ -274,13 +293,12 @@ def site_row(data, r, per, narrow):
 
 
 def engine_cell(r, e, nc):
-    key = "indexed" if e == "google" else "known"
-    asked = r[f"{e}_looked_up"]
-    if not asked:
+    markup = snapshots.coverage(r, e)
+    if not markup:
         return txt(NOT_CONNECTED if e in nc else "-", style=output.STYLE["muted"])
-    cell = Text.from_markup(
-        output.frac(r[f"{e}_{key}"], asked, r["pages"] - asked), justify="default"
-    )
+
+    cell = Text.from_markup(markup, justify="default")
+
     # Textual has no console theme: the palette's names become its values
     cell.spans = [
         Span(s.start, s.end, output.STYLE.get(str(s.style), s.style)) for s in cell.spans
@@ -304,9 +322,11 @@ def site_changes(changes, per, host, total):
             c["pages_added"],
             c["total"],
         )
+
     s = per.get(host)
     if s is None:
         return changes_text(changes, host, 0, 0, 0)
+
     lost = len(s["google_lost"]) + len(s["bing_lost"])
     return changes_text(changes, host, lost, len(s["pages_added"]), s["count"])
 
@@ -326,6 +346,7 @@ def pages_rows(data, host, sort, narrow):
         key=lambda p: (SORTS[letter][1](p), p["url"]),
         reverse=rev,
     )
+
     cols = [("path", False, None), ("Google", False, 16 if narrow else 22)]
     if not narrow:
         cols.append(("Google crawl", False, 12))
@@ -337,6 +358,7 @@ def pages_rows(data, host, sort, narrow):
         ("finds", True, 5),
         ("chg", False, 3),
     ]
+
     rows = []
     for p in pages:
         g = state_cell(
@@ -348,6 +370,7 @@ def pages_rows(data, host, sort, narrow):
         cells.append(state_cell(p, "b_known", "known", "unknown", "bing", nc))
         if not narrow:
             cells.append(day_cell(p["b_crawled"]))
+
         n = len(data.by_place.get(urltools.bare(p["url"]), []))
         impr = p["g_impressions"]
         cells += [
@@ -355,9 +378,11 @@ def pages_rows(data, host, sort, narrow):
             txt(n, True),
             txt("*" if p["url"] in data.changed else ""),
         ]
+
         rows.append(
             Row(p["url"], cells, ("page", p["url"]), p["url"], host, note=p["url"])
         )
+
     return cols, rows, "" if rows else "this site has no pages in the latest snapshot"
 
 
@@ -382,16 +407,19 @@ def changes_rows(data, narrow):
             [],
             "only one snapshot so far: nothing to compare with yet. Run indexwatch sync again in a day or two.",
         )
+
     cols = [
         ("kind", False, 14),
         ("site", False, 14 if narrow else 24),
         ("page", False, None),
         ("detail", False, 28 if narrow else 50),
     ]
+
     found = []
     for s in c["sites"]:
         for rank, (k, label, color) in enumerate(snapshots.KINDS):
             found += [(rank, len(found), s["host"], k, label, color, e) for e in s[k]]
+
     rows = []
     for i, (_, _, host, k, label, color, e) in enumerate(
         sorted(found, key=lambda x: x[:2])
@@ -400,8 +428,10 @@ def changes_rows(data, narrow):
             url, page = data.url_of(e["where"]), e["where"]
         else:
             url, page = e["url"], path_of(e["url"])
+
         full = detail(k, e)
         target = ("page", url) if url in data.by_url else None
+
         rows.append(
             Row(
                 str(i),
@@ -417,6 +447,7 @@ def changes_rows(data, narrow):
                 note=f"{label}: {e.get('url') or e['where']}  {full}",
             )
         )
+
     done = f"nothing changed between snapshots {c['from']['id']} and {c['to']['id']}"
     return cols, rows, "" if rows else done
 
@@ -433,10 +464,12 @@ def issues_rows(data, narrow, opened=None):
         ("count", True, 6),
         ("change", False, 6),
     ]
+
     kids = defaultdict(list)
     for g in data.groups:
         if g["under"]:
             kids[g["under"]].append(g)
+
     rows = []
 
     def add(g, indent):
@@ -451,6 +484,7 @@ def issues_rows(data, narrow, opened=None):
     for g in data.groups:
         if not g["under"]:
             add(g, "")
+
     return cols, rows, "" if rows else "nothing to report"
 
 
@@ -461,6 +495,7 @@ def group_row(g, open_, indent):
         label += f": {g['pattern']}"
     elif g["kind"] == "report" and g["validation"]:
         label += f" ({g['validation']})"
+
     return Row(
         g["id"],
         [
@@ -486,6 +521,7 @@ def member_row(data, g, i, m, indent):
     where = output.short_place(
         urltools.bare(m["where"]), g["site"]
     )  # a report's URLs have a scheme
+
     return Row(
         f"{g['id']}:{i}",
         [
@@ -516,13 +552,16 @@ def filter_rows(rows, text, empty):
 
     named = {r.group for r in rows if r.head and has(r)}
     holding = {r.group for r in rows if r.group and has(r)}
+
     rows = [
         r
         for r in rows
         if r.pinned or has(r) or r.group in named or (r.head and r.group in holding)
     ]
+
     if not [r for r in rows if not r.pinned]:
         empty = f"nothing matches the filter '{text}'"
+
     return rows, empty
 
 
@@ -536,8 +575,10 @@ def fit_cells(cols, rows, columns):
         )
         for i, (title, _, cap) in enumerate(cols)
     ]
+
     flex = max(12, columns - sum(widths) - 2 * len(cols) - 2)
     caps = [flex if cap is None else cap for _, _, cap in cols]
+
     return [
         [
             c
@@ -562,19 +603,23 @@ def page_text(data, url):
     out.append(f"{output.printable(url)}\n", style=output.STYLE["strong"])
     title = (p["title"] or "(no title)") if p["a_checked"] else NOT_CHECKED
     out.append(f"{output.printable(title)}\n\n", style=output.STYLE["muted"])
+
     out.append("Google\n", style=output.STYLE["strong"])
     g = p["g_indexed"]
     if g is None and "google" in nc:
         page_line(out, "state", NOT_CONNECTED, output.STYLE["muted"])
     else:
         google_lines(out, p, url, console_link(data, p), data.answers.get(url))
+
     out.append("Bing\n", style=output.STYLE["strong"])
     if p["b_known"] is None and "bing" in nc:
         page_line(out, "state", NOT_CONNECTED, output.STYLE["muted"])
     else:
         bing_lines(out, p)
+
     out.append("The page\n", style=output.STYLE["strong"])
     audit_lines(out, p)
+
     found = data.by_place.get(urltools.bare(url), [])
     out.append(f"Findings ({len(found)})\n", style=output.STYLE["strong"])
     for x in found:
@@ -582,13 +627,16 @@ def page_text(data, url):
         out.append(output.printable(f"{x['code']}  {x['finding']}") + "\n")
         if x.get("detail") and x["detail"] != x["finding"]:
             out.append(output.printable(f"    {x['detail']}") + "\n")
+
         out.append(
             output.printable(f"    fix: {x['action']}") + "\n",
             style=output.STYLE["muted"],
         )
+
     out.append("History\n", style=output.STYLE["strong"])
     for when, what in history(url):
         out.append(f"  {when}  {output.printable(what)}\n")
+
     return out
 
 
@@ -628,9 +676,11 @@ def google_lines(out, p, url, link, answer=None):
             f"not indexed: {p['g_state'] or 'no state given'}",
             output.STYLE["bad"],
         )
+
     page_line(out, "last crawl", checked_day(p["g_crawled"], p["g_checked"]))
     if p["g_canonical"] and p["g_canonical"] != url:
         page_line(out, "Google chose", p["g_canonical"])
+
     page_line(out, "we checked", p["g_checked"] or NOT_CHECKED)
     idx = (answer or {}).get("indexStatusResult") or {}
     if link:
@@ -639,6 +689,7 @@ def google_lines(out, p, url, link, answer=None):
         page_line(out, "you declared", idx["userCanonical"])
     if idx.get("crawledAs"):
         page_line(out, "crawled as", idx["crawledAs"].capitalize())
+
     page_list(out, "sitemaps", idx.get("sitemap"))
     page_list(out, "referred by", idx.get("referringUrls"))
 
@@ -658,6 +709,7 @@ def bing_lines(out, p):
         page_line(out, "known since", p["b_seen"] or "-", output.STYLE["good"])
     else:
         page_line(out, "known", "no, Bing does not know this page", output.STYLE["bad"])
+
     page_line(out, "last crawl", checked_day(p["b_crawled"], p["b_checked"]))
     page_line(out, "we checked", p["b_checked"] or NOT_CHECKED)
 
@@ -691,6 +743,7 @@ def crumbs(stack, data):
             names.append(f"changes (snapshot {c['from']['id']} to {c['to']['id']})")
         else:
             names.append(f["kind"])
+
     return " > ".join(names)
 
 
@@ -704,6 +757,7 @@ def header_text(data, stack, progress, columns):
     if progress:
         room = max(columns - cell_len(first.plain) - len("   sync: ") - 2, 10)
         first.append(f"   sync: {cut(progress, room)}", style=output.STYLE["head"])
+
     line = (
         f"snapshot {s['id']} taken {store.minute(s['finished'])} UTC "
         f"({snapshots.ago(s['finished'])}); Google traffic to {t['through']['google'] or '-'}, "
@@ -712,6 +766,7 @@ def header_text(data, stack, progress, columns):
     second = Text(line)
     for n in t["not_connected"]:
         second.append(f"; {n.capitalize()} {NOT_CONNECTED}", style=output.STYLE["bad"])
+
     if data.newer:
         second.append(
             f"; snapshot {data.newer} is being taken by a running sync"
@@ -719,6 +774,7 @@ def header_text(data, stack, progress, columns):
             else f"; a sync was interrupted (snapshot {data.newer}): r continues it",
             style=output.STYLE["unsure"],
         )
+
     return Text("\n").join([first, second])
 
 
@@ -734,13 +790,16 @@ def sync_message(code, body):
         doc = json.loads(body)
     except ValueError:
         doc = {}
+
     changes = doc.get("changes")
     n = (changes or {}).get("counts", {}).get("total")
     count = "" if n is None else f"{n} change{'s' if n != 1 else ''}"
     first = cut(output.printable((doc.get("errors") or ["no error message"])[0]), 120)
+
     if code in (0, 1):
         return ": ".join(x for x in ("sync finished", count) if x)
     # the snapshot is stored; an API call failed
     if code == 3 and changes is not None:
         return ": ".join(x for x in ("sync finished with errors", count, first) if x)
+
     return f"sync failed (exit {code}): {first}"

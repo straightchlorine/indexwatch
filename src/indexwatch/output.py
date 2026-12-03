@@ -11,6 +11,7 @@ from rich import box
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 from rich.theme import Theme
 
 from indexwatch import urltools
@@ -89,6 +90,7 @@ def redact(text):
     text = str(text)
     if KEY:
         text = text.replace(KEY, "***")
+
     text = re.sub(r"(?i)apikey=[^&\s'\"]+", "apikey=***", text)
     return re.sub(
         r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
@@ -145,8 +147,10 @@ class FitTable(Table):
         if self.__rich_measure__(console, options).minimum <= options.max_width:
             yield from super().__rich_console__(console, options)
             return
+
         if self.title:
             yield f"[strong]{self.title}[/]"
+
         heads = [c.header for c in self.columns]
         for first, *rest in self.all_rows:
             block = Table(box=None, show_header=False, pad_edge=False)
@@ -154,6 +158,7 @@ class FitTable(Table):
             block.add_column(overflow="fold")
             for head, cell in zip(heads[1:], rest, strict=False):
                 block.add_row(head, cell)
+
             yield f"[strong]{first}[/]"
             yield block
 
@@ -167,6 +172,7 @@ def table(*cols, title=None, right=()):
         title_justify="left",
         pad_edge=False,
     )
+
     for i, c in enumerate(
         cols
     ):  # numbers and the name never wrap; other text (urls) folds instead of being cut off
@@ -176,6 +182,7 @@ def table(*cols, title=None, right=()):
             no_wrap=c in right or i == 0,
             overflow="fold",
         )
+
     return t
 
 
@@ -222,6 +229,7 @@ def finish(a, doc, render, code=0):
     errors = [redact(x) for x in dict.fromkeys(FAILS)]
     if errors:
         code = 3
+
     if getattr(a, "json", False):
         print_document(command_name(a), doc, errors, code)
     else:
@@ -230,7 +238,12 @@ def finish(a, doc, render, code=0):
             err.print(f"[bad]failed:[/] {escape(e)}")
         if len(errors) > 5:
             err.print(f"[bad]... and {len(errors) - 5} more failures[/]")
+
     return code
+
+
+# pages of a host with identical HTML before that is one finding (app-shell)
+SHELL_PAGES = 3
 
 
 # Every finding has a code: a kebab-case slug for the rule, never with numbers or site data. One rule, one code;
@@ -394,6 +407,7 @@ def absorb(findings):
     for f in findings:
         if f.get("under") not in roots:
             f.pop("under", None)
+
     for root in findings:
         explained = ABSORBS.get(root["code"], {})
         for place in root.get("members", ()) if explained else ():
@@ -402,8 +416,10 @@ def absorb(findings):
                     states = explained[f["code"]]
                     if states is None or f["finding"] in states:
                         f.setdefault("under", root_key(root))
+
     for root in findings:
         root.pop("members", None)
+
     return findings
 
 
@@ -455,6 +471,28 @@ def group_key(f, patterns):
     return (*base, pattern, f.get("under", ""))
 
 
+def fold_singles(found):
+    """{key: the key it joins} for each group of one page (not a root cause, a place with no pattern or a group of
+    URLs) that has a group of several pages with the same site, code, reason, action and root cause: it joins the
+    biggest of them. found = {group key: findings}."""
+
+    def pages(k):
+        fs = found[k]
+        return k[4] and not any("examples" in f for f in fs)
+
+    many = {}
+    for k, fs in found.items():
+        if pages(k) and len({f["where"] for f in fs}) > 1:
+            many.setdefault((*k[:4], k[5]), []).append(k)
+
+    joins = {}
+    for k, fs in found.items():
+        if pages(k) and len({f["where"] for f in fs}) == 1 and (*k[:4], k[5]) in many:
+            joins[k] = min(many[(*k[:4], k[5])], key=lambda t: (-len(found[t]), t[4]))
+
+    return joins
+
+
 def group_rows(fs):
     """The members of a group, a row each: {where, detail, link}. A finding that is a group already gives its
     examples. The detail is the finding text, with the detail after it when there is one, except for the codes
@@ -467,6 +505,7 @@ def group_rows(fs):
         rows += f.get("examples") or [
             {"where": f["where"], "detail": text, "link": f.get("link")}
         ]
+
     return rows
 
 
@@ -478,6 +517,7 @@ def new_group(k, fs, before, members):
     urls = "examples" in fs[0]
     count = sum(f.get("count", 1) if "examples" in f else 1 for f in fs)
     places = count if urls else len({f["where"] for f in fs})
+
     return {
         "kind": "urls" if urls else "pages",
         "site": site,
@@ -512,26 +552,43 @@ def group_findings(findings, before=None, members=False):
     distinct places, and previous does the same as count for `before`. Each group is {id, kind, site, property,
     code, severity (the worst), source, reason, pattern, count, places, previous, change, since, examples (the
     first 3: where, detail, link), action, link, under (the id of the group of the root cause), absorbs (the
-    findings its root cause explains)}; property, link and since are for the caller to set. members=True adds
+    findings its root cause explains)}; property, link and since are for the caller to set. A group of one page
+    joins the biggest group of several pages with the same site, code, reason, action and root cause (see
+    fold_singles); its pattern is then added to the group's: "/{slug}/ and /". members=True adds
     `members`, every finding as {where, detail, link}. Ids g1... run by site (no site last), root causes first,
     severity, count."""
     patterns = group_patterns([*findings, *(before or [])])
+
     found, past = {}, {}
     for f in findings:
         found.setdefault(group_key(f, patterns), []).append(f)
+
     for f in before or []:
         k = group_key(f, patterns)
         past[k] = past.get(k, 0) + (f.get("count", 1) if "examples" in f else 1)
-    groups = [
-        (new_group(k, fs, None if before is None else past.get(k, 0), members), fs)
-        for k, fs in found.items()
-    ]
+
+    joins = fold_singles(found)
+    groups = []
+    for k, fs in found.items():
+        if k in joins:
+            continue
+
+        joined = [j for j, to in joins.items() if to == k]
+        for j in joined:
+            fs = fs + found[j]
+
+        key = (*k[:4], " and ".join([k[4], *(j[4] for j in sorted(joined))]), k[5])
+        was = sum(past.get(x, 0) for x in [k, *joined])
+        groups.append((new_group(key, fs, None if before is None else was, members), fs))
+
     explained = {}
     for g, _ in groups:
         explained[g["under"]] = explained.get(g["under"], 0) + g["count"]
+
     for g, fs in groups:
         if g["code"] in ABSORBS:
             g["absorbs"] = sum(explained.get(root_key(f), 0) for f in fs)
+
     groups.sort(
         key=lambda x: (
             x[0]["site"] == "",
@@ -543,12 +600,15 @@ def group_findings(findings, before=None, members=False):
             x[0]["pattern"],
         )
     )
+
     ids = {}
     for n, (g, fs) in enumerate(groups, 1):
         g["id"] = f"g{n}"
         ids.update(dict.fromkeys((root_key(f) for f in fs), g["id"]))
+
     for g, _ in groups:
         g["under"] = ids.get(g["under"]) if g["under"] else None
+
     return [{"id": g.pop("id"), **g} for g, _ in groups]
 
 
@@ -576,6 +636,7 @@ def findings_table(findings, title=None):
             escape(printable(x["finding"])),
             f"[muted]{escape(printable(x['action']))}[/]",
         )
+
     return t
 
 
@@ -603,16 +664,20 @@ def count_text(g):
         return f"{n} findings on {places} page{'' if places == 1 else 's'}"
     else:
         unit = "page" if g["pattern"] or g["kind"] == "report" else "finding"
+
     return f"{n} {unit}{'' if n == 1 else 's'}"
 
 
-def hang(lead, text):
-    """Print lead and text; a line of text that wraps continues under the text, not at column 0."""
-    t = Table.grid(padding=0)
-    t.add_column(no_wrap=True)
-    t.add_column(overflow="fold")
-    t.add_row(lead, text)
-    out.print(t)
+def hang(lead, text, more=0):
+    """Print lead and text. A line of text that wraps continues under the text, `more` columns further in, not at
+    column 0, and no line ends in spaces."""
+    start = Text.from_markup(lead)
+    indent = Text(" " * (start.cell_len + more))
+    room = max(out.width - len(indent), 20)
+    for n, line in enumerate(Text.from_markup(text).wrap(out, room, overflow="fold")):
+        row = Text.assemble(start if n == 0 else indent, line)
+        row.rstrip()
+        out.print(row)
 
 
 def show_group(g, full=False, indent=""):
@@ -635,6 +700,7 @@ def show_group(g, full=False, indent=""):
         )
         + (f"  [muted]explains {g['absorbs']} more findings[/]" if g["absorbs"] else ""),
     )
+
     shown = g.get("members") if full and g.get("members") else g["examples"]
     for e in shown:
         what = e["detail"] or ""
@@ -642,12 +708,18 @@ def show_group(g, full=False, indent=""):
             f"{indent}  ",
             f"{escape(printable(short_place(e['where'], g['site'])))}"
             + (f"  [muted]{escape(printable(what))}[/]" if what else ""),
+            2,
         )
+
     if len(shown) < n and g["kind"] == "pages":
-        hang(f"{indent}  ", f"[muted]and {n - len(shown)} more[/]")
+        hang(f"{indent}  ", f"[muted]and {n - len(shown)} more[/]", 2)
+
     hang(f"{indent}  [muted]fix:[/] ", escape(printable(g["action"])))
     if g["link"]:
-        hang(f"{indent}  [muted]Search Console:[/] ", escape(printable(g["link"])))
+        out.print(f"{indent}  [muted]Search Console:[/]")
+        out.print(
+            Text(f"{indent}  {printable(g['link'])}"), soft_wrap=True
+        )  # a link is never broken
 
 
 def show_groups(groups, full=False):
@@ -657,14 +729,17 @@ def show_groups(groups, full=False):
     for g in groups:
         if g["under"]:
             kids.setdefault(g["under"], []).append(g)
+
     site = None
     for g in groups:
         if g["under"]:
             continue
+
         if g["site"] != site:
             site = g["site"]
             tail = " (not tracked)" if g["code"] == "google-host-untracked" else ""
             out.print(f"\n[strong]{escape(printable(site or '(no site)'))}{tail}[/]")
+
         show_group(g, full)
         for k in kids.get(g["id"], []) if full else []:
             show_group(k, full, "  ")
@@ -675,11 +750,15 @@ def show_findings(d, full=False):
     if not d["findings"]:
         out.print("[good]nothing to report[/]")
         return
+
     show_groups(d["groups"], full)
+
     c = d["counts"]
     shown = sum(g["kind"] != "report" and (full or not g["under"]) for g in d["groups"])
-    out.print(
-        f"\n{shown} groups from {len(d['findings'])} findings: [error]{c['error']} errors[/], "
+    out.print()
+    hang(
+        "",
+        f"{shown} groups from {len(d['findings'])} findings: [error]{c['error']} errors[/], "
         f"[warning]{c['warning']} warnings[/], [info]{c['info']} notes[/]"
-        + ("" if full else "; indexwatch issues --all shows every finding")
+        + ("" if full else "; indexwatch issues --all shows every finding"),
     )

@@ -92,6 +92,7 @@ def test_ex_retries_a_rate_limit_answer_but_not_a_missing_permission(cfg, monkey
     limited = GErr(403, RATE_LIMIT)
     r = request(limited, limited, {"ok": 1})
     assert google_api.ex(r) == {"ok": 1} and len(r.calls) == 3 and sleeps == [2.0, 4.0]
+
     denied = GErr(403, b'{"error":{"errors":[{"reason":"forbidden"}]}}')
     r = request(denied, {"ok": 1})
     with pytest.raises(GErr):
@@ -120,6 +121,7 @@ def test_traffic_reads_page_after_page_until_a_short_one(today, monkeypatch):
             else []
         ),
     )
+
     traffic = google_api.google_page_traffic(gather.TRAFFIC_DAYS, "sc-domain:a.dev")
     assert sorted(traffic) == [f"https://a.dev/p{n}" for n in range(5)]
     assert [b["startRow"] for b in bodies] == [0, 2, 4]
@@ -134,6 +136,7 @@ def test_traffic_adds_up_urls_that_are_one_page_after_norm(today, monkeypatch):
             row("https://a.dev/b", 2, 20, 4),
         ],
     )
+
     traffic = google_api.google_page_traffic(gather.TRAFFIC_DAYS, "sc-domain:a.dev")
     assert traffic == {
         "https://a.dev/a": [6, 60, pytest.approx((3 * 50 + 8 * 10) / 60)],
@@ -180,6 +183,7 @@ def perf_service(monkeypatch, pages=(), queries=()):
         ),
         searchanalytics=lambda: types.SimpleNamespace(query=query),
     )
+
     monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
     return bodies
 
@@ -189,8 +193,10 @@ def test_perf_windows_months_and_top_lists(cfg, today, monkeypatch, capsys):
     pages = [row("https://a.dev/x", 9, 90), row("https://a.dev/y", 3, 30)]
     queries = [row("site:a.dev", 50, 500), row("fix it", 4, 40), row("more", 2, 20)]
     bodies = perf_service(monkeypatch, pages, queries)
+
     code, out, _ = run_cli(monkeypatch, capsys, "google", "perf", "--top", "2", "--json")
     d = json.loads(out)
+
     assert code == 0 and d["command"] == "google perf" and d["exit"] == 0
     assert [(w["window"], w["clicks"], w["impressions"]) for w in d["windows"]] == [
         ("last 30 days", 30, 300),
@@ -200,6 +206,7 @@ def test_perf_windows_months_and_top_lists(cfg, today, monkeypatch, capsys):
     assert d["through"] == str(END) and d["history_since"] == str(
         END - datetime.timedelta(days=99)
     )
+
     assert sum(m["clicks"] for m in d["months"]) == 100
     assert d["sitemaps"] == [
         {
@@ -210,11 +217,13 @@ def test_perf_windows_months_and_top_lists(cfg, today, monkeypatch, capsys):
             "pending": False,
         }
     ]
+
     assert [r["page"] for r in d["top_pages"]] == ["https://a.dev/x", "https://a.dev/y"]
     assert [r["query"] for r in d["top_queries"]] == [
         "fix it",
         "more",
     ]  # site: is hidden
+
     top = [b for b in bodies if b["dimensions"] != ["date"]]
     assert {b["rowLimit"] for b in top} == {22}
     start, end = (
@@ -241,6 +250,7 @@ def test_perf_refuses_a_count_below_one_before_any_call(
     monkeypatch.setattr(
         google_api, "gsc", lambda write=False: pytest.fail("no Google call")
     )
+
     code, out, err = run_cli(
         monkeypatch, capsys, "google", "perf", flag, value, "--json"
     )
@@ -290,6 +300,7 @@ def test_property_is_chosen_from_the_pages_not_from_an_http_bing_site(
     code, doc, _ = sync_json(monkeypatch, capsys)
     g = doc["sites"][0]["google"]
     assert g["known"] is True and g["property"] == "https://a.dev/"
+
     assert sorted(w.inspected) == [
         "https://a.dev/",
         "https://a.dev/a",
@@ -315,6 +326,7 @@ def test_a_failed_google_read_is_not_reported_as_not_in_search_console(
     monkeypatch.setattr(google_api, "gsc", broken)
     code, doc, _ = sync_json(monkeypatch, capsys)
     assert code == 3 and doc["sites"][0]["google"]["known"] is None
+
     code, out, _ = run_cli(monkeypatch, capsys, "sync")
     assert "Google not read" in out and "not in Search Console" not in out
 
@@ -353,20 +365,24 @@ def test_pages_whose_inspection_keeps_failing_do_not_starve_the_rest(
     conf(cfg, tmp_path, "inspect_budget = 2\n")
     w = World(monkeypatch, paths=("/", "/a", "/b", "/c", "/d"))
     w.answers = {f"https://a.dev{p}": RuntimeError("bad url") for p in ("/", "/a")}
+
     code, doc, _ = sync_json(monkeypatch, capsys)
     assert code == 3 and w.inspected == ["https://a.dev/", "https://a.dev/a"]
     assert doc["sites"][0]["google"]["failed_urls"] == [
         "https://a.dev/",
         "https://a.dev/a",
     ]
+
     today(1)
     w.forget()
     sync_json(monkeypatch, capsys)  # the next day: the failures go last
     assert w.inspected == ["https://a.dev/b", "https://a.dev/c"]
+
     today(2)
     w.forget()
     sync_json(monkeypatch, capsys)
     assert w.inspected == ["https://a.dev/d", "https://a.dev/b"]
+
     p = pages_of(tmp_path, 3)
     assert p["/d"]["g_checked"] == str(D0 + datetime.timedelta(days=2))
 
@@ -377,14 +393,17 @@ def test_failed_inspections_count_toward_the_budget_of_the_day(
     conf(cfg, tmp_path, "inspect_budget = 3\n")
     w = World(monkeypatch, paths=("/", "/a", "/b", "/c", "/d"))
     w.answers = {f"https://a.dev{p}": RuntimeError("bad url") for p in ("/", "/a")}
+
     sync_json(monkeypatch, capsys)
     assert len(w.inspected) == 3  # two failed, one answered
+
     w.forget()
     _, doc, _ = sync_json(monkeypatch, capsys)  # the same day: nothing left
     assert w.inspected == []
     g = doc["sites"][0]["google"]
     assert g["stopped"] == "inspect_budget"
     assert calls_of(tmp_path) == [(D0, "sc-domain:a.dev", 3)]  # two failed, one answered
+
     today(1)
     w.forget()
     sync_json(monkeypatch, capsys)  # the next day the budget is new
@@ -397,10 +416,12 @@ def test_the_failures_of_a_day_add_up_over_the_syncs_of_that_day(
     conf(cfg, tmp_path, "inspect_budget = 7\n")
     w = World(monkeypatch, paths=("/", "/a", "/b", "/c", "/d"))
     w.answers = {f"https://a.dev{p}": RuntimeError("bad url") for p in ("/", "/a")}
+
     sync_json(monkeypatch, capsys)  # 2 failed, 3 answered
     w.forget()
     sync_json(monkeypatch, capsys)  # the two failures again: 7 of 7 used
     assert len(w.inspected) == 2
+
     w.forget()
     _, doc, _ = sync_json(monkeypatch, capsys)
     assert w.inspected == []
@@ -423,11 +444,13 @@ def test_the_failures_of_an_interrupted_sync_still_count_after_it_is_resumed(
     monkeypatch.setattr(time, "sleep", stop_after_the_third)
     code, _, _ = sync_json(monkeypatch, capsys)
     assert code == 130 and len(w.inspected) == 3  # two failed, one answered
+
     monkeypatch.setattr(time, "sleep", lambda s: None)
     w.forget()
     code, doc, _ = sync_json(monkeypatch, capsys)
     assert doc["resumed"] is True
     assert len(w.inspected) == 2  # 5 - 1 answered - 2 failed
+
     assert calls_of(tmp_path) == [
         (D0, "sc-domain:a.dev", 5)
     ]  # 3 before the interrupt, 2 after
@@ -439,8 +462,10 @@ def test_failed_inspections_of_another_host_of_the_property_count(
     conf(cfg, tmp_path, "inspect_budget = 4\n")  # both hosts are in the one property
     w = World(monkeypatch, hosts=("a.dev", "b.dev"))
     w.answers = {f"https://a.dev{p}": RuntimeError("bad url") for p in ("/", "/a")}
+
     sync_json(monkeypatch, capsys, "a.dev")
     assert len(w.inspected) == 3  # two failed, one answered
+
     w.forget()
     sync_json(monkeypatch, capsys, "b.dev")
     assert (
@@ -463,10 +488,12 @@ def test_failures_survive_a_resume_that_names_another_host(
     monkeypatch.setattr(time, "sleep", stop_after_the_third)
     code, _, _ = sync_json(monkeypatch, capsys)
     assert code == 130 and len(w.inspected) == 3  # a.dev: two failed, one answered
+
     monkeypatch.setattr(time, "sleep", lambda s: None)
     w.forget()
     _, doc, _ = sync_json(monkeypatch, capsys, "b.dev")  # carries a.dev, as it was
     assert doc["resumed"] is True and len(w.inspected) == 2  # 5 - 3
+
     w.forget()
     sync_json(monkeypatch, capsys, "a.dev")
     assert w.inspected == []  # the 5 calls of the day are all spent
@@ -478,16 +505,20 @@ def test_a_fresh_run_stays_within_the_budget_of_the_day(
 ):
     conf(cfg, tmp_path, "inspect_budget = 2\n")
     w = World(monkeypatch)
+
     sync_json(monkeypatch, capsys)
     assert len(w.inspected) == 2
+
     w.forget()
     sync_json(monkeypatch, capsys)  # the same day: nothing left
     assert w.inspected == []
+
     sync_json(
         monkeypatch, capsys, "--fresh"
     )  # --fresh makes every page stale, not the budget bigger
     assert w.inspected == []
     assert calls_of(tmp_path) == [(D0, "sc-domain:a.dev", 2)]
+
     today(1)
     sync_json(monkeypatch, capsys, "--fresh")  # the next day the budget is new
     assert len(w.inspected) == 2
@@ -502,6 +533,7 @@ def test_a_skipped_inspection_is_not_a_call(cfg, monkeypatch, capsys, tmp_path, 
             403, b'{"error":{"errors":[{"reason":"quotaExceeded"}]}}'
         )
     }
+
     sync_json(monkeypatch, capsys)
     assert w.inspected == [
         "https://a.dev/",
@@ -516,8 +548,10 @@ def test_a_page_that_is_inspected_again_successfully_leaves_the_failed_list(
     conf(cfg, tmp_path)
     w = World(monkeypatch)
     w.answers = {"https://a.dev/a": RuntimeError("bad url")}
+
     _, doc, _ = sync_json(monkeypatch, capsys)
     assert doc["sites"][0]["google"]["failed_urls"] == ["https://a.dev/a"]
+
     w.answers = {}
     today(1)
     _, doc, _ = sync_json(monkeypatch, capsys)
@@ -555,10 +589,12 @@ def test_a_rejected_google_sitemap_submit_exits_1_and_is_logged_redacted(
             submit=lambda siteUrl, feedpath: types.SimpleNamespace(execute=refuse),
         ),
     )
+
     monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
     code = submit.cmd_submit(sub_args(apply=True, bing_only=False))
     out, err = capsys.readouterr()
     doc = json.loads(out)
+
     assert code == 1 and doc["exit"] == 1
     (g,) = doc["google"]
     assert g["result"].startswith("RuntimeError: HTTP 400") and KEY not in out + err
@@ -574,6 +610,7 @@ def test_submit_finds_the_property_by_the_scheme_of_the_pages(cfg, monkeypatch, 
     monkeypatch.setattr(  # the Bing site is http://, the sitemaps and the pages https://
         web, "sitemaps_of", lambda site: [site.replace("http:", "https:") + "s.xml"]
     )
+
     svc = types.SimpleNamespace(
         sites=lambda: types.SimpleNamespace(
             list=lambda: types.SimpleNamespace(
@@ -588,9 +625,11 @@ def test_submit_finds_the_property_by_the_scheme_of_the_pages(cfg, monkeypatch, 
             list=lambda siteUrl: types.SimpleNamespace(execute=lambda: {"sitemap": []})
         ),
     )
+
     monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
     code = submit.cmd_submit(sub_args(bing_only=False))
     doc = json.loads(capsys.readouterr().out)
+
     assert code == 0
     assert doc["google"] == [
         {
@@ -611,6 +650,7 @@ def test_google_hosts_without_credentials_or_a_property_list_does_not_die(
     )
     assert google_api.google_hosts() == []
     assert "credentials" in capsys.readouterr().err
+
     monkeypatch.setattr(
         google_api,
         "gsc",
@@ -638,10 +678,12 @@ OK_INSPECT = {"inspectionResult": {"indexStatusResult": {"verdict": "PASS"}}}
 def test_inspect_stops_when_quota_is_spent(cfg, monkeypatch, err):
     cfg("")
     calls = fake_gsc(monkeypatch, [OK_INSPECT, err])
+
     rows = google_api.inspect_urls(
         ["https://a.dev/1", "https://a.dev/2", "https://a.dev/3", "https://a.dev/4"],
         "sc-domain:a.dev",
     )
+
     assert calls == [
         "https://a.dev/1",
         "https://a.dev/2",
@@ -661,9 +703,11 @@ def test_inspect_other_errors_are_not_quota(cfg, monkeypatch):
             OK_INSPECT,
         ],
     )
+
     rows = google_api.inspect_urls(
         ["https://a.dev/1", "https://a.dev/2"], "sc-domain:a.dev"
     )
+
     assert [r["verdict"] for r in rows] == ["ERROR", "PASS"] and len(calls) == 2
     assert not google_api.quota_spent(GErr(500)) and not google_api.quota_spent(
         ValueError("quota")
@@ -686,11 +730,13 @@ def test_sync_goes_on_when_the_google_client_cannot_be_used(
 
     monkeypatch.setattr(google_api, "gsc", revoked)
     capsys.readouterr()
+
     code, doc, err = sync_json(monkeypatch, capsys, "--fresh")
     assert code == 3 and doc["snapshot"] == 2
     assert any("indexwatch connect google again" in x for x in doc["errors"])
     snaps = db(tmp_path, "SELECT finished FROM snapshot ORDER BY id")
     assert all(x["finished"] for x in snaps)
+
     a = pages_of(tmp_path, 2)["/a"]
     assert a["g_indexed"] == 1 and a["g_checked"] == str(D0)  # the old values stay
     assert a["b_checked"] == str(D0 + datetime.timedelta(days=2))  # Bing went on
@@ -718,11 +764,13 @@ def test_inspect_rows_carry_the_answer_without_what_the_history_does_not_keep(
     cfg("")
     fake_gsc(monkeypatch, [real_answer(), GErr(500)])
     monkeypatch.setattr(time, "sleep", lambda s: None)
+
     rows = google_api.inspect_urls([REAL, "https://a.dev/2"], "sc-domain:example.dev")
     kept = gsc("inspections.json")[REAL]
     assert rows[0]["answer"] == kept and set(rows[0]["answer"]) == set(
         google_api.ANSWER_KEYS
     ) - {"richResultsResult"}
+
     assert rows[0]["answer"]["indexStatusResult"]["referringUrls"] == [
         "https://blog.example.dev/sitemap.xml"
     ]
@@ -737,6 +785,7 @@ def test_inspect_keeps_the_rich_results_of_an_indexed_page(cfg, monkeypatch):
     answer = gsc("inspections.json")[indexed_url]
     fake_gsc(monkeypatch, [{"inspectionResult": answer}])
     monkeypatch.setattr(time, "sleep", lambda s: None)
+
     (row_,) = google_api.inspect_urls([indexed_url], "sc-domain:example.dev")
     assert row_["answer"] == answer and row_["richResults"] == "PASS"
     assert (
@@ -754,6 +803,7 @@ def test_traffic_tells_which_urls_google_saw_as_it_wrote_them(today, monkeypatch
             row("https://a.dev/t/X?size=8000", 0, 4, 9),
         ],
     )
+
     seen = {}
     traffic = google_api.google_page_traffic(
         gather.TRAFFIC_DAYS, "sc-domain:a.dev", seen=seen
@@ -767,6 +817,7 @@ def test_traffic_tells_which_urls_google_saw_as_it_wrote_them(today, monkeypatch
         "https://a.dev/a",
         "https://a.dev/t/X?size=8000",
     ]  # the merge is as before
+
     assert (
         google_api.google_page_traffic(gather.TRAFFIC_DAYS, "sc-domain:a.dev") == traffic
     )
@@ -792,11 +843,13 @@ def test_sync_stores_each_answer_by_url_and_day_and_none_for_a_failure(
         "https://a.dev/a": real_answer(),
         "https://a.dev/b": RuntimeError("bad url"),
     }
+
     code, doc, _ = sync_json(monkeypatch, capsys)
     conn = store.open_ro(tmp_path / "data")
     day = str(D0)
     keys = [(f"https://a.dev{p}", day) for p in ("/", "/a", "/b")]
     got = store.answers(conn, keys)
+
     assert sorted(got) == [
         "https://a.dev/",
         "https://a.dev/a",
@@ -806,10 +859,12 @@ def test_sync_stores_each_answer_by_url_and_day_and_none_for_a_failure(
     row_ = db(tmp_path, "SELECT property FROM inspection WHERE url='https://a.dev/a'")[0]
     assert row_["property"] == "sc-domain:a.dev"
     conn.close()
+
     today(1)
     w.forget()
     w.answers.pop("https://a.dev/b")
     sync_json(monkeypatch, capsys)
+
     conn = store.open_ro(tmp_path / "data")
     tomorrow = str(D0 + datetime.timedelta(days=1))
     assert set(store.answers(conn, [("https://a.dev/b", tomorrow)])) == {

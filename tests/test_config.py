@@ -69,6 +69,7 @@ def test_narrow_terminal_keeps_the_site_name(monkeypatch):
     narrow.print(t)
     text = narrow.export_text()
     assert "example.dev" in text and all(len(x) <= 20 for x in text.splitlines())
+
     wide = Console(width=80, record=True)
     wide.print(t)
     assert "+-" in wide.export_text()
@@ -79,6 +80,7 @@ def test_no_color_prints_no_styles_at_all(monkeypatch):
     plain = output.console(force_terminal=True, file=io.StringIO())
     plain.print("[bold cyan]x[/]")
     assert plain.file.getvalue() == "x\n"
+
     monkeypatch.delenv("NO_COLOR")
     styled = output.console(force_terminal=True, file=io.StringIO())
     styled.print("[bold cyan]x[/]")
@@ -142,6 +144,7 @@ def test_interrupt_says_so_on_stderr(cfg, monkeypatch, capsys, command, owner, h
     monkeypatch.setattr(owner, f"cmd_{command}", stop)
     code, out, err = run_cli(monkeypatch, capsys, command)
     assert code == 130 and out == "" and err.startswith("interrupted") and hint in err
+
     code, out, err = run_cli(monkeypatch, capsys, command, "--json")
     assert code == 130 and err == "" and json.loads(out)["errors"] == ["interrupted"]
 
@@ -162,8 +165,10 @@ def test_import_dirs_default_to_downloads_and_the_config_folder_and_take_a_list(
     monkeypatch.setenv("HOME", str(tmp_path / "me"))
     f = cfg("")
     assert config.CFG["import_dirs"] == [tmp_path / "me" / "Downloads", f.parent]
+
     cfg('import_dirs = ["~/exports", "/srv/gsc"]')
     assert config.CFG["import_dirs"] == [tmp_path / "me" / "exports", Path("/srv/gsc")]
+
     cfg("import_dirs = []")
     assert config.CFG["import_dirs"] == []
 
@@ -180,6 +185,7 @@ def test_config_values_and_tilde(cfg, monkeypatch, tmp_path):
         'property = "sc-domain:x.dev"\nenv_file = "~/e.env"\ntimeout = 5\n'
         '[sites."a.x.dev"]\nnotes = "n"\npages = 3\nsitemaps = ["https://a.x.dev/s.xml"]\n'
     )
+
     c = config.CFG
     assert c["property"] == "sc-domain:x.dev"
     assert c["env_file"] == tmp_path / "e.env"
@@ -212,8 +218,10 @@ def test_bing_key_env_wins_then_file(cfg, monkeypatch, tmp_path):
     cfg(f'env_file = "{env}"\n')
     monkeypatch.delenv("BING_API_KEY", raising=False)
     assert config.bing_key() == "from-file"
+
     monkeypatch.setenv("BING_API_KEY", "from-env")
     assert config.bing_key() == "from-env"
+
     monkeypatch.delenv("BING_API_KEY")
     env.unlink()
     with pytest.raises(SystemExit) as e:
@@ -244,10 +252,12 @@ def test_bing_connected_from_env_or_file_and_never_dies(
     assert config.bing_connected() is False
     monkeypatch.setenv("BING_API_KEY", "x")
     assert config.bing_connected() is True
+
     monkeypatch.delenv("BING_API_KEY")
     (tmp_path / "none").mkdir()
     (tmp_path / "none" / ".env").write_text("BING_API_KEY=abc\n")
     assert config.bing_connected() is True
+
     (tmp_path / "none" / ".env").unlink()
     (tmp_path / "none" / ".env").mkdir()  # unreadable as a file
     assert config.bing_connected() is False
@@ -259,12 +269,15 @@ def test_google_connected_needs_a_file_and_the_libraries(
 ):
     fake_google_libs(monkeypatch)
     assert config.google_connected() is False  # no credentials file
+
     creds = tmp_path / "c.json"
     creds.write_text("{}")
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(creds))
     assert config.google_connected() is True
+
     monkeypatch.setitem(sys.modules, "googleapiclient.discovery", None)  # not installed
     assert config.google_connected() is False
+
     monkeypatch.undo()
     assert capsys.readouterr().err == ""
 

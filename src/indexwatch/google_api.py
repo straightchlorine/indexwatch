@@ -73,12 +73,15 @@ def property_for(url, props):
         for p in props
         if not p.startswith("sc-domain:") and full.startswith(lower_origin(p))
     ]
+
     if prefix:
         return max(prefix, key=len)
+
     labels = (urllib.parse.urlsplit(url).hostname or "").rstrip(".").split(".")
     for n in range(len(labels)):
         if (name := "sc-domain:" + ".".join(labels[n:])) in props:
             return name
+
     return None
 
 
@@ -111,6 +114,7 @@ def google_hosts():
                     if p.startswith("sc-domain:")
                     else urltools.origin(p) + "/"
                 )
+
             try:
                 hosts += [urltools.origin(m["path"]) + "/" for m in gsc_sitemaps(svc, p)]
             except Exception as e:
@@ -124,6 +128,7 @@ def google_hosts():
         return []
     except Exception as e:
         output.FAILS.append(f"Google sites.list: {output.msg(e)}")
+
     return sorted(set(hosts))
 
 
@@ -131,6 +136,7 @@ def gsc(write=False):
     config.need_google()
     if problem := config.google_env_problem():
         output.die(problem)
+
     kind, path = config.google_source() or (None, None)
     scope = WRITE if write else READ
     try:
@@ -144,6 +150,7 @@ def gsc(write=False):
             )
     except ValueError:  # google.auth's MalformedError is one; a network OSError is not
         output.die(f"{config.unreadable_key(path)}\n{config.google_how()}")
+
     return client(creds)
 
 
@@ -162,9 +169,11 @@ def quota_spent(e):
         return True
     if status != 403:
         return False
+
     content = getattr(e, "content", b"")
     if isinstance(content, bytes):
         content = content.decode("utf-8", "replace")
+
     return bool(re.search(r"quota|rate\s*limit", f"{content} {e}", re.I))
 
 
@@ -185,7 +194,9 @@ def inspect_urls(urls, site, on_row=None):
                 if on_row:
                     on_row(rows[-1])
                 continue
+
             st.update(f"inspecting URLs in Google {n}/{len(urls)}")
+
             try:
                 res = web.retry(
                     svc.urlInspection()
@@ -200,6 +211,7 @@ def inspect_urls(urls, site, on_row=None):
                     .execute,
                     retriable=lambda e: web.transient(e) and not quota_spent(e),
                 ).get("inspectionResult", {})
+
                 idx = res.get("indexStatusResult", {})
                 rows.append(
                     {
@@ -223,9 +235,12 @@ def inspect_urls(urls, site, on_row=None):
                         "coverageState": output.msg(e, 100),
                     }
                 )
+
             if on_row:
                 on_row(rows[-1])
+
             time.sleep(0.3)
+
     return rows
 
 
@@ -249,6 +264,7 @@ def search_rows(svc, site, body):
                 body={**body, "rowLimit": SEARCH_ROWS, "startRow": len(rows)},
             )
         ).get("rows", [])
+
         rows += page
         if len(page) < SEARCH_ROWS:
             return rows
@@ -266,8 +282,10 @@ def google_page_traffic(days, site, info=None, seen=None):
         "dimensions": ["page"],
         "dataState": "final",
     }
+
     svc = gsc()
     rows = search_rows(svc, site, body)
+
     if info is not None:
         dates = ex(
             svc.searchanalytics().query(
@@ -275,6 +293,7 @@ def google_page_traffic(days, site, info=None, seen=None):
             )
         ).get("rows", [])
         info["through"] = max((r["keys"][0] for r in dates), default=None)
+
     traffic = {}
     for r in rows:
         if seen is not None:
@@ -283,8 +302,10 @@ def google_page_traffic(days, site, info=None, seen=None):
         t[0] += r["clicks"]
         t[1] += r["impressions"]
         t[2] += r["position"] * r["impressions"]
+
     for t in traffic.values():
         t[2] = t[2] / t[1] if t[1] else 0.0
+
     return traffic
 
 
@@ -310,16 +331,20 @@ def user_credentials(path, write):
             "the stored Google login can only read, and this command writes.\n"
             "Log in again with: indexwatch connect google --oauth CLIENT_SECRETS --write"
         )
+
     if creds.expired or not creds.token:
         try:
             creds.refresh(Request())
         except Exception as e:
             if type(e).__name__ != "RefreshError":
                 raise
+
             output.die(
                 "the stored Google login has expired or was withdrawn.\n"
                 "Log in again with: indexwatch connect google --oauth CLIENT_SECRETS\n"
                 "(A client in Testing status with external users expires after 7 days.)"
             )
+
         config.write_private(path, creds.to_json().encode())
+
     return creds

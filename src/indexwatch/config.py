@@ -85,6 +85,7 @@ def config_sites(path, sites):
     """The [sites] tables with host keys in lower case. Exits 2 naming the key that is wrong."""
     if not isinstance(sites, dict):
         output.die(f'{path}: sites must be a table, like [sites."example.com"]')
+
     checked = {}
     for host, s in sites.items():
         key = urltools.clean_host(host)
@@ -100,10 +101,12 @@ def config_sites(path, sites):
             output.die(
                 f'{path}: bad [sites."{host}"]: unknown key(s) {", ".join(sorted(set(s) - SITE_KEYS)) if isinstance(s, dict) else "(not a table)"}'
             )
+
         for k, (ok, expected) in SITE_RULES.items():
             if k in s and not ok(s[k]):
                 output.die(f'{path}: [sites."{host}"] {k} must be {expected}')
         checked[key] = s
+
     return checked
 
 
@@ -115,15 +118,18 @@ def load_config():
         / "indexwatch"
         / "config.toml"
     ).expanduser()
+
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except (tomllib.TOMLDecodeError, OSError) as e:
         output.die(f"cannot read config {path}: {e}")
+
     if set(raw) - TOP_KEYS:
         output.die(f"{path}: unknown key(s): {', '.join(sorted(set(raw) - TOP_KEYS))}")
     for key, (ok, expected) in CONFIG_RULES.items():
         if key in raw and not ok(raw[key]):
             output.die(f"{path}: {key} must be {expected}")
+
     sites = config_sites(path, raw.get("sites", {}))
 
     def p(key, default):
@@ -162,9 +168,11 @@ def env_key_value(line):
     m = ENV_KEY_LINE.match(line)
     if not m:
         return None
+
     val = m.group(1).strip()
     if val[:1] in ('"', "'") and val.count(val[0]) >= 2:
         return val[1:].split(val[0], 1)[0]  # quoted: a # inside is part of it
+
     return re.split(r"\s+#", val)[0].strip().strip("\"'")
 
 
@@ -186,6 +194,7 @@ def find_bing_key():
     key = os.environ.get("BING_API_KEY", "")
     if key:
         return key
+
     try:
         for line in env_lines(CFG["env_file"]):
             val = env_key_value(line)
@@ -193,6 +202,7 @@ def find_bing_key():
                 key = val
     except OSError:  # an unreadable env file is no key
         return ""
+
     return key
 
 
@@ -243,6 +253,7 @@ def google_source():
                 return kind, path
         except OSError:
             pass
+
     return None
 
 
@@ -251,12 +262,14 @@ def google_env_problem():
     env = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
     if not env:
         return None
+
     path = Path(env).expanduser()
     try:
         if path.is_file() and os.access(path, os.R_OK):
             return None
     except OSError:
         pass
+
     return f"GOOGLE_APPLICATION_CREDENTIALS is set to {path}, which is not a readable file. Fix the path or unset the variable."
 
 
@@ -285,6 +298,7 @@ def google_connected():
         import googleapiclient.discovery  # noqa: F401
     except (ImportError, OSError):
         return False
+
     return True
 
 
@@ -305,6 +319,7 @@ def lock_sync():
             "another sync or import is running.\nWait for it to finish, then run the command again. "
             "Look at what a sync has done so far with: indexwatch status"
         )
+
     return lock
 
 

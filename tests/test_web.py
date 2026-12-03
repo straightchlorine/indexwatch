@@ -115,6 +115,7 @@ def test_sitemap_urls_reads_a_namespace_prefixed_sitemap(cfg, monkeypatch):
         "<ns0:url><ns0:loc>https://a.dev/x</ns0:loc></ns0:url></ns0:urlset>"
     )
     fake_net(monkeypatch, {"https://a.dev/s.xml": (200, {}, xml)})
+
     assert web.sitemap_urls("https://a.dev/s.xml") == [("https://a.dev/x", "")]
     assert output.FAILS == []
 
@@ -131,6 +132,7 @@ def test_sitemap_urls_reports_bad_locs_and_marks_the_sitemap_failed(cfg, monkeyp
             )
         },
     )
+
     failed = []
     assert web.sitemap_urls("https://a.dev/s.xml", failed) == [("https://a.dev/ok", "")]
     assert failed == ["https://a.dev/s.xml"]
@@ -156,6 +158,7 @@ def test_sitemap_urls_names_a_doctype_and_invalid_xml(cfg, monkeypatch):
             "https://a.dev/b.xml": (200, {}, "<urlset><url>"),
         },
     )
+
     failed = []
     assert web.sitemap_urls("https://a.dev/d.xml", failed) == []
     assert web.sitemap_urls("https://a.dev/b.xml", failed) == []
@@ -169,6 +172,7 @@ def test_sitemap_over_the_size_cap_is_a_failure_not_a_complete_list(cfg, monkeyp
     body = urlset(*[f"https://a.dev/p{n}" for n in range(100)]).encode()
     assert len(body) > 2_000
     serve(monkeypatch, {"https://a.dev/s.xml": body})
+
     failed = []
     assert web.sitemap_urls("https://a.dev/s.xml", failed) == []
     assert failed == ["https://a.dev/s.xml"]
@@ -197,6 +201,7 @@ def test_sitemap_index_that_lists_itself_is_one_loop_and_urls_count_once(
             "https://a.dev/leaf.xml": (200, {}, urlset("https://a.dev/")),
         },
     )
+
     failed = []
     assert web.sitemap_urls("https://a.dev/self.xml", failed) == [("https://a.dev/", "")]
     assert output.FAILS == [
@@ -220,6 +225,7 @@ def test_sitemap_listed_by_two_indexes_is_read_once(cfg, monkeypatch):
             "https://a.dev/leaf.xml": (200, {}, urlset("https://a.dev/x")),
         },
     )
+
     assert web.sitemap_urls("https://a.dev/i.xml") == [("https://a.dev/x", "")]
     assert output.FAILS == []
 
@@ -266,6 +272,7 @@ def test_guessed_sitemap_answered_with_a_page_is_no_sitemap(cfg, monkeypatch):
         monkeypatch,
         {"https://a.dev/sitemap.xml": (200, HTMLH, "<!doctype html><html></html>")},
     )
+
     failed = []
     assert web.sitemap_urls("https://a.dev/sitemap.xml", failed, optional=True) is None
     assert output.FAILS == [] and failed == []
@@ -281,6 +288,7 @@ def test_guessed_sitemap_with_a_prefixed_root_is_read(cfg, monkeypatch):
         "<s:urlset xmlns:s='x'><s:url><s:loc>https://a.dev/x</s:loc></s:url></s:urlset>"
     )
     fake_net(monkeypatch, {"https://a.dev/sitemap.xml": (200, {}, xml)})
+
     assert web.sitemap_urls("https://a.dev/sitemap.xml", optional=True) == [
         ("https://a.dev/x", "")
     ]
@@ -292,9 +300,11 @@ def test_check_site_whose_server_answers_every_path_with_a_page_has_no_sitemap(
     t = world(["/"], robots="User-agent: *\n", sitemap=False)
     t["https://a.dev/sitemap.xml"] = (200, b"<!doctype html><html></html>", HTMLH)
     serve(monkeypatch, t)
+
     code, out, _ = run_cli(monkeypatch, capsys, "check", "https://a.dev", "--json")
     doc = json.loads(out)
     (site,) = doc["sites"]
+
     assert code == 0 and doc["errors"] == []
     assert "sitemap-missing" in {x["code"] for x in site["findings"]}
     assert "sitemap-empty" not in {x["code"] for x in site["findings"]}
@@ -509,6 +519,7 @@ def test_fetch_full_joins_repeated_headers(cfg, monkeypatch):
             req.full_url, [("X-Robots-Tag", "all"), ("x-robots-tag", "noindex")]
         ),
     )
+
     _, _, hd, _ = web.fetch_full("https://a.dev/")
     assert hd["x-robots-tag"] == "all, noindex"
     assert sev(audit.rule_xrobots("a", hd))[0][0] == "error"
@@ -530,6 +541,7 @@ def test_user_agents(cfg, monkeypatch):
         f"Mozilla/5.0 (compatible; indexwatch/{indexwatch.__version__}; +https://pypi.org/project/indexwatch/)",
         f"indexwatch/{indexwatch.__version__}",
     ]
+
     cfg('user_agent = "mine/1"\n')
     web.fetch_full("https://a.dev/")
     assert seen[-1] == "mine/1"
@@ -546,6 +558,7 @@ def test_fetch_full_host_is_skipped_after_three_network_failures(cfg, monkeypatc
     monkeypatch.setattr(urllib.request, "urlopen", boom)
     for n in range(3):
         assert web.fetch_full(f"https://dead.dev/{n}")[0] == 0
+
     assert (
         len(calls) == 6 and len(output.FAILS) == 3
     )  # tries=2 each; one failure never wrote the host off
@@ -556,6 +569,7 @@ def test_fetch_full_host_is_skipped_after_three_network_failures(cfg, monkeypatc
             {},
             "",
         )
+
     assert len(calls) == 6
     assert output.FAILS[3:] == [
         "dead.dev: 2 requests skipped after repeated network failures"
@@ -564,6 +578,7 @@ def test_fetch_full_host_is_skipped_after_three_network_failures(cfg, monkeypatc
     assert output.FAILS[3:] == [
         "dead.dev: 3 requests skipped after repeated network failures"
     ]  # one entry per host, no "HTTP 0"
+
     web.fetch_full("https://alive.dev/")
     assert len(calls) == 8  # other hosts are still tried
 
@@ -584,6 +599,7 @@ def test_fetch_full_encoded_url_is_not_a_redirect(cfg, monkeypatch):
     monkeypatch.setattr(
         urllib.request, "urlopen", lambda req, timeout=None: FakeResp(req.full_url)
     )
+
     for u in (
         "https://a.dev/za\u017c\u00f3\u0142\u0107",
         "https://a.dev/a b|c",
@@ -592,6 +608,7 @@ def test_fetch_full_encoded_url_is_not_a_redirect(cfg, monkeypatch):
         st, final, _, _ = web.fetch_full(u)
         assert (st, final) == (200, u)
         assert audit.rule_status("w", u, st, final) == []
+
     seen = []
     monkeypatch.setattr(
         urllib.request,
@@ -600,6 +617,7 @@ def test_fetch_full_encoded_url_is_not_a_redirect(cfg, monkeypatch):
             seen.append(req.full_url) or FakeResp("https://a.dev/other")
         ),
     )
+
     assert (
         web.fetch_full("https://a.dev/a b")[1] == "https://a.dev/other"
     )  # a real redirect is still reported
@@ -615,6 +633,7 @@ def test_sitemap_urls_non_200_is_recorded(cfg, monkeypatch):
             "https://a.dev/t.xml": (200, {}, "<url><loc>https://a.dev/</loc></url>"),
         },
     )
+
     assert web.sitemap_urls("https://a.dev/s.xml") == [] and output.FAILS == [
         "sitemap https://a.dev/s.xml: HTTP 404"
     ]
@@ -639,6 +658,7 @@ def test_sitemap_index_is_followed_and_failed_child_recorded(cfg, monkeypatch):
             "https://a.dev/2.xml": (200, {}, urlset("https://a.dev/b")),
         },
     )
+
     failed = []
     assert web.sitemap_urls("https://a.dev/i.xml", failed) == [
         ("https://a.dev/a", ""),
@@ -667,14 +687,17 @@ def test_sitemap_index_depth_and_child_cap(cfg, monkeypatch):
             for n in range(250)
         }
     )
+
     fetched = []
     fake_net(monkeypatch, t)
     real = web.fetch_full
     monkeypatch.setattr(
         web, "fetch_full", lambda u, **k: fetched.append(u) or real(u, **k)
     )
+
     assert web.sitemap_urls("https://a.dev/i0") == []  # i3 is three levels down
     assert "https://a.dev/i3" not in fetched
+
     fetched.clear()
     assert len(web.sitemap_urls("https://a.dev/big")) == 200
     assert len(fetched) == 201
@@ -693,6 +716,7 @@ def test_gzip_sitemap_by_magic_bytes_and_size_cap(cfg, monkeypatch):
             ),
         },
     )
+
     assert web.sitemap_urls("https://a.dev/s.xml") == [("https://a.dev/z", "")]
     monkeypatch.setattr(web, "SITEMAP_MAX", 1_000_000)
     assert web.sitemap_urls("https://a.dev/big.xml.gz") == []
@@ -727,6 +751,7 @@ def test_sitemap_drops_non_http_locs(cfg, monkeypatch):
             )
         },
     )
+
     assert [u for u, _ in web.sitemap_urls("https://a.dev/s.xml")] == [
         "https://a.dev/ok",
         "HTTP://a.dev/up",
@@ -762,6 +787,7 @@ def test_fetch_full_reads_at_most_limit_and_uses_header_charset(cfg, monkeypatch
             ),
         },
     )
+
     assert len(web.fetch_full("https://a.dev/big")[3]) == web.PAGE_MAX
     assert web.fetch_full("https://a.dev/l1")[3] == "za\u017c\u00f3\u0142\u0107"
     assert web.fetch_full("https://a.dev/bad")[3] == "ok \ufffd\ufffd"
@@ -817,12 +843,14 @@ def test_more_than_200_child_sitemaps_marks_the_run_incomplete(cfg, monkeypatch)
     t = {"https://a.dev/big": (200, {}, idx(*kids))}
     t.update({k: (200, {}, urlset(k + "/p")) for k in kids})
     fake_net(monkeypatch, t)
+
     failed = []
     assert len(web.sitemap_urls("https://a.dev/big", failed)) == 200
     assert output.FAILS == [
         "sitemap https://a.dev/big: 50 of 250 child sitemaps not read (limit 200)"
     ]
     assert failed == ["https://a.dev/big"]
+
     output.FAILS.clear()
     t["https://a.dev/ok"] = (200, {}, idx(*kids[:200]))
     assert len(web.sitemap_urls("https://a.dev/ok")) == 200
@@ -834,6 +862,7 @@ def test_redirect_handler_follows_only_http_and_https():
     req = urllib.request.Request("https://a.dev/x")
     for bad in ("ftp://a.dev/x", "file:///etc/passwd", "gopher://a.dev/"):
         assert h.redirect_request(req, None, 302, "Found", {}, bad) is None
+
     new = h.redirect_request(req, None, 302, "Found", {}, "http://a.dev/y")
     assert new is not None and new.full_url == "http://a.dev/y"
 
@@ -874,11 +903,13 @@ def test_parse_sitemap_collects_the_hreflang_pairs_of_each_url():
     xml = fx("gsc/sitemap-hreflang.xml")
     alternates = {}
     rows = web.parse_sitemap(xml, alternates=alternates)
+
     assert [r[0] for r in rows] == [
         f"{BLOG}/02-eda/",
         f"{BLOG}/en/02-eda/",
         f"{BLOG}/about/",
     ]
+
     both = [
         ("pl", f"{BLOG}/02-eda/"),
         ("en", f"{BLOG}/en/02-eda/"),
@@ -891,6 +922,7 @@ def test_parse_sitemap_collects_the_hreflang_pairs_of_each_url():
             ("pl", f"{BLOG}/about/")
         ],  # once; no stylesheet, no language, no mailto
     }
+
     assert web.parse_sitemap(xml) == rows  # asking for no pairs changes nothing
 
 
@@ -902,6 +934,7 @@ def test_the_pairs_of_a_prefixed_xhtml_namespace_and_of_a_dropped_loc():
         "<ns0:url><ns0:loc>https://a.dev/ with space</ns0:loc>"
         "<x:link rel='alternate' hreflang='de' href='https://a.dev/de/y'/></ns0:url></ns0:urlset>"
     )
+
     alternates = {}
     assert web.parse_sitemap(xml, alternates=alternates) == [("https://a.dev/x", "")]
     assert alternates == {"https://a.dev/x": [("de", "https://a.dev/de/x")]}
@@ -930,6 +963,7 @@ def test_site_sitemaps_collects_the_pairs_through_an_index(cfg, monkeypatch):
             ),
         },
     )
+
     alternates = {}
     (got,) = web.site_sitemaps("https://blog.example.dev/", alternates=alternates)
     assert [loc for loc, _ in got[1]] == [

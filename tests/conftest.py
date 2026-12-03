@@ -73,6 +73,7 @@ def every_finding_has_a_code(monkeypatch):
         return made[-1]
 
     monkeypatch.setattr(output, "fnd", spy)
+
     yield
     assert all(f["code"] in output.CODES for f in made), [
         f for f in made if f["code"] not in output.CODES
@@ -119,8 +120,10 @@ def bare_env(monkeypatch, tmp_path):
     A test that needs a config calls cfg(...) afterwards."""
     monkeypatch.setattr(config, "bing_connected", REAL_BING)
     monkeypatch.setattr(config, "google_connected", REAL_GOOGLE)
+
     for k in ("BING_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"):
         monkeypatch.delenv(k, raising=False)
+
     monkeypatch.setenv("INDEXWATCH_CONFIG", str(tmp_path / "none" / "config.toml"))
     monkeypatch.setattr(time, "sleep", lambda s: None)
     config.load_config()
@@ -166,15 +169,19 @@ class Terminal(io.StringIO):
 def home(tmp_path, monkeypatch):
     """An empty home: config dir and data dir that do not exist yet, no keys, no network. stdin is a terminal."""
     monkeypatch.setattr(sys, "stdin", Terminal())
+
     for k in ("BING_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"):
         monkeypatch.delenv(k, raising=False)
+
     monkeypatch.setenv("INDEXWATCH_CONFIG", str(tmp_path / "conf" / "config.toml"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(time, "sleep", lambda s: None)
+
     monkeypatch.setattr(
         urllib.request,
         "urlopen",
         lambda *a, **k: pytest.fail("no network in this test"),
     )
+
     config.load_config()
     return tmp_path

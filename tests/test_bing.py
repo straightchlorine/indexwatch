@@ -3,11 +3,12 @@
 import argparse
 import datetime
 import json
+import time
 import urllib.error
 import urllib.request
 
 import pytest
-from helpers import KEY, FakeBing, failing_urlopen, run_cli, sub_args
+from helpers import KEY, FakeBing, failing_urlopen, http_error, run_cli, sub_args
 
 from indexwatch import (
     bing_api,
@@ -114,8 +115,10 @@ def test_bing_status_lists_an_odd_url_answer_as_skipped(
     answers = {"https://a.dev/x": (200, None), "https://a.dev/y": (200, info())}
     monkeypatch.setattr(bing_api, "bing", Scripted(EMPTY))
     monkeypatch.setattr(bing_api, "url_info", lambda site, u: answers[u])
+
     rc = engines.cmd_bing_status(status_args(urls=True, list=str(lst)))
     doc = json.loads(capsys.readouterr().out)
+
     assert rc == 3
     assert doc["urls"]["skipped"] == [
         {"url": "https://a.dev/x", "reason": "unexpected answer"}
@@ -129,6 +132,7 @@ def test_bing_status_shows_a_never_crawled_sitemap_as_never(
     monkeypatch.setattr(
         bing_api, "bing", Scripted({**EMPTY, "GetFeeds": (200, [feed(last=NEVER_MS)])})
     )
+
     engines.cmd_bing_status(status_args(urls=False))
     doc = json.loads(capsys.readouterr().out)
     assert doc["sitemaps"][0]["last_crawled_days"] is None
@@ -202,6 +206,7 @@ def test_two_crawl_issues_on_a_host_are_told_apart(one_site, monkeypatch):
 
     a, b = where({"Url": "https://a.dev/p1"}), where({"Url": "https://a.dev/p2"})
     assert a["where"] != b["where"] and a["where"].split("/")[0] == "a.dev"
+
     old, new = [a], [b]
     changes = snapshots.diff_findings(old, new)
     assert changes["findings_appeared"] and changes["findings_resolved"]
@@ -216,6 +221,7 @@ def test_a_crawl_issue_on_a_url_is_placed_at_that_url_once(one_site, monkeypatch
     )
     [x] = [x for x in engines.bing_findings() if x["code"] == "bing-crawl-issue"]
     assert x["where"] == "a.dev/p1" and x["finding"] == "crawl issue a.dev/p1"
+
     monkeypatch.setattr(
         bing_api, "bing", Scripted({"GetCrawlIssues": (200, [{"Issue": "Blocked"}])})
     )
@@ -248,11 +254,180 @@ def test_url_batch_is_cut_to_quota_minus_reserve(one_site, monkeypatch):
     monkeypatch.setattr(
         bing_api, "url_info", lambda site, u: (200, info(NEVER_MS, NEVER_MS))
     )
+
     fb = Scripted({"GetFeeds": (200, [feed()])})
     d = plan(monkeypatch, fb, apply=True, urls=True, reserve=5)
     [batch] = [c for c in fb.submits() if c[0] == "SubmitUrlBatch"]
+
     assert batch[1]["urlList"] == [u for u, _ in locs[:5]]
     assert len(d["urls"][0]["candidates"]) == 8 and d["urls"][0]["room"] == 5
+
+
+THROTTLE = '{"ErrorCode":4,"Message":"ERROR!!! ThrottleUser"}'
+
+
+@pytest.mark.parametrize(
+    "body,yes",
+    [
+        (THROTTLE, True),
+        ('{"ErrorCode":4}', True),
+        ('{"ErrorCode": 4, "Message": "x"}', True),
+        ('{"Message":"ERROR!!! ThrottleUser"}', True),
+        ('{"ErrorCode":40,"Message":"other"}', False),
+        ('{"ErrorCode":2,"Message":"InvalidApiKey"}', False),
+        ("nope", False),
+        (None, False),
+    ],
+)
+def test_bings_throttle_answer_is_recognised(body, yes):
+    assert bing_api.throttled(body) is yes
+    assert bing_api.skip_reason(400, body) == ("throttled" if yes else "HTTP 400")
+
+
+def test_a_throttled_call_is_recorded_as_throttled_not_as_http_400(cfg, monkeypatch):
+    cfg("")
+    monkeypatch.setenv("BING_API_KEY", KEY)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+
+    def refuse(req, timeout=None):
+        raise http_error(req.full_url, 400, "Bad Request", THROTTLE.encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", refuse)
+
+    st, body = bing_api.bing("GetUrlInfo", siteUrl=SITE, url=SITE + "x")
+    assert st == 400 and bing_api.throttled(body)
+    assert output.FAILS == ["Bing GetUrlInfo: throttled"]
+
+
+def two_sites(monkeypatch, per_site=4):
+    """Two Bing sites with `per_site` sitemap URLs each."""
+    monkeypatch.setattr(
+        bing_api, "bing_sites", lambda: ["https://a.dev/", "https://b.dev/"]
+    )
+    monkeypatch.setattr(
+        web,
+        "sitemap_urls",
+        lambda sm: [(f"{sm[:-11]}p{n}", "") for n in range(per_site)],
+    )
+
+
+def test_a_throttle_answer_ends_the_lookups_for_the_rest_of_the_run(
+    one_site, monkeypatch, capsys
+):
+    two_sites(monkeypatch)
+    asked = []
+
+    def url_info(site, u):
+        asked.append(u)
+        if len(asked) == 3:
+            return 400, THROTTLE
+        return 200, info(NEVER_MS, NEVER_MS)
+
+    monkeypatch.setattr(bing_api, "url_info", url_info)
+    fb = Scripted()
+    monkeypatch.setattr(bing_api, "bing", fb)
+    a = sub_args(urls=True, reserve=5, apply=True, json=False)
+
+    assert submit.cmd_bing_submit(a) == 3  # a failure stays a failure
+    assert asked == ["https://a.dev/p0", "https://a.dev/p1", "https://a.dev/p2"]
+
+    out = capsys.readouterr().out
+    assert "a.dev/: 2 URL candidates" in out
+    assert "2 more URLs not checked: Bing throttled the lookups" in out
+    assert "b.dev/: not checked: Bing throttled the lookups (4 URLs left)" in out
+    assert "0 URL candidates" not in out
+    assert "Run the command again later" in out
+
+    [batch] = [c for c in fb.submits() if c[0] == "SubmitUrlBatch"]
+    assert batch[1]["urlList"] == [
+        "https://a.dev/p0",
+        "https://a.dev/p1",
+    ]  # what was checked is submitted
+    assert any("not checked (throttled)" in x for x in output.FAILS)
+
+
+def test_the_throttled_sites_are_in_the_json_document(one_site, monkeypatch):
+    two_sites(monkeypatch, 2)
+    monkeypatch.setattr(bing_api, "url_info", lambda site, u: (400, THROTTLE))
+    monkeypatch.setattr(bing_api, "bing", Scripted())
+
+    d = submit.plan_bing_submit(sub_args(), True, 5)
+
+    assert d["throttled"] is True
+    assert [(u["looked_up"], u["unchecked"], u["throttled"]) for u in d["urls"]] == [
+        (0, 2, True),
+        (0, 2, True),
+    ]
+
+
+def test_without_a_throttle_nothing_is_marked_unchecked(one_site, monkeypatch, capsys):
+    two_sites(monkeypatch, 2)
+    monkeypatch.setattr(bing_api, "url_info", lambda site, u: (200, info()))
+    monkeypatch.setattr(bing_api, "bing", Scripted())
+
+    d = submit.plan_bing_submit(sub_args(), True, 5)
+    submit.show_bing_submit(d)
+
+    assert d["throttled"] is False
+    assert [(u["looked_up"], u["unchecked"]) for u in d["urls"]] == [(2, 0), (2, 0)]
+    out = capsys.readouterr().out
+    assert "not checked" not in out and "again later" not in out
+
+
+def test_other_failed_lookups_are_said_too_without_stopping(
+    one_site, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        web,
+        "sitemap_urls",
+        lambda sm: [("https://a.dev/x", ""), ("https://a.dev/y", "")],
+    )
+    answers = {"https://a.dev/x": (403, "no"), "https://a.dev/y": (200, info())}
+    monkeypatch.setattr(bing_api, "url_info", lambda site, u: answers[u])
+    monkeypatch.setattr(bing_api, "bing", Scripted())
+
+    d = submit.plan_bing_submit(sub_args(), True, 5)
+    submit.show_bing_submit(d)
+
+    assert (d["urls"][0]["looked_up"], d["urls"][0]["throttled"]) == (1, False)
+    assert (
+        "1 more URLs not checked: the lookups failed (HTTP 403)"
+        in capsys.readouterr().out
+    )
+
+
+def test_progress_goes_to_stderr_every_ten_urls(one_site, monkeypatch, capsys):
+    monkeypatch.setattr(
+        web, "sitemap_urls", lambda sm: [(f"https://a.dev/p{n}", "") for n in range(25)]
+    )
+    monkeypatch.setattr(bing_api, "url_info", lambda site, u: (200, info()))
+    monkeypatch.setattr(bing_api, "bing", Scripted())
+
+    submit.plan_bing_submit(sub_args(), True, 5)
+
+    err = capsys.readouterr().err
+    assert "Bing: looking up URLs of a.dev/ 1/25 (about 2 min left)" in err
+    assert "Bing: looking up URLs of a.dev/ 11/25 (about 1 min left)" in err
+    assert "Bing: looking up URLs of a.dev/ 21/25" in err
+    assert "22/25" not in err
+
+
+def test_an_apply_that_submits_fewer_than_it_found_says_why(
+    one_site, monkeypatch, capsys
+):
+    locs = [(f"https://a.dev/{n}", "") for n in range(8)]
+    monkeypatch.setattr(web, "sitemap_urls", lambda sm: locs)
+    monkeypatch.setattr(
+        bing_api, "url_info", lambda site, u: (200, info(NEVER_MS, NEVER_MS))
+    )
+    monkeypatch.setattr(bing_api, "bing", Scripted({"GetFeeds": (200, [feed()])}))
+
+    d = submit.plan_bing_submit(sub_args(apply=True), True, 5)
+    submit.show_bing_submit(d)
+
+    out = capsys.readouterr().out
+    assert "8 URL candidates" in out and "submitting 5" in out
+    assert "only 5 can be submitted: the daily quota 10 minus the reserve 5" in out
 
 
 @pytest.mark.parametrize(
@@ -281,6 +456,7 @@ def test_bing_network_error_returns_failure_tuple(cfg, monkeypatch):
         raise urllib.error.URLError(f"cannot reach {req.full_url}")
 
     monkeypatch.setattr(urllib.request, "urlopen", boom)
+
     st, body = bing_api.bing("GetUserSites")
     assert st == 0
     assert KEY not in body and "apikey=***" in body
@@ -290,6 +466,7 @@ def test_bing_network_error_returns_failure_tuple(cfg, monkeypatch):
 def test_bing_status_urls_host_not_in_bing_is_not_exit_3(monkeypatch, tmp_path):
     f = tmp_path / "l.txt"
     f.write_text("https://other.dev/x <- note\n")
+
     monkeypatch.setattr(bing_api, "bing_sites", lambda: ["https://a.dev/"])
     monkeypatch.setattr(
         bing_api,
@@ -300,6 +477,7 @@ def test_bing_status_urls_host_not_in_bing_is_not_exit_3(monkeypatch, tmp_path):
         ),
     )
     monkeypatch.setattr(bing_api, "bing_site_of", lambda u, sites: None)
+
     a = argparse.Namespace(list=str(f), urls=True, json=True, cmd="bing", sub="status")
     assert engines.cmd_bing_status(a) == 0
 
@@ -317,8 +495,10 @@ def test_bing_status_urls_says_when_bing_has_the_host_under_the_other_scheme(
         return 200, {"DailyQuota": 1, "MonthlyQuota": 2} if "Quota" in method else []
 
     monkeypatch.setattr(bing_api, "bing", bing)
+
     a = argparse.Namespace(list=str(f), urls=True, json=True, cmd="bing", sub="status")
     assert engines.cmd_bing_status(a) == 0
+
     doc = json.loads(capsys.readouterr().out)
     assert doc["urls"]["skipped"] == [
         {
@@ -335,8 +515,10 @@ def test_bing_rows_failure_is_empty_and_recorded(cfg, monkeypatch, kind):
     cfg("")
     monkeypatch.setenv("BING_API_KEY", KEY)
     failing_urlopen(monkeypatch, kind)
+
     assert bing_api.bing_rows("GetCrawlStats", siteUrl="https://a/") == []
     assert len([x for x in output.FAILS if x.startswith("Bing GetCrawlStats")]) == 1
+
     bing_api.bing_rows("GetCrawlStats", siteUrl="https://a/")
     assert (
         len(set(output.FAILS)) == 1
@@ -347,10 +529,12 @@ def test_bing_rows_only_a_list_is_success(cfg, monkeypatch):
     cfg("")
     monkeypatch.setattr(bing_api, "bing", lambda m, **k: (200, [1]))
     assert bing_api.bing_rows("X") == [1] and not output.FAILS
+
     monkeypatch.setattr(bing_api, "bing", lambda m, **k: (200, []))
     assert (
         bing_api.bing_ok("X") == ([], True) and not output.FAILS
     )  # no rows is an answer
+
     for odd in (None, {}, {"a": 1}, "x"):  # an empty body, null, an object: failures
         output.FAILS.clear()
         monkeypatch.setattr(bing_api, "bing", lambda m, odd=odd, **k: (200, odd))
@@ -365,6 +549,7 @@ def test_bing_findings_survives_failing_bing(cfg, monkeypatch):
     monkeypatch.setattr(bing_api, "bing_sites", lambda: ["https://a.dev/"])
     monkeypatch.setattr(google_api, "google_hosts", lambda: [])
     failing_urlopen(monkeypatch, "http400")
+
     assert engines.bing_findings() == []
     assert output.finish(argparse.Namespace(json=True, cmd="issues"), {}, None) == 3
 
@@ -393,11 +578,13 @@ def test_subtract_children():
         crow(T0, Code4xx=1),
         crow(T0 + DAY, Code4xx=4),
     ]
+
     got = engines.subtract_children(parent, kids)
     assert [(r["Code4xx"], r["CrawlErrors"]) for r in got] == [
         (2, 2),
         (0, 0),
     ]  # floored at 0
+
     assert parent[0]["Code4xx"] == 5  # input untouched
     assert engines.subtract_children(parent, []) == parent
 
@@ -425,6 +612,7 @@ def test_bing_findings_parent_is_own_and_wording(cfg, monkeypatch):
             ],
         },
     )
+
     got = {(x["where"], x["finding"]): x["severity"] for x in engines.bing_findings()}
     own = " (own: subdomain rows subtracted)"
     assert (
@@ -433,6 +621,7 @@ def test_bing_findings_parent_is_own_and_wording(cfg, monkeypatch):
         + own,
     ) in got
     assert got[("a.dev/", "2 URLs return 4xx" + own)] == "error"
+
     assert (
         "docs.a.dev/",
         "7 crawl errors in the last 14 days of data, latest 2025-11-14 (data runs to 2025-11-14)",
@@ -450,6 +639,7 @@ def test_bing_findings_error_severity_by_age(cfg, monkeypatch):
     assert [
         x["severity"] for x in engines.bing_findings() if "crawl errors" in x["finding"]
     ] == ["info"]
+
     bing_setup(
         monkeypatch, {s: [crow(T0, CrawlErrors=1), crow(T0 + DAY), crow(T0 + 2 * DAY)]}
     )
@@ -475,6 +665,7 @@ def test_direct_children():
         "https://docs.app.a.dev/",
         "https://b.dev/",
     ]
+
     assert engines.direct_children("https://a.dev/", sites) == [
         "https://docs.a.dev/",
         "https://app.a.dev/",

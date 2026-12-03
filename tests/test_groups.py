@@ -47,7 +47,9 @@ def test_a_group_is_a_site_a_code_a_reason_an_action_and_a_url_pattern():
         nf("blog.example.dev/en/02-eda/"),
         nf("blog.example.dev/en/03-regression-laptime/"),
         nf("blog.example.dev/en/04-classification-podium/"),
-        nf("blog.example.dev/02-eda/"),  # another shape of path
+        nf(
+            "blog.example.dev/02-eda/"
+        ),  # another shape of path: it joins the biggest group
         nf("blog.example.dev/en/05-x/", action="another fix"),  # another action
         nf("blog.example.dev/en/06-y/", finding="Soft 404"),  # another reason
         nf("blog.example.dev/en/07-z/", sev="error", code="google-indexed-problem"),
@@ -60,23 +62,29 @@ def test_a_group_is_a_site_a_code_a_reason_an_action_and_a_url_pattern():
         ),
         output.fnd("bing-not-connected", "info", "Bing", "-", "t", "act"),
     ]
+
     groups = output.group_findings(f)
     got = {(g["site"], g["code"], g["reason"], g["pattern"]): g["count"] for g in groups}
     assert got == {
         ("docs.portal.example.dev", "google-not-indexed", CRAWLED, "/{slug}/"): 2,
         ("example.dev", "google-not-indexed", CRAWLED, "/blog/x"): 1,
         ("example.dev", "google-not-indexed", CRAWLED, "/work/y"): 1,  # not one pattern
-        ("blog.example.dev", "google-not-indexed", CRAWLED, "/en/{slug}/"): 3,
-        ("blog.example.dev", "google-not-indexed", CRAWLED, "/02-eda/"): 1,
+        (
+            "blog.example.dev",
+            "google-not-indexed",
+            CRAWLED,
+            "/en/{slug}/ and /02-eda/",
+        ): 4,
         ("blog.example.dev", "google-not-indexed", CRAWLED, "/en/05-x/"): 1,
         ("blog.example.dev", "google-not-indexed", "Soft 404", "/en/06-y/"): 1,
         ("blog.example.dev", "google-indexed-problem", CRAWLED, "/en/07-z/"): 1,
         ("blog.example.dev", "title-length", "", "/en/a"): 1,
         ("", "bing-not-connected", "", ""): 1,
     }
-    assert [g["id"] for g in groups] == [f"g{n}" for n in range(1, 11)]
+
+    assert [g["id"] for g in groups] == [f"g{n}" for n in range(1, 10)]
     assert [g["site"] for g in groups][-1] == ""  # the findings of no site come last
-    three = by(groups, pattern="/en/{slug}/")
+    three = by(groups, pattern="/en/{slug}/ and /02-eda/")
     assert (three["kind"], three["severity"], three["source"], three["action"]) == (
         "pages",
         "warning",
@@ -84,11 +92,62 @@ def test_a_group_is_a_site_a_code_a_reason_an_action_and_a_url_pattern():
         LINKS,
     )
     assert [e["where"] for e in three["examples"]] == [
+        "blog.example.dev/02-eda/",
         "blog.example.dev/en/02-eda/",
         "blog.example.dev/en/03-regression-laptime/",
-        "blog.example.dev/en/04-classification-podium/",
     ]
     assert not any("members" in g for g in groups)
+
+
+def test_a_group_of_one_page_joins_the_group_of_the_same_site_state_and_fix():
+    f = [nf(f"a.dev/p{n}/") for n in range(3)] + [nf("a.dev/"), nf("a.dev/blog/post/")]
+    f += [nf("b.dev/")]  # another site: nothing to join
+    f += [nf("a.dev/other/x", action="another fix")]  # another fix
+    f += [nf("a.dev/z/", finding="Soft 404")]  # another state
+
+    groups = output.group_findings(f)
+    g = by(groups, site="a.dev", reason=CRAWLED, action=LINKS)
+
+    assert (g["pattern"], g["count"], g["places"]) == (
+        "/{slug}/ and / and /blog/post/",
+        5,
+        5,
+    )
+    assert [e["where"] for e in g["examples"]] == [
+        "a.dev/",
+        "a.dev/blog/post/",
+        "a.dev/p0/",
+    ]
+    assert by(groups, site="b.dev")["count"] == 1
+    assert by(groups, site="a.dev", action="another fix")["pattern"] == "/other/x"
+    assert by(groups, site="a.dev", reason="Soft 404")["pattern"] == "/z/"
+    assert len(groups) == 4
+
+
+def test_two_pages_that_alone_have_no_group_to_join_stay_apart():
+    groups = output.group_findings([nf("a.dev/"), nf("a.dev/blog/post/")])
+    assert sorted(g["pattern"] for g in groups) == ["/", "/blog/post/"]
+
+
+def test_the_folded_group_trends_as_the_sum_of_its_pages(cfg):
+    then = [nf(f"a.dev/p{n}/") for n in range(3)] + [nf("a.dev/")]
+    now = [nf(f"a.dev/p{n}/") for n in range(4)] + [nf("a.dev/"), nf("a.dev/b/c/")]
+
+    (g,) = output.group_findings(now, then)
+
+    assert g["pattern"] == "/{slug}/ and / and /b/c/"
+    assert (g["count"], g["previous"], g["change"]) == (6, 4, 2)
+
+
+def test_a_folded_group_is_said_with_both_patterns(cfg, monkeypatch, capsys, tmp_path):
+    conf(cfg, tmp_path)
+    f = [nf(f"a.dev/p{n}/", detail="d") for n in range(5)] + [nf("a.dev/", detail="d")]
+    snap(tmp_path, T3, {"a.dev": f})
+
+    code, out, _ = run_cli(monkeypatch, capsys, "issues")
+
+    assert f"WARN  {CRAWLED}: 6 pages like /{{slug}}/ and /" in out
+    assert out.count(CRAWLED) == 1
 
 
 def test_the_site_of_a_place():
@@ -118,6 +177,7 @@ def test_a_group_finding_counts_its_urls_and_keeps_its_pattern_and_examples():
         ),
         nf("wiki.example.dev/t/x", code="google-urls-not-indexed"),
     ]
+
     groups = output.group_findings(f)
     g = by(groups, pattern="/t/{slug}?size={n}")
     assert (g["kind"], g["count"], g["examples"]) == ("urls", 14, ex)
@@ -132,11 +192,13 @@ def test_count_previous_and_change_against_the_earlier_snapshot():
     now = [nf(f"a.dev/en/p{n}") for n in range(5)] + [
         nf("a.dev/new", finding="Not found (404)")
     ]
+
     groups = output.group_findings(now, before)
     g = by(groups, pattern="/en/{slug}")
     assert (g["count"], g["previous"], g["change"]) == (5, 3, 2)
     n = by(groups, reason="Not found (404)")
     assert (n["previous"], n["change"]) == (0, 1)
+
     assert not [
         x for x in groups if x["reason"] == "Soft 404"
     ]  # what went away is for `changes`
@@ -172,6 +234,7 @@ def test_a_finding_that_becomes_explained_is_a_new_group():
     )
     page = nf("a.dev/a", under="google-sitemap-unsubmitted a.dev/s.xml")
     groups = output.group_findings([root, page], [nf("a.dev/a"), root])
+
     assert by(groups, code="google-not-indexed")["previous"] == 0
     assert by(groups, code="google-sitemap-unsubmitted")["previous"] == 1
 
@@ -205,6 +268,7 @@ def test_a_root_cause_comes_first_and_the_groups_it_explains_point_to_it():
             action="submit",
         ),
     ]
+
     groups = output.group_findings(f)
     root = groups[0]
     assert (root["code"], root["count"], root["pattern"], root["under"]) == (
@@ -213,6 +277,7 @@ def test_a_root_cause_comes_first_and_the_groups_it_explains_point_to_it():
         "",
         None,
     )
+
     assert root["absorbs"] == 3
     explained = [g for g in groups if g["under"]]
     assert {g["under"] for g in explained} == {root["id"]}
@@ -224,6 +289,7 @@ def test_a_root_cause_comes_first_and_the_groups_it_explains_point_to_it():
 
 def test_findings_doc_adds_groups_and_leaves_findings_and_counts_alone():
     f = [nf("a.dev/a", sev="error"), nf("a.dev/b"), nf("a.dev/c", sev="info")]
+
     doc = output.findings_doc(f)
     assert list(doc) == ["findings", "counts", "groups"]
     assert doc["counts"] == {"error": 1, "warning": 1, "info": 1}
@@ -247,26 +313,85 @@ def test_issues_prints_a_group_with_three_examples_the_fix_and_the_link(
         {"a.dev": f},
         data={"a.dev": {"pages": 5, "google": {"property": "sc-domain:a.dev"}}},
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert code == 0
     lines = out.splitlines()
     i = lines.index("a.dev")
     assert lines[i + 1] == f"WARN  {CRAWLED}: 5 pages like /en/{{slug}}"
     assert lines[i + 2 : i + 5] == [f"  /en/p{n}  detail {n}" for n in range(3)]
-    assert lines[i + 5 : i + 8] == [
+    assert lines[i + 5 : i + 9] == [
         "  and 2 more",
         f"  fix: {LINKS}",
-        "  Search Console: https://search.google.com/search-console/index?resource_id=sc-domain%3Aa.dev",
+        "  Search Console:",
+        "  https://search.google.com/search-console/index?resource_id=sc-domain%3Aa.dev",
     ]
     assert (
         lines[-1]
         == "1 groups from 5 findings: 0 errors, 5 warnings, 0 notes; indexwatch issues --all shows every finding"
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--all")
     assert [x for x in out.splitlines() if x.startswith("  /en/")] == [
         f"  /en/p{n}  detail {n}" for n in range(5)
     ]
     assert "shows every finding" not in out
+
+
+LONG = (
+    "the PL version /03-regression-laptime/ is indexed; the pair is declared in the sitemap; "
+    "only /en/05-error-analysis/ links here, as far as Google knows"
+)
+
+
+def wrapped_issues(cfg, monkeypatch, capsys, tmp_path, width):
+    """The text of `issues` at this width for one long detail and a Search Console link."""
+    conf(cfg, tmp_path)
+    snap(
+        tmp_path,
+        T3,
+        {"a.dev": [nf("a.dev/en/03-regression-laptime/", detail=LONG)]},
+        data={"a.dev": {"pages": 1, "google": {"property": "sc-domain:example.dev"}}},
+    )
+    monkeypatch.setattr(output.out, "width", width)
+    code, out, _ = run_cli(monkeypatch, capsys, "issues")
+    return out.splitlines()
+
+
+def test_a_wrapped_detail_continues_under_its_item_not_at_its_indent(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    lines = wrapped_issues(cfg, monkeypatch, capsys, tmp_path, 60)
+    i = next(n for n, x in enumerate(lines) if x.startswith("  /en/03-"))
+    rest = []
+    for x in lines[i + 1 :]:
+        if x.startswith("  fix:"):
+            break
+        rest.append(x)
+
+    assert len(rest) >= 2  # it did wrap
+    assert all(x.startswith("    ") and not x.startswith("     ") for x in rest)
+    assert " ".join(x.strip() for x in [lines[i], *rest]).endswith(
+        "as far as Google knows"
+    )
+
+
+@pytest.mark.parametrize("width", [60, 100, 150])
+def test_no_line_of_issues_ends_in_spaces(cfg, monkeypatch, capsys, tmp_path, width):
+    lines = wrapped_issues(cfg, monkeypatch, capsys, tmp_path, width)
+
+    assert [x for x in lines if x != x.rstrip()] == []
+    assert all(len(x) <= width for x in lines if "search-console" not in x)
+
+
+def test_a_search_console_link_is_never_broken_across_lines(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    lines = wrapped_issues(cfg, monkeypatch, capsys, tmp_path, 60)
+    link = "https://search.google.com/search-console/index?resource_id=sc-domain%3Aexample.dev"
+
+    assert f"  {link}" in lines  # whole, on a line of its own
+    assert lines[lines.index(f"  {link}") - 1] == "  Search Console:"
 
 
 def test_issues_hides_what_a_root_cause_explains_until_all(
@@ -286,11 +411,13 @@ def test_issues_hides_what_a_root_cause_explains_until_all(
         nf("a.dev/b", under=key),
     ]
     snap(tmp_path, T3, {"a.dev": f})
+
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert code == 1  # the error counts, whatever is explained
     assert "a sitemap the site lists is not in Search Console: 1 sitemap" in out
     assert "explains 2 more findings" in out and CRAWLED not in out
     assert "1 groups from 3 findings: 1 errors, 2 warnings, 0 notes" in out
+
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--all")
     lines = out.splitlines()
     i = next(n for n, x in enumerate(lines) if "explains 2 more findings" in x)
@@ -303,6 +430,7 @@ def test_issues_hides_what_a_root_cause_explains_until_all(
 def test_issues_shows_the_trend_against_the_snapshot_before(
     cfg, monkeypatch, capsys, tmp_path
 ):
+
     conf(cfg, tmp_path)
     snap(
         tmp_path,
@@ -312,6 +440,7 @@ def test_issues_shows_the_trend_against_the_snapshot_before(
             + [nf("a.dev/same", finding="Soft 404")]
         },
     )
+
     n2 = snap(
         tmp_path,
         T2,
@@ -323,10 +452,12 @@ def test_issues_shows_the_trend_against_the_snapshot_before(
             ]
         },
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert f"{CRAWLED}: 5 pages like /en/{{slug}}  (+2 since snapshot 1)" in out
     assert "Soft 404: 1 page  (same since snapshot 1)" in out
     assert "Not found (404): 1 page  (new since snapshot 1)" in out
+
     _, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
     doc = json.loads(out)
     assert doc["compared_with"] == n2 - 1
@@ -356,12 +487,14 @@ def test_issues_json_keeps_every_finding_and_adds_the_groups(
         nf("a.dev/a", under=key, link="https://search.google.com/x"),
         nf("a.dev/b", under=key),
     ]
+
     snap(
         tmp_path,
         T3,
         {"a.dev": f},
         data={"a.dev": {"pages": 2, "google": {"property": "sc-domain:a.dev"}}},
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
     doc = json.loads(out)
     assert code == 1 and doc["exit"] == 1
@@ -370,6 +503,7 @@ def test_issues_json_keeps_every_finding_and_adds_the_groups(
     assert doc["compared_with"] is None and all(
         g["since"] is None for g in doc["groups"]
     )
+
     root, child = doc["groups"]
     assert root["id"] == "g1" and child["under"] == "g1" and root["absorbs"] == 2
     assert root["property"] == "sc-domain:a.dev"
@@ -377,12 +511,14 @@ def test_issues_json_keeps_every_finding_and_adds_the_groups(
         root["link"]
         == "https://search.google.com/search-console/index?resource_id=sc-domain%3Aa.dev"
     )
+
     assert child["examples"][0] == {
         "where": "a.dev/a",
         "detail": CRAWLED,
         "link": "https://search.google.com/x",
     }
     assert "members" not in child
+
     assert {
         "id",
         "kind",
@@ -418,6 +554,7 @@ def test_the_host_of_an_untracked_site_is_marked(cfg, monkeypatch, capsys, tmp_p
             count=2,
         )
     ]
+
     snap(tmp_path, T3, {"": f})
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert "\nother.dev (not tracked)\n" in out
@@ -438,10 +575,12 @@ def test_a_host_with_many_urls_is_one_host_not_a_thousand_findings(
             count=1219,
         )
     ]
+
     snap(tmp_path, T3, {"": f})
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert "not tracked: 1 host" in out
     assert "1219 findings" not in out and "more" not in out
+
     (g,) = output.group_findings(f)
     assert (g["count"], g["places"]) == (
         1,
@@ -460,10 +599,12 @@ def test_a_group_counts_in_the_unit_of_its_code_and_says_when_a_page_has_several
         )
         for n in range(2)
     ]
+
     (g,) = output.group_findings(sm)
     assert output.count_text(g) == "2 sitemaps"
     (g,) = output.group_findings(sm[:1])
     assert output.count_text(g) == "1 sitemap"
+
     rich = [
         nf(
             "a.dev/blog/bad",
@@ -474,6 +615,7 @@ def test_a_group_counts_in_the_unit_of_its_code_and_says_when_a_page_has_several
         )
         for x in ("name", "item")
     ]
+
     (g,) = output.group_findings(rich, members=True)
     assert (g["count"], g["places"]) == (2, 1)
     assert output.count_text(g) == "2 findings on 1 page"
@@ -481,6 +623,7 @@ def test_a_group_counts_in_the_unit_of_its_code_and_says_when_a_page_has_several
         'Breadcrumbs: Missing field "name" (2 items)',
         'Breadcrumbs: Missing field "item"',
     ]  # the message stays when there is a detail too
+
     more = [nf(f"a.dev/p{n}", code="shell", finding="x") for n in range(3)]
     (g,) = output.group_findings(more)
     assert output.count_text(g) == "3 pages"
@@ -500,6 +643,7 @@ def test_two_findings_on_one_page_are_not_two_pages_in_the_issues_text(
         )
         for x in ("name", "item")
     ]
+
     snap(tmp_path, T3, {"a.dev": rich})
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert "rich results problem: 2 findings on 1 page" in out and "2 pages" not in out
@@ -525,6 +669,7 @@ def test_changes_shows_many_findings_of_one_pattern_as_one_line(
     page = {"g_indexed": 1}
     pages = {"a.dev": {"/": page}}
     put_snapshot(tmp_path, T1, pages)
+
     put_snapshot(
         tmp_path,
         T2,
@@ -535,11 +680,13 @@ def test_changes_shows_many_findings_of_one_pattern_as_one_line(
             + [("lang-missing", "warning", "a.dev: one")]
         },
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
     assert code == 1
     assert "new finding   warning title-length  5 findings like /en/{slug}" in out
     assert "a.dev/en/p0" not in out
     assert out.count("warning h1-count  a.dev/x") == 3  # three are listed one by one
     assert "warning lang-missing  a.dev: one" in out
+
     code, doc, _ = changes(monkeypatch, capsys)
     assert len(doc["sites"][0]["findings_appeared"]) == 9  # the JSON is unchanged

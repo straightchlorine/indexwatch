@@ -59,6 +59,7 @@ def codes_named_in(tree):
         for t in node.targets
         if isinstance(t, ast.Name)
     }
+
     bound = {}  # name -> the strings it takes at a position of a tuple
 
     def bind(target, rows):
@@ -78,6 +79,7 @@ def codes_named_in(tree):
             return {arg.value}
         if isinstance(arg, ast.Name):
             return bound.get(arg.id, set())
+
         if isinstance(arg, ast.JoinedStr):
             parts = [
                 read(v.value) if isinstance(v, ast.FormattedValue) else read(v)
@@ -86,6 +88,7 @@ def codes_named_in(tree):
             return (
                 {"".join(p) for p in itertools.product(*parts)} if all(parts) else set()
             )
+
         return set()
 
     nodes = list(ast.walk(tree))
@@ -103,6 +106,7 @@ def codes_named_in(tree):
             )
             if isinstance(rows, ast.Tuple | ast.List):
                 bind(node.target, rows.elts)
+
     found, unread = set(), []
     for node in nodes:
         if (
@@ -113,6 +117,7 @@ def codes_named_in(tree):
             found |= codes
             if not codes:
                 unread.append(ast.unparse(node.args[0]))
+
     return found, sorted(unread)
 
 
@@ -123,10 +128,12 @@ def test_every_code_the_source_names_is_registered():
         found, bad = codes_named_in(ast.parse(path.read_text(encoding="utf-8")))
         used |= found
         unread += [(path.name, x) for x in bad]
+
     # the lastmod codes are the keys of audit.LASTMOD_FINDINGS, which a loop over the sitemap rows uses
     assert unread == [("audit.py", "code")]
     used |= set(audit.LASTMOD_FINDINGS)
     assert used <= set(output.CODES), used - set(output.CODES)
+
     # the guard sees the codes of both kinds, so it is not passing because it sees none
     assert {"bing-sitemap-stale", "bing-dns-failures", "google-fetch-failed"} <= used
     assert {"title-duplicate", "description-duplicate", "page-status"} <= used
@@ -144,6 +151,7 @@ def test_the_code_guard_reads_codes_built_in_variables():
         'fnd("lit-d")\n'
         "fnd(other)\n"
     )
+
     found, unread = codes_named_in(tree)
     assert found == {
         "one-a",
@@ -170,8 +178,10 @@ def forced(monkeypatch, **env):
     """A console that thinks it is a colour terminal, writing into a string."""
     monkeypatch.setenv("TERM", "xterm-256color")
     monkeypatch.delenv("NO_COLOR", raising=False)
+
     for k, v in env.items():
         monkeypatch.setenv(k, v)
+
     return output.console(force_terminal=True, file=io.StringIO(), width=120)
 
 
@@ -184,6 +194,7 @@ def test_no_module_but_output_names_a_colour():
         for m in HARD_COLOURS.finditer(path.read_text(encoding="utf-8"))
     ]
     assert not found, found
+
     assert HARD_COLOURS.search("[bold red]x[/]") and HARD_COLOURS.search('style="red"')
     assert HARD_COLOURS.search("[dim]x[/]") and not HARD_COLOURS.search("r[dim]")
     assert HARD_COLOURS.search(
@@ -197,8 +208,10 @@ def test_the_palette_is_defined_once_and_the_theme_carries_it():
     assert set(output.STYLE) >= {"muted", "head", "strong", "google", "bing"}
     assert set(output.STYLE) >= {"apply", "dry"}
     assert all(output.THEME.styles[k] == Style.parse(v) for k, v in output.STYLE.items())
+
     for k in set(output.STYLE) & set(DEFAULT_STYLES):  # Rich's own "strong" is bold too
         assert DEFAULT_STYLES[k] == Style.parse(output.STYLE[k]), k
+
     assert not hasattr(output, "SEV")
 
 
@@ -227,6 +240,7 @@ def test_the_findings_table_names_a_severity_by_its_label(monkeypatch):
         output.fnd("page-status", s, "Page", f"a.dev/{s}", "text", "act")
         for s in ("error", "warning", "info")
     ]
+
     con.print(output.findings_table(fs))
     text = con.file.getvalue()
     assert "ERR " in text and "ERRO" not in text
@@ -243,6 +257,7 @@ def test_a_control_sequence_in_a_finding_is_removed_but_the_palette_stays(monkey
         "bad \x1b]0;PWNED\x07 finding",
         "do \x1b[31mthis",
     )
+
     con.print(output.findings_table([f]))
     text = con.file.getvalue()
     assert "\x1b[2J" not in text and "PWNED" in text and "\x07" not in text
@@ -261,8 +276,10 @@ def test_issues_piped_has_no_escape_and_json_parses(cfg, monkeypatch, capsys, tm
         {"a.dev": {"/": page}},
         {"a.dev": [("page-status", "error", "a.dev/x\x1b[2J")]},
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert code == 1 and "  /x" in out and "\x1b" not in out
+
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
     assert json.loads(out)["counts"]["error"] == 1 and "\x1b" not in out
 
@@ -300,6 +317,7 @@ def test_plain_reads_the_real_export():
 def test_fnd_without_extra_keys_has_the_six_keys_and_with_them_more():
     f = output.fnd("shell", "warning", "Page", "a.dev/x", "text", "act")
     assert list(f) == ["code", "severity", "source", "where", "finding", "action"]
+
     g = output.fnd(
         "shell", "warning", "Page", "a.dev/x", "text", "act", detail="d", count=2
     )
@@ -316,6 +334,7 @@ def test_the_root_cause_codes_are_registered_and_the_absorbed_codes_exist():
         "google-indexed-problem",
     ):
         assert code in output.CODES, code
+
     assert set(output.ABSORBS) <= set(output.CODES)
     assert all(c in output.CODES for codes in output.ABSORBS.values() for c in codes)
     assert set(output.STATE_CODES) <= set(output.CODES)
@@ -363,6 +382,7 @@ def test_absorb_marks_the_members_of_a_root_and_drops_members():
         ),
         output.fnd("title-length", "info", "Page", "shop.example.dev/", "x", "y"),
     ]
+
     out = output.absorb(fs)
     assert out is fs and len(fs) == 5  # nothing is removed
     assert [f.get("under") for f in fs] == [
@@ -383,6 +403,7 @@ def test_absorb_lets_the_first_root_that_names_a_finding_win():
         output.fnd("google-not-indexed", "warning", "Google", "a.dev/t/Y", CRAWLED, "y"),
         output.fnd("shell", "warning", "Page", "a.dev/t/Y", "x", "y"),
     ]
+
     output.absorb(fs)
     assert [f.get("under") for f in fs[2:]] == [
         "app-shell a.dev: Title",
@@ -405,8 +426,10 @@ def test_absorb_takes_a_finding_of_a_listed_code_only_in_a_listed_state():
             "google-not-indexed", "error", "Google", "a.dev/x", "Not found (404)", "y"
         ),
     ]
+
     output.absorb(fs)
     assert "under" not in fs[1]  # the sitemap does not explain a 404
+
     fs = [
         root("google-sitemap-unsubmitted", "a.dev/s.xml", ["a.dev/x"]),
         output.fnd("google-not-indexed", "warning", "Google", "a.dev/x", UNKNOWN, "y"),
@@ -423,6 +446,7 @@ def test_a_finding_under_a_root_that_is_gone_loses_its_under_and_one_under_a_roo
     gone = output.fnd(
         "shell", "warning", "Page", "a.dev/b", "x", "y", under="app-shell a.dev: Old"
     )
+
     output.absorb([there, kept, gone])
     assert kept["under"] == "app-shell a.dev: Title" and "under" not in gone
 
@@ -454,12 +478,14 @@ def test_a_root_with_no_members_and_a_finding_with_no_root_are_left_alone():
         ),
         output.fnd("google-not-indexed", "warning", "Google", "a.dev/x", "x", "y"),
     ]
+
     assert output.absorb(fs) == fs and not any("under" in f for f in fs)
 
 
 def test_a_wrapped_group_line_continues_under_its_text(monkeypatch):
     con = output.console(width=60, record=True)
     monkeypatch.setattr(output, "out", con)
+
     g = {
         "reason": "",
         "code": "title-length",
@@ -477,14 +503,17 @@ def test_a_wrapped_group_line_continues_under_its_text(monkeypatch):
         "action": "word " * 30,
         "examples": [{"where": "a.dev/x", "detail": "detail " * 20}],
     }
+
     output.show_group(g, indent="  ")
     lines = con.export_text().splitlines()
     assert len(lines) > 4 and all(len(x) <= 60 for x in lines)
     fix = next(i for i, x in enumerate(lines) if "fix:" in x)
     hang = lines[fix].index("word")
     assert hang > 0 and lines[fix + 1].startswith(" " * hang + "word")
+
     detail = next(i for i, x in enumerate(lines) if "/x" in x)
-    assert lines[detail + 1].startswith("    detail")
+    assert lines[detail + 1].startswith("      detail")  # 2 columns in from the item
+    assert [x for x in lines if x != x.rstrip()] == []
 
 
 def test_the_first_column_of_a_table_never_wraps_at_the_piped_width():
@@ -501,9 +530,11 @@ def test_the_first_column_of_a_table_never_wraps_at_the_piped_width():
         "warn",
         "info",
     )
+
     t = output.table(*cols, right=cols[1:2] + cols[4:])
     name = "docs.watchdog.example.dev-long"
     t.add_row(name, "12", "10/12", "9/12", "1234", "56", "789", "12", "0", "1", "2")
+
     con = Console(width=150, record=True)
     con.print(t)
     assert any(x.startswith(f"|{name} ") for x in con.export_text().splitlines())

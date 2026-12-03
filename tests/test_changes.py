@@ -7,11 +7,13 @@ from helpers import (
     T1,
     T2,
     T3,
+    World,
     changes,
     conf,
     finding,
     put_snapshot,
     run_cli,
+    sync_json,
     traffic_pages,
 )
 
@@ -58,6 +60,7 @@ def test_a_page_that_moves_to_another_host_is_still_one_page(
         {"g_indexed": 1, "g_state": "Submitted and indexed"},
         {"g_indexed": 0, "g_state": "Excluded"},
     )
+
     code, d, _ = changes(monkeypatch, capsys)
     assert code == 1 and d["worse"] is True
     assert d["counts"]["google_lost"] == 1
@@ -102,6 +105,7 @@ def test_a_missing_google_state_is_never_printed_as_none(
     put_snapshot(
         tmp_path, T1, {"a.dev": {"/lost": {"g_indexed": 1, "g_state": "Indexed"}}}
     )
+
     put_snapshot(
         tmp_path,
         T2,
@@ -112,8 +116,10 @@ def test_a_missing_google_state_is_never_printed_as_none(
             }
         },
     )
+
     _, out, _ = run_cli(monkeypatch, capsys, "changes")
     assert "None" not in out and out.count("no reason given") == 2
+
     _, out, _ = run_cli(monkeypatch, capsys, "status")
     assert "None" not in out and "no reason given" in out
 
@@ -124,8 +130,10 @@ def test_the_site_less_findings_have_a_site_entry_only_when_there_are_some(
     conf(cfg, tmp_path)
     put_snapshot(tmp_path, T1, {"a.dev": {"/": {}}})
     put_snapshot(tmp_path, T2, {"a.dev": {"/": {}}})
+
     _, d, _ = changes(monkeypatch, capsys)
     assert [s["host"] for s in d["sites"]] == ["a.dev"]
+
     conn = store.open_db(tmp_path / "data")
     store.replace_findings(
         conn,
@@ -135,6 +143,7 @@ def test_the_site_less_findings_have_a_site_entry_only_when_there_are_some(
     )
     conn.commit()
     conn.close()
+
     _, d, _ = changes(monkeypatch, capsys)
     assert [s["host"] for s in d["sites"]] == ["a.dev", ""]
     assert d["sites"][1]["count"] == 1
@@ -144,8 +153,10 @@ def test_days_are_elapsed_days_not_calendar_dates(cfg, monkeypatch, capsys, tmp_
     conf(cfg, tmp_path)
     put_snapshot(tmp_path, "2026-11-14T23:30:00Z", {"a.dev": {"/": {}}})
     put_snapshot(tmp_path, "2026-11-15T00:10:00Z", {"a.dev": {"/": {}}})
+
     code, d, _ = changes(monkeypatch, capsys)
     assert d["days"] == 0
+
     _, out, _ = run_cli(monkeypatch, capsys, "changes")
     assert "less than a day apart" in out
 
@@ -177,6 +188,7 @@ def duplicates(n, title="Same", host="a.dev"):
 def test_a_duplicate_group_that_changes_size_stays_the_same_finding():
     old = audit.cross_findings(duplicates(4))
     new = audit.cross_findings(duplicates(3))
+
     assert old[0]["where"] == new[0]["where"]
     assert old[0]["finding"] != new[0]["finding"]
     d = snapshots.diff_findings(old, new)
@@ -192,8 +204,10 @@ def test_two_duplicate_groups_on_one_host_stay_apart():
         **{f"{u}x": p for u, p in duplicates(2, "Two").items()},
     }
     one = duplicates(2, "One")
+
     d = snapshots.diff_findings(audit.cross_findings(both), audit.cross_findings(one))
     assert [x["where"] for x in d["findings_resolved"]] == ["a.dev: Two"]
+
     d = snapshots.diff_findings(
         audit.cross_findings(both), audit.cross_findings(duplicates(2, "Two"))
     )
@@ -205,6 +219,7 @@ def test_the_suggested_action_names_the_command_by_its_current_name(
 ):
     conf(cfg, tmp_path)
     put_snapshot(tmp_path, T1, {"a.dev": {"/": {}}})
+
     conn = store.open_db(tmp_path / "data")
     store.replace_findings(
         conn,
@@ -223,6 +238,7 @@ def test_the_suggested_action_names_the_command_by_its_current_name(
     )
     conn.commit()
     conn.close()
+
     _, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
     assert "searchvis" not in out and "indexwatch bing submit --apply" in out
 
@@ -258,6 +274,7 @@ def test_changes_reports_every_kind_once(cfg, monkeypatch, capsys, tmp_path):
             ]
         },
     )
+
     put_snapshot(
         tmp_path,
         T3,
@@ -298,6 +315,7 @@ def test_changes_reports_every_kind_once(cfg, monkeypatch, capsys, tmp_path):
             ]
         },
     )
+
     code, d, _ = changes(monkeypatch, capsys)
     assert code == 1 and d["exit"] == 1 and d["worse"] is True
     assert (d["from"], d["to"]) == (
@@ -306,6 +324,7 @@ def test_changes_reports_every_kind_once(cfg, monkeypatch, capsys, tmp_path):
     )
     assert d["days"] == 6 and d["note"] is None
     assert [s["host"] for s in d["sites"]] == ["a.dev", "b.dev"]
+
     a = d["sites"][0]
     assert a["pages_added"] == [
         {
@@ -316,6 +335,7 @@ def test_changes_reports_every_kind_once(cfg, monkeypatch, capsys, tmp_path):
         }
     ]
     assert a["pages_removed"] == [{"url": "https://a.dev/gone"}]
+
     assert a["google_gained"] == [
         {"url": "https://a.dev/gain", "state": "Submitted and indexed"}
     ]
@@ -329,8 +349,10 @@ def test_changes_reports_every_kind_once(cfg, monkeypatch, capsys, tmp_path):
             "new": "Crawled - currently not indexed",
         }
     ]
+
     assert a["bing_gained"] == [{"url": "https://a.dev/bg"}]
     assert a["bing_lost"] == [{"url": "https://a.dev/bl"}]
+
     assert a["status_changed"] == [{"url": "https://a.dev/st", "old": 200, "new": 404}]
     assert a["title_changed"] == [
         {"url": "https://a.dev/ti", "old": "Old title", "new": "New title"}
@@ -342,12 +364,14 @@ def test_changes_reports_every_kind_once(cfg, monkeypatch, capsys, tmp_path):
             "new": "https://a.dev/other",
         }
     ]
+
     assert [(f["code"], f["where"]) for f in a["findings_appeared"]] == [
         ("page-status", "a.dev/st")
     ]
     assert [(f["code"], f["where"]) for f in a["findings_resolved"]] == [
         ("canonical-missing", "a.dev/ti")
     ]
+
     assert a["count"] == 12 and d["sites"][1]["count"] == 0
     assert d["counts"]["total"] == 12 and d["counts"]["sites"] == 1
     assert d["counts"]["google_lost"] == 1 and d["new_sites"] == d["gone_sites"] == []
@@ -374,6 +398,7 @@ def test_changes_text_is_short_and_worst_news_first(cfg, monkeypatch, capsys, tm
             "b.dev": {"/": ix},
         },
     )
+
     put_snapshot(
         tmp_path,
         T3,
@@ -390,12 +415,14 @@ def test_changes_text_is_short_and_worst_news_first(cfg, monkeypatch, capsys, tm
         },
         {"a.dev": [("page-status", "error", "a.dev/lost")]},
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
     lines = out.splitlines()
     assert code == 1
     assert lines[0] == (
         "changes from 2026-11-10 08:00 to 2026-11-16 08:00 UTC (6 days apart): 4 changes on 1 site"
     )
+
     body = [x.strip() for x in lines[2:]]
     assert body[0] == "a.dev"
     kinds = [x.split("  ")[0] for x in body[1:4]]
@@ -419,12 +446,14 @@ def test_changes_nothing_changed_is_one_line_and_exit_0(
         {"a.dev": {"/": page}},
         {"a.dev": [("title-length", "info", "a.dev/")]},
     )
+
     put_snapshot(
         tmp_path,
         T3,
         {"a.dev": {"/": page}},
         {"a.dev": [("title-length", "info", "a.dev/")]},
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
     assert code == 0
     assert out.splitlines() == [
@@ -451,6 +480,7 @@ def test_a_value_missing_on_one_side_is_not_a_change(cfg, monkeypatch, capsys, t
             }
         },
     )
+
     put_snapshot(
         tmp_path,
         T3,
@@ -468,6 +498,7 @@ def test_a_value_missing_on_one_side_is_not_a_change(cfg, monkeypatch, capsys, t
             }
         },
     )
+
     code, d, _ = changes(monkeypatch, capsys)
     assert code == 0 and d["counts"]["total"] == 0 and d["worse"] is False
 
@@ -490,9 +521,11 @@ def test_a_new_page_is_added_once_and_not_gained_and_a_removed_one_once(
             }
         },
     )
+
     code, d, _ = changes(monkeypatch, capsys)
     a = d["sites"][0]
     assert code == 0 and d["counts"]["total"] == 2
+
     assert (
         a["pages_added"][0]["google_indexed"] == 1
         and a["pages_added"][0]["bing_known"] == 1
@@ -527,12 +560,14 @@ def test_changes_exit_1_only_when_something_got_worse(
 ):
     conf(cfg, tmp_path)
     put_snapshot(tmp_path, T2, {"a.dev": {"/": {**old, "a_checked": "2026-11-10"}}})
+
     put_snapshot(
         tmp_path,
         T3,
         {"a.dev": {"/": {**new, "a_checked": "2026-11-16"}}},
         {"a.dev": [(finding[0], finding[1], "a.dev/")]} if finding else None,
     )
+
     got, d, _ = changes(monkeypatch, capsys)
     assert got == code and d["exit"] == code and d["worse"] is bool(code)
 
@@ -561,11 +596,13 @@ def test_changes_since_a_number_of_days_or_a_date(cfg, monkeypatch, capsys, tmp_
     assert base("--since", "2026-11-05")[1:3] == (1, 3)
     assert base("--since", "2026-11-10")[1:3] == (2, 3)  # finished on that day
     assert base("--since", "2026-11-09")[1:3] == (1, 3)
+
     # none that old: the oldest one, and it says so
     code, d, _ = changes(monkeypatch, capsys, "--since", "30")
     assert d["from"]["id"] == 1 and "oldest" in d["note"]
     code, d, _ = changes(monkeypatch, capsys, "--since", "2026-10-01")
     assert d["from"]["id"] == 1 and "oldest" in d["note"]
+
     out = run_cli(monkeypatch, capsys, "changes", "--since", "30")[1]
     assert out.splitlines()[0].startswith("no snapshot is as old as 30")
     code, out, err = run_cli(monkeypatch, capsys, "changes", "--since", "soon")
@@ -580,6 +617,7 @@ def test_changes_with_one_snapshot_or_none_has_nothing_to_compare(
     assert code == 0 and "no snapshot yet" in out
     code, d, _ = changes(monkeypatch, capsys)
     assert code == 0 and d["to"] is None and d["from"] is None and d["sites"] == []
+
     put_snapshot(tmp_path, T3, {"a.dev": {"/": {}}})
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
     assert code == 0 and "nothing to compare with yet" in out
@@ -594,13 +632,16 @@ def test_findings_are_matched_with_multiplicity_and_severity():
         finding("icon-broken", "a.dev", text="1 of 2"),
         finding("icon-broken", "a.dev"),
     )
+
     d = snapshots.diff_findings([a, b], [b])
     assert (len(d["findings_resolved"]), d["findings_appeared"]) == (1, [])
     d = snapshots.diff_findings([b], [a, b])
     assert (d["findings_resolved"], len(d["findings_appeared"])) == ([], 1)
+
     d = snapshots.diff_findings([b], [finding("icon-broken", "a.dev", "error")])
     assert [x["severity"] for x in d["findings_resolved"]] == ["warning"]
     assert [x["severity"] for x in d["findings_appeared"]] == ["error"]
+
     d = snapshots.diff_findings([a], [finding("icon-broken", "a.dev", text="other 99")])
     assert d == {
         "findings_appeared": [],
@@ -619,11 +660,13 @@ def test_a_removed_canonical_or_title_is_a_change_when_both_were_audited(
         "canonical": "https://a.dev/x",
         "a_checked": "2026-11-10",
     }
+
     put_snapshot(
         tmp_path,
         T2,
         {"a.dev": {"/x": old, "/n": {"title": "T"}, "/up": {**old, "canonical": None}}},
     )
+
     put_snapshot(
         tmp_path,
         T3,
@@ -640,6 +683,7 @@ def test_a_removed_canonical_or_title_is_a_change_when_both_were_audited(
             }
         },
     )
+
     code, d, _ = changes(monkeypatch, capsys)
     s = d["sites"][0]
     assert [(e["url"], e["new"]) for e in s["canonical_changed"]] == [
@@ -665,6 +709,7 @@ def test_changes_prints_a_site_traffic_line_exactly_when_traffic_differs(
             "quiet.dev": {"/": {"g_impressions": 1, "g_clicks": 1}},
         },
     )
+
     put_snapshot(
         tmp_path,
         T3,
@@ -676,13 +721,16 @@ def test_changes_prints_a_site_traffic_line_exactly_when_traffic_differs(
             "new.dev": {"/": {**ix}},
         },
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
     lines = [x.strip() for x in out.splitlines()]
     assert lines[0].endswith("2 changes on 2 sites")
+
     blocks = {}
     for x in lines[1:]:
         if x and not x.startswith("sites new"):
             blocks.setdefault(x if "  " not in x else list(blocks)[-1], []).append(x)
+
     assert list(blocks) == ["both.dev", "only.dev", "pages.dev"]
     assert any(
         x.startswith("traffic") and "impressions 10 -> 14 (+4)" in x
@@ -699,6 +747,7 @@ def test_changes_header_when_only_traffic_moved(cfg, monkeypatch, capsys, tmp_pa
     old, new = traffic_pages((5, 0), (9, 0))
     put_snapshot(tmp_path, T2, {"a.dev": old})
     put_snapshot(tmp_path, T3, {"a.dev": new})
+
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
     assert (
         code == 0 and "no page or finding changes, only traffic" in out.splitlines()[0]
@@ -709,9 +758,101 @@ def test_changes_header_when_only_traffic_moved(cfg, monkeypatch, capsys, tmp_pa
 def test_since_is_checked_before_the_history_is(cfg, monkeypatch, capsys, tmp_path):
     """Item 11."""
     conf(cfg, tmp_path)
+
     for argv in (("--since", "garbage"), ("--since", "2026-13-45"), ("--since", "-3")):
         assert run_cli(monkeypatch, capsys, "changes", *argv)[0] == 2
+
     put_snapshot(tmp_path, T2, {"a.dev": {"/": {}}})
     code, _, err = run_cli(monkeypatch, capsys, "changes", "--since", "garbage")
     assert code == 2 and "--since takes" in err
     assert run_cli(monkeypatch, capsys, "changes", "--since", "7")[0] == 0
+
+
+# ---------------------------------------------------------------- a site that is new to the comparison
+def snapshots_with_a_new_site(tmp_path, new_findings):
+    """a.dev alone in the first snapshot, a.dev and b.dev in the second; b.dev has these findings."""
+    put_snapshot(tmp_path, T1, {"a.dev": {"/": {}}})
+    put_snapshot(
+        tmp_path,
+        T2,
+        {"a.dev": {"/": {}}, "b.dev": {"/": {}, "/x": {}}},
+        findings={"b.dev": new_findings},
+    )
+
+
+def test_the_errors_of_a_new_site_count_as_appeared_and_make_the_change_worse(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    snapshots_with_a_new_site(
+        tmp_path,
+        [
+            ("sitemap-missing", "error", "b.dev/s.xml"),
+            ("title-length", "warning", "b.dev/x"),
+            ("og-image-missing", "info", "b.dev/"),
+        ],
+    )
+
+    code, d, _ = changes(monkeypatch, capsys)
+    [site] = [s for s in d["sites"] if s["count"]]
+
+    assert code == 1 and d["worse"] is True
+    assert d["new_sites"] == ["b.dev"] and site["host"] == "b.dev"
+    assert [(f["code"], f["severity"]) for f in site["findings_appeared"]] == [
+        ("sitemap-missing", "error")
+    ]  # the warning and the note of a new site are not news
+    assert site["pages_added"] == [] and site["count"] == 1
+    assert d["counts"]["findings_appeared"] == 1 and d["counts"]["sites"] == 1
+
+    code, out, _ = run_cli(monkeypatch, capsys, "changes")
+    assert code == 1 and "sitemap-missing  b.dev/s.xml" in out
+    assert "sites new in the later snapshot, not compared: b.dev" in out
+
+
+def test_a_new_site_with_only_warnings_is_no_change(cfg, monkeypatch, capsys, tmp_path):
+    conf(cfg, tmp_path)
+    snapshots_with_a_new_site(tmp_path, [("title-length", "warning", "b.dev/x")])
+
+    code, d, _ = changes(monkeypatch, capsys)
+
+    assert code == 0 and d["worse"] is False and d["counts"]["total"] == 0
+    assert d["new_sites"] == ["b.dev"]
+
+
+def test_the_first_snapshot_ever_has_nothing_to_compare_whatever_it_finds(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    put_snapshot(
+        tmp_path,
+        T1,
+        {"a.dev": {"/": {}}},
+        findings={"a.dev": [("sitemap-missing", "error", "a.dev/s.xml")]},
+    )
+
+    code, d, _ = changes(monkeypatch, capsys)
+
+    assert code == 0 and d["from"] is None and d["worse"] is False
+
+
+def test_a_new_site_with_an_error_makes_sync_exit_1(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    conf(cfg, tmp_path)
+    w = World(monkeypatch)
+    assert sync_json(monkeypatch, capsys)[0] == 0
+
+    today(1)
+    w.hosts.append("b.dev")
+    w.bing_sites.append("b.dev")
+    w.paths["b.dev"] = ["/", "/gone"]
+    w.rebuild()
+    del w.table["https://b.dev/gone"]  # a sitemap URL that answers 404: an error
+
+    code, doc, _ = sync_json(monkeypatch, capsys)
+
+    assert doc["changes"]["new_sites"] == ["b.dev"]
+    assert code == 1 and doc["changes"]["worse"] is True
+    assert [
+        f["code"] for s in doc["changes"]["sites"] for f in s["findings_appeared"]
+    ] == ["page-status"]
