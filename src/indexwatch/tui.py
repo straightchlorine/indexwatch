@@ -28,19 +28,20 @@ HINTS = {
     "pages": "Enter open  Esc back  / filter  G B I U sort  o open  g Google  b Bing  r sync  ? help  q quit",
     "page": "Esc back  o open  g Google  b Bing  r sync  : view  ? help  q quit",
     "changes": "Enter open page  Esc back  / filter  : view  o open  g Google  b Bing  r sync  ? help  q quit",
-    "issues": "Enter open page  Esc back  / filter  : view  o open  g Google  b Bing  r sync  ? help  q quit",
+    "issues": "Enter open group or page  Esc back  / filter  : view  o open  g Google  b Bing  r sync  ? help  q quit",
 }
 HELP = """\
 Esc, ? or q closes this help. The arrow keys scroll it.
 
 Keys
   Enter     open the selected row      Esc   back (first clears a filter)
+            (issues: a group row opens or closes the group)
   /         filter the rows as you type
   :         command line: sites, changes, issues, q, quit
   G B I U   pages: sort by Google, Bing, impressions, URL; again reverses
   Home End  jump to the first or the last row
   o         open the page (or the site's home page) in the browser
-  g         open the page's Google Search Console link
+  g         open the Search Console link of the page, group or row
   b         open Bing Webmaster Tools
   r         start a sync in the background
   ?         this help                  q     quit
@@ -139,6 +140,7 @@ class IndexwatchApp(App):
             "kind": kind,
             "arg": arg,
             "filter": "",
+            "open": set(),  # the issues view: the ids of the open groups
             "sort": ("U", False),
             "cursor": None,
         }
@@ -269,6 +271,10 @@ class IndexwatchApp(App):
         row = self.rows.get(key) if key else self.selected_row()
         if row is None or self.top["kind"] == "page":
             return
+        if row.head:
+            self.top["open"] ^= {row.group}
+            self.fill()
+            return
         if row.target is None:
             if row.pinned:
                 return
@@ -381,8 +387,11 @@ class IndexwatchApp(App):
 
     def action_google(self):
         p = self.current_page()
-        if p and p["g_link"]:
-            self.browse(p["g_link"])
+        row = self.selected_row()
+        if row and row.link:
+            self.browse(row.link)
+        elif p and (link := tui_data.console_link(self.data, p)):
+            self.browse(link)
         else:
             self.say(
                 "no Google link is stored for this page" if p else "select a page first"

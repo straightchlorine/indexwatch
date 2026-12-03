@@ -50,6 +50,9 @@ class SiteRead:
     bad: list  # the urls that could not be fetched
     extras: dict  # what the pages leave for the per-host rules (audit.new_extras)
     listed: dict = field(default_factory=dict)  # url -> the first sitemap that lists it
+    alternates: dict = field(
+        default_factory=dict
+    )  # url -> [(language code, URL)] its <url> declares
 
 
 @dataclass
@@ -142,7 +145,8 @@ def carry(run, host, why):
 
 def read_site(run, host):
     base = run.base(host)
-    got = read_sitemaps(run, host, base)
+    alternates = {}
+    got = read_sitemaps(run, host, base, alternates)
     if got is None:
         return
     urls, listed = {}, {}
@@ -162,6 +166,7 @@ def read_site(run, host):
         [],
         audit.new_extras(),
         {u: listed[u] for u in urls},
+        alternates,
     )
     run.data[host] = {
         "pages": len(urls),
@@ -176,12 +181,12 @@ def read_site(run, host):
     }
 
 
-def read_sitemaps(run, host, base):
-    """[(sitemap, rows)] of the site; None when it is carried forward instead (its sitemaps could not be read,
-    or it lost all of them)."""
+def read_sitemaps(run, host, base, alternates):
+    """[(sitemap, rows)] of the site, and in `alternates` the hreflang pairs its <url> elements declare; None when
+    it is carried forward instead (its sitemaps could not be read, or it lost all of them)."""
     output.progress(f"{host}: reading the sitemaps")
     n0, failed = len(output.FAILS), []
-    got = web.site_sitemaps(base, failed)
+    got = web.site_sitemaps(base, failed, alternates)
     if failed or len(output.FAILS) > n0:
         why = "; ".join(output.redact(x) for x in output.FAILS[n0:][:2]) or (
             f"sitemap {urltools.bare(failed[0])} not read"
@@ -207,7 +212,7 @@ def audit_pages(run, host, read):
     for n, u in enumerate(read.urls, 1):
         if n % BATCH == 1:
             output.progress(f"{host}: auditing pages {n}/{len(read.urls)}")
-        if got_page := audit.audit_page(u):
+        if got_page := audit.audit_page(u, read.alternates.get(u, ())):
             facts, read.page_findings[u], p = got_page
             store.update_page(
                 run.conn, run.snap, u, a_checked=str(config.TODAY), **facts

@@ -415,3 +415,52 @@ def test_a_count_below_its_minimum_is_a_usage_error(monkeypatch, capsys, argv, t
 )
 def test_the_commands_of_the_old_script_are_named_as_they_are_now(stored, current):
     assert store.current_action(stored) == current
+
+
+# ---------------------------------------------------------------- import, issues --all, and the docs
+def test_the_epilog_has_import_import_refresh_and_issues_all():
+    lines = {x.strip().split("  ")[0]: x for x in cli.EPILOG.splitlines() if x.strip()}
+    for command in (
+        "indexwatch import",
+        "indexwatch import --refresh",
+        "indexwatch issues --all",
+    ):
+        assert command in lines, command
+    assert "Indexing > Pages" in lines["indexwatch import"]
+    assert "fixed" in lines["indexwatch import --refresh"]
+    assert "every finding" in lines["indexwatch issues --all"]
+    assert (
+        "import --refresh with URLs that still have the reported problem" in cli.EPILOG
+    )
+    assert "NO_COLOR=1" in cli.EPILOG
+
+
+def test_import_and_issues_take_the_flags_the_texts_name(monkeypatch, capsys):
+    top, parsers = cli.build_parser()
+    imp, issues = parsers["indexwatch import"], parsers["indexwatch issues"]
+    flags = lambda p: {o for a in p._actions for o in a.option_strings}  # noqa: E731
+    assert {"--refresh", "--property"} <= flags(imp)
+    assert {"--all", "--site"} <= flags(issues)
+    assert not {"--refresh", "--property", "--all"} & flags(parsers["indexwatch status"])
+    code, out, _ = run_cli(monkeypatch, capsys, "issues", "--help")
+    assert code == 0 and "--all" in out and "root cause" in out
+    assert "max_age_days" in run_cli(monkeypatch, capsys, "import", "--help")[1]
+
+
+DOCS = pathlib.Path(__file__).parent.parent
+
+
+@pytest.mark.parametrize("name", ["README.md"])
+def test_the_docs_name_only_commands_and_flags_the_parser_has(name):
+    """The commands in code spans, indented blocks and fenced blocks of the README are real."""
+    top, _ = cli.build_parser()
+    text = (DOCS / name).read_text(encoding="utf-8")
+    fenced = re.findall(r"^```[a-z]*\n(.*?)^```", text, flags=re.M | re.S)
+    code = (
+        re.findall(r"`([^`\n]+)`", text)
+        + [x.strip() for x in text.splitlines() if x.startswith("    ")]
+        + [x.strip() for block in fenced for x in block.splitlines()]
+    )
+    assert any(x.startswith("indexwatch import") for x in code)
+    problems = [p for x in code for p in command_problems(x, top)]
+    assert not problems, problems

@@ -291,7 +291,8 @@ def add_snapshot_commands(sub, add):
         "Takes the overview (Indexing > Pages > Export) or the drill-down of one reason: a ZIP, a folder of CSV files "
         "or a CSV file. Without PATH, the newest exports in the folders of import_dirs "
         "(default ~/Downloads and the config folder) are read. The same export again changes nothing. "
-        "With --refresh the URLs of the drill-downs are inspected again within the daily budget, to show how many are fixed.",
+        "With --refresh the URLs of the drill-downs are inspected again within the daily budget, to show how many are fixed: "
+        "a URL that is still bad is asked again once its last inspection is older than max_age_days, one seen as fixed is not.",
     )
     s.add_argument(
         "path",
@@ -302,7 +303,8 @@ def add_snapshot_commands(sub, add):
     s.add_argument(
         "--refresh",
         action="store_true",
-        help="also inspect the URLs of the imported drill-downs again (needs Google; uses the daily budget)",
+        help="also inspect the URLs of the imported drill-downs again, never inspected first, then the oldest "
+        "(needs Google; uses the daily budget)",
     )
     s.add_argument(
         "--property",

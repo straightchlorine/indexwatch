@@ -772,8 +772,11 @@ def entries(*pairs):
 class Svc:
     """A fake Search Console service: sites, sitemaps and a record of the calls."""
 
-    def __init__(self, ent, maps=None):
+    def __init__(self, ent, maps=None, pages=None):
         self.ent, self.maps, self.calls = ent, maps or {}, []
+        self.pages = (
+            pages or {}
+        )  # property -> {url: impressions} of its Search Analytics rows
 
     def req(self, name, fn):
         self.calls.append(name)
@@ -783,6 +786,16 @@ class Svc:
         return types.SimpleNamespace(
             list=lambda: self.req("sites", lambda: {"siteEntry": self.ent})
         )
+
+    def searchanalytics(self):
+        def query(siteUrl, body):
+            rows = [
+                {"keys": [u], "clicks": 0, "impressions": n, "position": 1.0}
+                for u, n in self.pages.get(siteUrl, {}).items()
+            ]
+            return self.req(f"query {siteUrl}", lambda: {"rows": rows})
+
+        return types.SimpleNamespace(query=query)
 
     def sitemaps(self):
         return types.SimpleNamespace(

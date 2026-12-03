@@ -484,6 +484,7 @@ def status_doc(conn, snap, newer):
         "sites": rows,
         "total": status_row("total", pages, [x for h in sites for x in finds[h]]),
         "general_findings": len(finds[""]),
+        "search_console": overview_totals(conn),
         "google_not_indexed": [
             {"url": p["url"], "state": p["g_state"]}
             for p in pages
@@ -595,6 +596,25 @@ def show_status_footer(d):
         output.out.print(
             f"[muted]{d['general_findings']} more findings belong to no site: indexwatch issues[/]"
         )
+    for r in d["search_console"]:
+        numbers = [
+            f"{r[k]} {k.replace('_', ' ')}"
+            for k in ("not_indexed", "indexed")
+            if r[k] is not None
+        ]
+        output.out.print(
+            "[muted]Search Console report"
+            + (
+                f" of {escape(output.printable(r['property']))}"
+                if len(d["search_console"]) > 1
+                else ""
+            )
+            + f" (exported {r['exported']}"
+            + (f", data to {r['through']}" if r["through"] else "")
+            + ")"
+            + (f": {', '.join(numbers)}" if numbers else "")
+            + ": indexwatch issues[/]"
+        )
     for title, rows, key in (
         ("not indexed in Google", d["google_not_indexed"], "state"),
         ("unknown to Bing", d["bing_unknown"], None),
@@ -620,6 +640,195 @@ def cmd_status(a):
     return output.finish(a, d, show_status)
 
 
+def latest_rows(conn, prop):
+    """The reason rows of the newest overview of the property, [] when it has none."""
+    found = store.reports(conn, prop, "overview")
+    return store.report_rows(conn, found[0]["id"]) if found else []
+
+
+def answered_since(conn, report):
+    """{url: (state, outcome)} for the URLs of a drill-down that were inspected since its import and whose answer
+    is stored. The state is the coverage state of the answer; the outcome is "fixed" (indexed now), "still" (the
+    reason of the report) or "changed" (another state). Only the newest inspection of a URL counts."""
+    known = {k["url"]: k["checked"] for k in store.known_urls(conn, report["property"])}
+    since = report["imported"][:10]
+    seen = {
+        u["url"]: known[u["url"]]
+        for u in store.report_urls(conn, report["id"])
+        if (known.get(u["url"]) or "") >= since
+    }
+    got = {}
+    for url, answer in store.answers(conn, list(seen.items())).items():
+        idx = answer.get("indexStatusResult") or {}
+        state = engines.state_label(idx.get("coverageState"))
+        got[url] = (
+            state,
+            "fixed"
+            if idx.get("verdict") == "PASS" or state in engines.INDEXED
+            else "still"
+            if state == report["reason"]
+            else "changed",
+        )
+    return got
+
+
+def since_import(conn, report, rows):
+    """{property, reason, urls, inspected, fixed, changed, still, left, validation} of a drill-down: how its URLs
+    answered since its import. Fixed is indexed now, still is the same reason, changed is another state; left
+    are the URLs not inspected since the import."""
+    got = answered_since(conn, report)
+    urls = len(store.report_urls(conn, report["id"]))
+    return {
+        "property": report["property"],
+        "reason": report["reason"],
+        "urls": urls,
+        "inspected": len(got),
+        **{
+            k: sum(o == k for _, o in got.values())
+            for k in ("fixed", "changed", "still")
+        },
+        "left": urls - len(got),
+        "validation": rows[0]["validation"] if rows else None,
+    }
+
+
+def chart_lines(chart):
+    """What a chart last says, a line for each column after the date that has a value: {name, value, day (the
+    newest with a value), earlier (the value 28 days before that day, None when the chart has none)}."""
+    lines = []
+    for i, name in enumerate(chart["columns"][1:], 1):
+        have = [r for r in chart["rows"] if len(r) > i and r[i] is not None]
+        if not have:
+            continue
+        day = max(r[0] for r in have)
+        try:
+            back = (
+                datetime.date.fromisoformat(day) - datetime.timedelta(days=28)
+            ).isoformat()
+        except ValueError:
+            back = None
+        lines.append(
+            {
+                "name": name,
+                "value": next(r[i] for r in have if r[0] == day),
+                "day": day,
+                "earlier": next((r[i] for r in have if r[0] == back), None),
+            }
+        )
+    return lines
+
+
+def overview_totals(conn):
+    """For each property with an overview: {property, exported, through, not_indexed, indexed}, the numbers the
+    chart ends with (None when it has none)."""
+    newest = {}
+    for r in store.reports(conn, kind="overview"):
+        newest.setdefault(r["property"], r)
+    return [
+        {
+            "property": prop,
+            "exported": r["exported"],
+            "through": r["through"],
+            **{
+                k: next(
+                    (
+                        c["value"]
+                        for c in chart_lines(r["chart"])
+                        if c["name"].lower() == name
+                    ),
+                    None,
+                )
+                for k, name in (("not_indexed", "not indexed"), ("indexed", "indexed"))
+            },
+        }
+        for prop, r in newest.items()
+    ]
+
+
+def report_groups(conn, props=None, members=False):
+    """The Search Console reports as groups of kind "report": one for each reason of the newest overview of a
+    property (and of a drill-down no overview has), with its validation, its pages, `critical` and the change
+    since the previous overview; with a drill-down of the reason its `refresh` counts (since_import and the
+    URLs of the drill-down before), the first three URLs as examples, all of them with members=True, each with
+    what Google answered since the import. `props` limits the properties. The caller sets the ids."""
+    found = [r for r in store.reports(conn) if props is None or r["property"] in props]
+    rows = {r["id"]: store.report_rows(conn, r["id"]) for r in found}
+    groups = []
+    for prop in dict.fromkeys(r["property"] for r in found):
+        mine = [r for r in found if r["property"] == prop]
+        overviews = [r for r in mine if r["kind"] == "overview"]
+        drills = {}
+        for r in mine:
+            if r["kind"] == "drilldown":
+                drills.setdefault(r["reason"], []).append(r)
+        chains = (
+            {x["reason"]: overviews for x in rows[overviews[0]["id"]]}
+            if overviews
+            else {}
+        )
+        chains.update({k: v for k, v in drills.items() if k not in chains})
+        for reason, chain in chains.items():
+            row = next(x for x in rows[chain[0]["id"]] if x["reason"] == reason)
+            prior = chain[1] if len(chain) > 1 else None
+            past = (
+                None
+                if prior is None
+                else next(
+                    (x["pages"] for x in rows[prior["id"]] if x["reason"] == reason), 0
+                )
+            )
+            pages = row["pages"] or 0
+            examples, refresh = [], None
+            if reason in drills:
+                top, *older = drills[reason]
+                got = answered_since(conn, top)
+                examples = [
+                    {
+                        "where": u["url"],
+                        "detail": f"{got[u['url']][1]}: {got[u['url']][0]}"
+                        if u["url"] in got
+                        else "not inspected since the import",
+                        "link": None,
+                    }
+                    for u in store.report_urls(conn, top["id"])
+                ]
+                refresh = {
+                    k: v
+                    for k, v in since_import(conn, top, rows[top["id"]]).items()
+                    if k not in ("property", "reason", "validation")
+                } | {
+                    "previous": len(store.report_urls(conn, older[0]["id"]))
+                    if older
+                    else None
+                }
+            groups.append(
+                {
+                    "kind": "report",
+                    "site": prop,
+                    "property": prop,
+                    "code": "search-console-report",
+                    "severity": "error" if row["critical"] else "warning",
+                    "source": row["source"] or "Google",
+                    "reason": reason,
+                    "pattern": "",
+                    "count": pages,
+                    "previous": past,
+                    "change": None if past is None else pages - past,
+                    "since": prior and {"import": prior["imported"][:10]},
+                    "examples": examples[:3],
+                    "action": engines.GOOGLE_STATES.get(reason, ("",) * 5)[4],
+                    "link": engines.REPORT_URL.format(urllib.parse.quote(prop, safe="")),
+                    "under": None,
+                    "absorbs": 0,
+                    "validation": row["validation"],
+                    "critical": bool(row["critical"]),
+                    "refresh": refresh,
+                    **({"members": examples} if members else {}),
+                }
+            )
+    return sorted(groups, key=lambda g: (g["property"], not g["critical"], -g["count"]))
+
+
 def issue_findings(conn, snap, sites, host):
     """The findings stored with a snapshot (of one host, or all), and one for each engine it was not connected to."""
     names = {
@@ -629,6 +838,37 @@ def issue_findings(conn, snap, sites, host):
         for n in s.get("not_connected", [])
     }
     return store.get_findings(conn, snap, host) + not_connected_findings(names)
+
+
+def issues_doc(conn, snap, old, sites, host=None, members=False):
+    """The findings document of a snapshot, as `issues` shows it: the findings of the snapshot (of one host, or
+    all), their groups with the trend against `old` (the snapshot before, or None), the Google property and
+    Search Console link of each Google group, and the Search Console report groups of the properties
+    (those of the host) after them. members=True adds every member to each group."""
+    findings = issue_findings(conn, snap["id"], sites, host)
+    before = (
+        issue_findings(conn, old["id"], store.sites(conn, old["id"]), host)
+        if old
+        else None
+    )
+    doc = output.findings_doc(findings, before, members)
+    for g in doc["groups"]:
+        if g["source"] == "Google" and (
+            prop := (sites.get(g["site"]) or {}).get("google", {}).get("property")
+        ):
+            g["property"] = prop
+            g["link"] = engines.REPORT_URL.format(urllib.parse.quote(prop, safe=""))
+        g["since"] = old and {"snapshot": old["id"]}
+    reports = report_groups(conn, site_properties(sites, host), members)
+    doc["groups"] += [
+        {"id": f"g{n}", **g} for n, g in enumerate(reports, len(doc["groups"]) + 1)
+    ]
+    return doc
+
+
+def site_properties(sites, host):
+    """The Search Console properties of the host, as a set ({None} for a host with none), or None for all hosts."""
+    return {(sites[host].get("google") or {}).get("property")} if host else None
 
 
 def cmd_issues(a):
@@ -642,43 +882,42 @@ def cmd_issues(a):
             output.die(
                 f"{host} is not in snapshot {snap['id']} (sites: {', '.join(sites) or 'none'})"
             )
-        findings = issue_findings(conn, snap["id"], sites, host) if snap else []
-        before = (
-            issue_findings(conn, old["id"], store.sites(conn, old["id"]), host)
-            if old
-            else None
+        doc = (
+            issues_doc(conn, snap, old, sites, host, not getattr(a, "json", False))
+            if snap
+            else output.findings_doc([])
         )
-        imports = [
-            {
-                k: r[k]
-                for k in (
-                    "id",
-                    "property",
-                    "kind",
-                    "reason",
-                    "file",
-                    "exported",
-                    "through",
-                    "imported",
-                )
-            }
+        props = site_properties(sites, host)
+        reports = [
+            r
             for r in (store.reports(conn) if snap else [])
+            if props is None or r["property"] in props
         ]
     finally:
         conn.close()
-    doc = output.findings_doc(findings, before, members=not getattr(a, "json", False))
-    for g in doc["groups"]:
-        if g["source"] == "Google" and (
-            prop := (sites.get(g["site"]) or {}).get("google", {}).get("property")
-        ):
-            g["property"] = prop
-            g["link"] = engines.REPORT_URL.format(urllib.parse.quote(prop, safe=""))
-        g["since"] = old and {"snapshot": old["id"]}
     d = {
         "snapshot": snap and {k: snap[k] for k in ("id", "started", "finished")},
         "compared_with": old and old["id"],
         **doc,
-        "imports": imports,
+        "imports": [
+            {
+                **{
+                    k: r[k]
+                    for k in (
+                        "id",
+                        "property",
+                        "kind",
+                        "reason",
+                        "file",
+                        "exported",
+                        "through",
+                        "imported",
+                    )
+                },
+                "chart": chart_lines(r["chart"]),
+            }
+            for r in reports
+        ],
     }
     return output.finish(
         a, d, lambda d: show_issues(d, a.all), 1 if d["counts"]["error"] else 0
@@ -686,7 +925,7 @@ def cmd_issues(a):
 
 
 def show_issues(d, all=False):
-    """The text of `issues`: the snapshot, the groups and the count."""
+    """The text of `issues`: the snapshot, the groups, the count and the Search Console reports."""
     if d["snapshot"] is None:
         output.out.print(NO_SNAPSHOT)
         return
@@ -694,3 +933,56 @@ def show_issues(d, all=False):
         f"[muted]findings of snapshot {d['snapshot']['id']}, finished {store.minute(d['snapshot']['finished'])} UTC[/]"
     )
     output.show_findings(d, all)
+    show_reports(d, all)
+
+
+def show_reports(d, all=False):
+    """For each property with a report: where it comes from, a table of its reasons (validation, pages, the
+    change since the previous overview, how the URLs of a drill-down answered since its import), the lines of its
+    chart, and with all the URLs of each drill-down."""
+    groups = [g for g in d["groups"] if g["kind"] == "report"]
+    for prop in dict.fromkeys(g["property"] for g in groups):
+        mine = [i for i in d["imports"] if i["property"] == prop]
+        top = next((i for i in mine if i["kind"] == "overview"), mine[0])
+        output.out.print(
+            f"\n[strong]Search Console report of {escape(output.printable(prop))}[/] "
+            f"[muted](exported {top['exported']}"
+            + (f", data to {top['through']}" if top["through"] else "")
+            + ")[/]"
+        )
+        t = output.table(
+            "reason",
+            "source",
+            "validation",
+            "pages",
+            "change",
+            "inspected since import",
+            right=("pages", "change"),
+        )
+        for g in (g for g in groups if g["property"] == prop):
+            r, c = g["refresh"], g["change"]
+            t.add_row(
+                escape(output.printable(g["reason"])),
+                escape(output.printable(g["source"])),
+                escape(output.printable(g["validation"] or "-")),
+                str(g["count"]),
+                "-" if c is None else "new" if g["previous"] == 0 else f"{c:+d}",
+                "-"
+                if r is None
+                else f"{r['inspected']} of {r['urls']}: [good]{r['fixed']} fixed[/], "
+                f"{r['changed']} changed, [bad]{r['still']} still[/]",
+            )
+        output.out.print(t)
+        for c in top["chart"]:
+            output.out.print(
+                f"[muted]{escape(output.printable(c['name']))}: {c['value']} on {c['day']}"
+                + ("" if c["earlier"] is None else f" (28 days before: {c['earlier']})")
+                + "[/]"
+            )
+        for g in groups if all else []:
+            if g["property"] == prop and g.get("members"):
+                output.out.print(f"\n{escape(output.printable(g['reason']))}:")
+                for m in g["members"]:
+                    output.out.print(
+                        f"  {escape(output.printable(m['where']))}  [muted]{escape(output.printable(m['detail']))}[/]"
+                    )

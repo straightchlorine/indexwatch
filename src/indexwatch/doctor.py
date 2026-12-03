@@ -180,6 +180,37 @@ def check_sites(doc):
     ]
 
 
+def check_untracked(doc):
+    """The hosts that have Google impressions in the last 28 days and are not tracked: doc["untracked"] =
+    [{host, property, urls}], the URLs counted as Google wrote them, as sync counts them. Every verified property
+    is read; a property that cannot be read is named in doc["untracked_problems"], and a network failure counts as
+    one failure of the run."""
+    doc["untracked"], doc["untracked_problems"] = [], []
+    if doc["google"]["state"] != "ok":
+        return
+    config.TODAY = config.today()
+    tracked = {s["host"] for s in doc["sites"] if s["tracked"]}
+    for p in doc["google"]["properties"]:
+        if p["level"] == "unverified":
+            continue
+        seen, hosts = {}, {}
+        try:
+            google_api.google_page_traffic(28, p["site"], seen=seen)
+        except Exception as e:
+            if web.transient(e):
+                output.FAILS.append(f"Google searchanalytics.query: {output.msg(e)}")
+            doc["untracked_problems"].append(f"{p['site']}: {output.msg(e, 100)}")
+            continue
+        for url in seen:
+            host = urllib.parse.urlsplit(url).netloc.lower()
+            if host not in tracked:
+                hosts[host] = hosts.get(host, 0) + 1
+        doc["untracked"] += [
+            {"host": h, "property": p["site"], "urls": n}
+            for h, n in sorted(hosts.items())
+        ]
+
+
 def who(g):
     """What the Google credentials in use are, for a sentence that names the account to add."""
     return (
@@ -212,6 +243,8 @@ def next_step(doc):
             return f"add {s['host']} in Bing Webmaster Tools ({config.BING_URL})"
         if g["state"] == "ok" and s["property"] is None:
             return f"add {s['host']} as a property in Search Console, with {g['email'] or who(g)} as a user"
+    for u in doc["untracked"]:
+        return f'track {u["host"]}, which has Google impressions: add [sites."{u["host"]}"] to the config'
     for s in sites:
         if not s["sitemap"]:
             return f"publish a sitemap for {s['host']} and list it in its robots.txt"
@@ -236,6 +269,7 @@ def show_doctor(doc):
     show_bing(doc["bing"])
     show_google(doc["google"])
     show_sites(doc)
+    show_untracked(doc)
     output.out.print(f"\nnext: {escape(doc['next'])}")
 
 
@@ -358,6 +392,19 @@ def show_sites(doc):
         output.out.print(f"  {escape(s['host'])}  " + "  ".join(escape(x) for x in bits))
 
 
+def show_untracked(doc):
+    for u in doc["untracked"]:
+        n = u["urls"]
+        line(
+            "missing",
+            "google",
+            f"{u['host']} has {n} URL{'s' if n != 1 else ''} with Google impressions in the last 28 days; "
+            f'to track it add [sites."{u["host"]}"] to the config',
+        )
+    for text in doc["untracked_problems"]:
+        line("problem", "google", f"search data not read: {text}")
+
+
 def cmd_doctor(a):
     doc = {
         "config": {
@@ -382,6 +429,7 @@ def cmd_doctor(a):
             else:
                 doc[name].update(state="network" if net else "problem", problem=text)
     check_sites(doc)
+    check_untracked(doc)
     doc["next"] = next_step(doc)
     bad = (
         doc["bing"]["state"] == "rejected"

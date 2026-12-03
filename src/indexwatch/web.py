@@ -202,10 +202,12 @@ def sitemap_loc_ok(loc):
     )
 
 
-def parse_sitemap(xml, tag="url", skipped=None):
+def parse_sitemap(xml, tag="url", skipped=None, alternates=None):
     """[(loc, lastmod)] of the <url> (or, with tag="sitemap", the <sitemap>) elements of sitemap XML; lastmod may be empty.
     Elements are matched by local name, so a namespace prefix does not matter. A loc that fails sitemap_loc_ok is left out and
-    appended to `skipped`. Raises ValueError for text that is not XML, or that declares a DOCTYPE or an entity."""
+    appended to `skipped`. `alternates`, when given, gets {loc: [(language code, URL)]} from the <xhtml:link
+    rel="alternate" hreflang href> children of each <url>. Raises ValueError for text that is not XML, or that declares a
+    DOCTYPE or an entity."""
     xml = xml.lstrip("\ufeff").strip()
     if not xml:
         return []
@@ -221,12 +223,29 @@ def parse_sitemap(xml, tag="url", skipped=None):
     for el in root.iter():
         if not isinstance(el.tag, str) or el.tag.rsplit("}", 1)[-1] != tag:
             continue
-        child = {}
+        child, links = {}, []
         for c in el:  # the first loc and lastmod among the direct children
-            child.setdefault(str(c.tag).rsplit("}", 1)[-1], (c.text or "").strip())
+            name = str(c.tag).rsplit("}", 1)[-1]
+            child.setdefault(name, (c.text or "").strip())
+            if (
+                name == "link"
+                and "alternate" in (c.get("rel") or "").lower().split()
+                and c.get("hreflang")
+                and urltools.is_url((c.get("href") or "").strip())
+            ):
+                link = (
+                    output.printable(c.get("hreflang")).strip(),
+                    output.printable(c.get("href").strip()),
+                )
+                if link not in links:
+                    links.append(link)
         loc = child.get("loc", "")
         if sitemap_loc_ok(loc):
             rows.append((loc, child.get("lastmod", "")))
+            if alternates is not None and links:
+                alternates.setdefault(loc, []).extend(
+                    x for x in links if x not in alternates.get(loc, [])
+                )
         elif skipped is not None:
             skipped.append(loc)
     return rows
@@ -244,11 +263,12 @@ def sitemap_fail(sm, st, why=None, failed=None):
         failed.append(sm)
 
 
-def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None):
+def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternates=None):
     """[(loc, lastmod)] of a sitemap. The one place that reads sitemaps: follows a sitemap index (SITEMAP_DEPTH levels,
     SITEMAP_CHILDREN children in all, each sitemap once), reads gzip, drops locs that are no clean http(s) address. A sitemap
     that fails, is cut at SITEMAP_MAX, has no URL and no child, or has locs dropped is recorded in FAILS and appended to
-    `failed`. optional = a guessed /sitemap.xml: 404, 410 or an answer that is no sitemap (a page) returns None, no record."""
+    `failed`. optional = a guessed /sitemap.xml: 404, 410 or an answer that is no sitemap (a page) returns None, no record.
+    `alternates`, when given, gets the hreflang pairs the <url> elements declare (see parse_sitemap)."""
     seen = set() if _seen is None else _seen
     st, _, _, text = fetch_full(sm, limit=SITEMAP_MAX, whole=True)
     if optional and (st in (404, 410) or st == 200 and not SITEMAP_ROOT.search(text)):
@@ -258,7 +278,7 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None):
         return []
     skipped = []
     try:
-        rows = parse_sitemap(text, "url", skipped)
+        rows = parse_sitemap(text, "url", skipped, alternates)
         kids = [] if rows else parse_sitemap(text, "sitemap", skipped)
     except ValueError as e:
         sitemap_fail(sm, st, str(e), failed)
@@ -292,7 +312,7 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None):
             cut += 1
             continue
         seen.add(k)
-        rows += sitemap_urls(k, failed, False, path, seen) or []
+        rows += sitemap_urls(k, failed, False, path, seen, alternates) or []
     # not read: the run is incomplete, and so is whatever is compared with these URLs
     if cut > 0:
         sitemap_fail(
@@ -304,12 +324,15 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None):
     return rows
 
 
-def site_sitemaps(site, failed=None):
-    """[(sitemap url, rows)] for the sitemaps a site declares, else its /sitemap.xml; rows is None when the site has no sitemap at all."""
+def site_sitemaps(site, failed=None, alternates=None):
+    """[(sitemap url, rows)] for the sitemaps a site declares, else its /sitemap.xml; rows is None when the site has no sitemap at all.
+    `alternates` gets the hreflang pairs of the <url> elements, as for sitemap_urls."""
     declared = sitemaps_of(site)
     got = []
     for sm in declared or [urltools.origin(site) + "/sitemap.xml"]:
-        kw = {} if failed is None else {"failed": failed}
+        kw = {"alternates": alternates}
+        if failed is not None:
+            kw["failed"] = failed
         if not declared:
             kw["optional"] = True
         got.append((sm, sitemap_urls(sm, **kw)))

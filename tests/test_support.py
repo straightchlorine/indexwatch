@@ -177,3 +177,13 @@ def test_the_tests_import_only_whole_modules_too():
             if name.startswith("!"):
                 problems.append(f"{path.name}:{line}: {name}")
     assert not problems, problems
+
+
+def test_gitignore_keeps_search_console_exports_out_and_the_test_fixtures_in():
+    lines = (Path(__file__).parent.parent / ".gitignore").read_text().splitlines()
+    for pattern in ("*-Coverage-*.zip", "*-Coverage-Drilldown-*.zip"):
+        assert pattern in lines
+    # the fixtures are JSON and CSV files, which `*.json` and `*.csv` would hide: the exception comes after them
+    assert lines.index("!tests/fixtures/**") > max(
+        lines.index("*.json"), lines.index("*.csv")
+    )

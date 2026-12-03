@@ -1089,12 +1089,23 @@ def twin_of(url, page, site):
 
 
 def hreflang_of(page):
-    """The stored hreflang of a page row as {lang, links}, or None when the page was not audited."""
+    """The stored hreflang of a page row as {lang, links, sitemap?}, or None when the page was not audited. links
+    are the pairs in the page head and the Link header, sitemap those its <url> in a sitemap declares."""
     return json.loads(page["hreflang"]) if page.get("hreflang") else None
 
 
+def declared_to(h, url):
+    """How the stored hreflang `h` of a page declares the page at `url`: "page" (its head or Link header),
+    "sitemap", or None. The page head wins when both do."""
+    for where, links in (("page", h["links"]), ("sitemap", h.get("sitemap", []))):
+        if any(urltools.same_page(u, url) for _, u in links):
+            return where
+    return None
+
+
 def rule_twin_no_hreflang(url, idx, page, site):
-    """R6: the same page in another language is indexed; are the two linked with hreflang?"""
+    """R6: the same page in another language is indexed; are the two linked with hreflang? Google reads the pair
+    from the page head, the Link header or the sitemap alike, so each counts."""
     if not page or state_of(idx) not in TWIN_STATES:
         return None
     found = twin_of(url, page, site)
@@ -1106,10 +1117,14 @@ def rule_twin_no_hreflang(url, idx, page, site):
     head = f"the {lang} version {path} is indexed"
     if mine is None or theirs is None:
         return head, None, None
-    ab = any(urltools.same_page(u, twin["url"]) for _, u in mine["links"])
-    ba = any(urltools.same_page(u, url) for _, u in theirs["links"])
+    ab, ba = declared_to(mine, twin["url"]), declared_to(theirs, url)
     if ab and ba:
-        return f"{head}; the hreflang links are in place", None, None
+        how = (
+            "the hreflang links are in place"
+            if ab == ba == "page"
+            else "the pair is declared in the sitemap"
+        )
+        return f"{head}; {how}", None, None
     how = (
         "and there is no hreflang link between the two"
         if not (ab or ba)
@@ -1118,7 +1133,8 @@ def rule_twin_no_hreflang(url, idx, page, site):
     return (
         f"{head}, {how}",
         "links",
-        'add <link rel="alternate" hreflang> links between the language versions, and link each version from the other',
+        'declare the pair in the page head (<link rel="alternate" hreflang>) or in the sitemap '
+        "(<xhtml:link>), in both versions",
     )
 
 

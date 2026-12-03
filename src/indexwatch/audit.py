@@ -538,12 +538,38 @@ def rule_markup(w, p):
     return f
 
 
-def audit_page(u):
-    """Fetch one page and apply the rules that need that page alone. Returns (facts, findings, p), or None when the
+LINK_VALUE = re.compile(r"<([^>]*)>([^<]*)")
+LINK_PARAM = re.compile(r'([A-Za-z*]+)\s*=\s*(?:"([^"]*)"|([^\s;,"]+))')
+
+
+def header_alternates(url, value):
+    """[(language code, absolute URL)] of the rel="alternate" links with an hreflang in an HTTP Link header."""
+    found = []
+    for target, params in LINK_VALUE.findall(value or ""):
+        attrs = {k.lower(): a or b for k, a, b in LINK_PARAM.findall(params)}
+        href = urllib.parse.urljoin(url, target.strip())
+        link = (
+            output.printable(attrs.get("hreflang", "")).strip(),
+            output.printable(href),
+        )
+        if (
+            "alternate" in attrs.get("rel", "").lower().split()
+            and link[0]
+            and urltools.is_url(href)
+            and link not in found
+        ):
+            found.append(link)
+    return found
+
+
+def audit_page(u, sitemap_links=()):
+    """Fetch one page and apply the rules that need that page alone. `sitemap_links` are the hreflang pairs
+    [(language code, URL)] its <url> in a sitemap declares. Returns (facts, findings, p), or None when the
     fetch was incomplete (timeout, 429, 5xx: already in FAILS). facts is what the history stores: status, title,
     description, canonical (absolute), h1 and words, None where the page has no such thing. p is the parsed
     PageFacts of an HTML page that answered 200, else None. For such a page the facts also have html_hash (a hash of
-    the raw HTML, to tell pages that serve the same HTML) and hreflang (JSON: its lang and its hreflang links)."""
+    the raw HTML, to tell pages that serve the same HTML) and hreflang (JSON: its lang, its hreflang links in the head
+    and the Link header, and, when there are any, its `sitemap` pairs)."""
     code, final, hd, text = web.fetch_full(u)
     p, w = PageFacts(u), urltools.bare(u)
     if code == 0 or code == 429 or code >= 500:  # incomplete fetch: already in FAILS
@@ -576,7 +602,17 @@ def audit_page(u):
         hreflang=json.dumps(
             {
                 "lang": (output.printable(p.lang) or "").strip() or None,
-                "links": p.hreflang,
+                "links": p.hreflang
+                + [
+                    x
+                    for x in header_alternates(u, hd.get("link"))
+                    if x not in p.hreflang
+                ],
+                **(
+                    {"sitemap": [list(x) for x in sitemap_links]}
+                    if sitemap_links
+                    else {}
+                ),
             }
         ),
     )

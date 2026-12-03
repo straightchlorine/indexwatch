@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made up, shaped like the sitemap that a mkdocs-material overrides/sitemap.xml writes: every <url> lists
+     all its language versions, itself included, and x-default. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://blog.example.dev/02-eda/</loc>
+    <lastmod>2026-11-13</lastmod>
+    <xhtml:link rel="alternate" hreflang="pl" href="https://blog.example.dev/02-eda/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://blog.example.dev/en/02-eda/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://blog.example.dev/02-eda/"/>
+  </url>
+  <url>
+    <loc>https://blog.example.dev/en/02-eda/</loc>
+    <lastmod>2026-11-13</lastmod>
+    <xhtml:link rel="alternate" hreflang="pl" href="https://blog.example.dev/02-eda/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://blog.example.dev/en/02-eda/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://blog.example.dev/02-eda/"/>
+  </url>
+  <url>
+    <xhtml:link rel="alternate" hreflang="pl" href="https://blog.example.dev/about/"/>
+    <loc>https://blog.example.dev/about/</loc>
+    <xhtml:link rel="stylesheet" hreflang="en" href="https://blog.example.dev/x.css"/>
+    <xhtml:link rel="alternate" href="https://blog.example.dev/no-language/"/>
+    <xhtml:link rel="alternate" hreflang="de" href="mailto:x@example.dev"/>
+    <xhtml:link rel="alternate" hreflang="pl" href="https://blog.example.dev/about/"/>
+  </url>
+</urlset>

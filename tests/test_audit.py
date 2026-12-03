@@ -792,3 +792,67 @@ def test_check_reports_a_shell_with_its_members_marked(bare_env, monkeypatch, ca
         x.get("under", "").startswith("app-shell wiki.example.dev")
         for x in site["findings"]
     )
+
+
+# ---- hreflang in the Link header and in the sitemap
+def test_header_alternates_reads_rel_alternate_links_with_an_hreflang():
+    url = "https://blog.example.dev/en/02-eda/"
+    value = (
+        '<https://blog.example.dev/02-eda/>; rel="alternate"; hreflang="pl", '
+        "</en/02-eda/>; rel=alternate; hreflang=en, "
+        '<https://blog.example.dev/style.css>; rel="stylesheet", '
+        '<https://blog.example.dev/nolang/>; rel="alternate", '
+        '<https://blog.example.dev/02-eda/>; rel="alternate"; hreflang="pl", '
+        '<mailto:x@example.dev>; rel="alternate"; hreflang="de", '
+        '<https://blog.example.dev/x/>; rel="nofollow alternate"; hreflang="x-default"'
+    )
+    assert audit.header_alternates(url, value) == [
+        ("pl", "https://blog.example.dev/02-eda/"),
+        ("en", "https://blog.example.dev/en/02-eda/"),
+        ("x-default", "https://blog.example.dev/x/"),
+    ]
+    assert audit.header_alternates(url, None) == []
+    assert audit.header_alternates(url, "garbage") == []
+
+
+def test_the_link_header_adds_to_the_head_links_in_the_hreflang_json(monkeypatch):
+    url = "https://blog.example.dev/en/02-eda/"
+    text = fx("gsc/blog-hreflang.html")
+    head, _, _ = audit_html(monkeypatch, text, url)
+    both, _, _ = audit_html(
+        monkeypatch,
+        text,
+        url,
+        {
+            "link": '<https://blog.example.dev/02-eda/>; rel="alternate"; hreflang="pl", '
+            '<https://blog.example.dev/de/02-eda/>; rel="alternate"; hreflang="de"'
+        },
+    )
+    assert json.loads(both["hreflang"])["links"] == [
+        *json.loads(head["hreflang"])["links"],
+        [
+            "de",
+            "https://blog.example.dev/de/02-eda/",
+        ],  # the pl pair is in the head already
+    ]
+
+
+def test_the_sitemap_pairs_of_a_page_are_kept_in_its_hreflang_json_when_it_has_any(
+    monkeypatch,
+):
+    url = "https://blog.example.dev/en/02-eda/"
+    html = "<html lang=en><head><title>t</title></head><body><h1>h</h1></body></html>"
+    fake_net(monkeypatch, {url: (200, {"content-type": "text/html"}, html)})
+    config.CFG.setdefault("min_words", 0)
+    pairs = [("pl", "https://blog.example.dev/02-eda/"), ("en", url)]
+    with_pairs, _, _ = audit.audit_page(url, pairs)
+    assert json.loads(with_pairs["hreflang"]) == {
+        "lang": "en",
+        "links": [],
+        "sitemap": [list(x) for x in pairs],
+    }
+    plain, _, _ = audit.audit_page(url)
+    assert json.loads(plain["hreflang"]) == {
+        "lang": "en",
+        "links": [],
+    }  # no key without pairs

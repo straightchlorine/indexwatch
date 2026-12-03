@@ -10,7 +10,7 @@ import sys
 import webbrowser
 
 import pytest
-from helpers import run_cli
+from helpers import indexed, run_cli
 from rich.cells import cell_len
 from textual.widgets import DataTable
 
@@ -413,20 +413,39 @@ async def test_issues_view_and_enter(db):
     async with app.run_test(**kw) as pilot:
         await type_in(pilot, "colon", "issues")
         await press(pilot, "enter")
-        assert [r[:3] for r in rows(app)] == [
-            ["error", "google-not-indexed", "a.dev/a"],
-            ["warning", "title-length", "a.dev/install/"],
-            ["warning", "title-length", "a.dev/new"],
-            ["info", "lastmod-missing", "b.dev"],
+        assert rows(app) == [  # the groups, closed
+            ["+", "error", "a.dev", "Crawled - currently not indexed: /a", "1", "new"],
+            [
+                "+",
+                "warning",
+                "a.dev",
+                "title outside 50-60 characters: /install/",
+                "1",
+                "same",
+            ],
+            [
+                "+",
+                "warning",
+                "a.dev",
+                "title outside 50-60 characters: /new",
+                "1",
+                "new",
+            ],
+            ["+", "info", "b.dev", "no lastmod", "1", "new"],
         ]
-        assert "fix it" in shown(app, "#note")  # the full finding and the action
-        await press(pilot, "enter")
+        assert "fix it" in shown(app, "#note")  # the group's action
+        await press(pilot, "enter")  # open the first group
+        assert [r[0] for r in rows(app)] == ["-", "", "+", "+", "+"]
+        assert rows(app)[1][3] == "  /a  Crawled - currently not indexed"
+        await press(pilot, "down", "enter")
         assert shown(app, "#head").startswith("indexwatch  sites > issues > /a")
-        await press(
-            pilot, "escape", "down", "down", "down", "enter"
-        )  # a site, not a page
+        await press(pilot, "escape", "up", "enter")  # close the group again
+        assert [r[0] for r in rows(app)] == ["+"] * 4
+        await press(pilot, "down", "down", "down", "enter", "down", "enter")
+        assert "not a page of the latest snapshot" in shown(
+            app, "#msg"
+        )  # the site b.dev
         assert shown(app, "#head").startswith("indexwatch  sites > issues\n")
-        assert "not a page of the latest snapshot" in shown(app, "#msg")
 
 
 @pytest.mark.asyncio
@@ -1132,5 +1151,300 @@ async def test_the_sites_total_counts_the_findings_the_issues_view_lists(cfg, tm
         assert rows(app)[-1][4] == "0/1"
         await type_in(pilot, "colon", "issues")
         await press(pilot, "enter")
-        listed = [r[0] for r in rows(app)]
+        listed = [r[1] for r in rows(app)]
         assert listed.count("warning") == 1 and "info" in listed
+
+
+# ---------------------------------------------------------------- grouped issues
+@pytest.mark.asyncio
+async def test_a_filter_opens_every_group_and_clearing_it_closes_them_again(db):
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await type_in(pilot, "colon", "issues")
+        await press(pilot, "enter")
+        assert len(rows(app)) == 4 and app.top["open"] == set()
+        await type_filter(pilot, "/new")
+        assert [r[0] for r in rows(app)] == [
+            "-",
+            "",
+        ]  # the group and the member that has the text
+        assert rows(app)[0][3] == "title outside 50-60 characters: /new"
+        assert rows(app)[1][3] == "  /new  something"
+        await press(pilot, "escape")
+        assert len(rows(app)) == 4 and [r[0] for r in rows(app)] == ["+"] * 4
+        await type_filter(
+            pilot, "lastmod"
+        )  # the text is in a group's own row: all its members stay
+        assert [r[0] for r in rows(app)] == ["-", ""]
+        await type_filter(pilot, "zzz")
+        assert rows(app) == [] and "nothing matches the filter" in app.empty
+
+
+def test_only_the_open_groups_get_rows_for_their_members(db, monkeypatch):
+    data = tui_data.load()
+    built = []
+    real = tui_data.member_row
+    monkeypatch.setattr(
+        tui_data, "member_row", lambda *a: built.append(a[3]) or real(*a)
+    )
+    cols, closed, _ = tui_data.issues_rows(data, False, set())
+    assert [r.head for r in closed] == [True] * 4 and built == [] and len(cols) == 6
+    _, one, _ = tui_data.issues_rows(data, False, {"g2"})
+    assert len(one) == 5 and len(built) == 1
+    _, every, _ = tui_data.issues_rows(data, False, None)
+    assert len(every) == 8
+
+
+def test_a_group_of_hundreds_costs_no_member_rows_until_it_is_opened(
+    cfg, tmp_path, monkeypatch
+):
+    many = [find("title-length", "warning", f"a.dev/t/{n}") for n in range(600)]
+    lone_site(cfg, tmp_path, {"/": page()}, many)
+    data = tui_data.load()
+    (group,) = data.groups
+    assert (group["pattern"], group["count"]) == ("/t/{n}", 600)
+    built = []
+    real = tui_data.member_row
+    monkeypatch.setattr(tui_data, "member_row", lambda *a: built.append(1) or real(*a))
+    _, closed, _ = tui_data.issues_rows(data, False, set())
+    assert built == [] and len(closed) == 1
+    _, opened, _ = tui_data.issues_rows(data, False, {group["id"]})
+    assert len(built) == 600 and len(opened) == 601
+
+
+PROP = "sc-domain:a.dev"
+REPORT_LINK = (
+    "https://search.google.com/search-console/index?resource_id=sc-domain%3Aa.dev"
+)
+CRAWLED = "Crawled - currently not indexed"
+
+
+def reported_site(cfg, tmp_path):
+    """a.dev with a root finding that explains two findings, a Search Console overview (a critical and a
+    non-critical reason), and a drill-down of one reason whose URLs were asked about since the import."""
+    folder = tmp_path / "data"
+    cfg(f'data_dir = "{folder}"\n')
+    conn = store.open_db(folder)
+    root = output.fnd(
+        "google-sitemap-unsubmitted",
+        "error",
+        "Google",
+        "a.dev/s.xml",
+        "sitemap is not in Search Console",
+        "indexwatch submit --apply",
+    )
+    under = "google-sitemap-unsubmitted a.dev/s.xml"
+    kids = [
+        output.fnd(
+            "google-not-indexed",
+            "warning",
+            "Google",
+            f"a.dev/{n}",
+            CRAWLED,
+            "link to it",
+            under=under,
+        )
+        for n in ("a", "b")
+    ]
+    snap = snapshot(
+        conn,
+        1,
+        {
+            "a.dev": (
+                {"/": page(), "/a": page(), "/b": page()},
+                {**DATA, "google": {**DATA["google"], "property": PROP}},
+                [root, *kids],
+            )
+        },
+    )
+    chart = {"columns": ["Date", "Not indexed"], "rows": [["2026-11-20", 7]]}
+    meta = {"property": PROP, "through": "2026-11-20", "chart": chart}
+    store.add_report(
+        conn,
+        {
+            **meta,
+            "kind": "overview",
+            "digest": "o",
+            "file": "o",
+            "exported": "2026-11-21",
+            "imported": "2026-11-21T10:00:00Z",
+        },
+        [
+            {
+                "reason": CRAWLED,
+                "source": "Google systems",
+                "validation": "Failed",
+                "pages": 12,
+                "critical": 1,
+            },
+            {
+                "reason": "Soft 404",
+                "source": "Website",
+                "validation": "Passed",
+                "pages": 3,
+                "critical": 0,
+            },
+        ],
+        [],
+    )
+    urls = ["https://a.dev/a", "https://a.dev/gone", "https://a.dev/later"]
+    store.add_report(
+        conn,
+        {
+            **meta,
+            "kind": "drilldown",
+            "reason": CRAWLED,
+            "digest": "d",
+            "file": "d",
+            "exported": "2026-11-22",
+            "imported": "2026-11-22T10:00:00Z",
+        },
+        [
+            {
+                "reason": CRAWLED,
+                "source": None,
+                "validation": "Failed",
+                "pages": 3,
+                "critical": 1,
+            }
+        ],
+        [(u, "2026-11-20") for u in urls],
+    )
+    store.note_urls(
+        conn, PROP, [(u, "a.dev", "import", None) for u in urls], "2026-11-22"
+    )
+    for u, state, verdict in (
+        (urls[0], "Submitted and indexed", "PASS"),
+        (urls[1], CRAWLED, "NEUTRAL"),
+    ):
+        store.url_checked(conn, PROP, u, "2026-11-23")
+        store.save_answer(
+            conn, u, "2026-11-23", PROP, indexed(u, state, verdict)["inspectionResult"]
+        )
+    conn.commit()
+    conn.close()
+    return snap
+
+
+@pytest.mark.asyncio
+async def test_report_groups_are_listed_after_the_findings_and_their_urls_are_their_children(
+    cfg, tmp_path, web
+):
+    reported_site(cfg, tmp_path)
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await type_in(pilot, "colon", "issues")
+        await press(pilot, "enter")
+        got = rows(app)
+        assert [r[:3] for r in got] == [
+            ["+", "error", "a.dev"],  # the root cause; its two findings are inside it
+            ["+", "error", PROP],
+            ["+", "warning", PROP],
+        ]
+        assert got[1][3:] == [f"{CRAWLED} (Failed)", "12", ""]
+        assert got[2][3:] == ["Soft 404 (Passed)", "3", ""]
+        await press(pilot, "down", "enter")  # open the critical reason
+        assert [r[0] for r in rows(app)] == ["+", "-", "", "", "", "+"]
+        assert [r[3] for r in rows(app)[2:5]] == [
+            "  https://a.dev/a  fixed: Submitted and indexed",
+            f"  https://a.dev/gone  still: {CRAWLED}",
+            "  https://a.dev/later  not inspected since the import",
+        ]
+        await press(pilot, "g")  # a group row: its Search Console page
+        assert web == [REPORT_LINK]
+        await press(
+            pilot, "down", "down", "enter"
+        )  # a URL that is no page of the snapshot
+        assert "not a page of the latest snapshot" in shown(app, "#msg")
+        await press(pilot, "up", "enter")  # a page of the snapshot
+        assert shown(app, "#head").startswith("indexwatch  sites > issues > /a")
+        await press(pilot, "escape", "up", "enter")  # close the group
+        assert [r[0] for r in rows(app)] == ["+"] * 3
+
+
+@pytest.mark.asyncio
+async def test_the_findings_a_root_cause_explains_are_under_it_when_it_is_open(
+    cfg, tmp_path
+):
+    reported_site(cfg, tmp_path)
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await type_in(pilot, "colon", "issues")
+        await press(pilot, "enter")
+        assert len(rows(app)) == 3  # the explained group is not a row of its own
+        assert (
+            rows(app)[0][3] == "sitemap is not in Search Console"
+            or "sitemap" in rows(app)[0][3]
+        )
+        await press(pilot, "enter")
+        got = rows(app)
+        assert [r[0] for r in got] == ["-", "", "+", "+", "+"]
+        assert got[1][3] == "  /s.xml  sitemap is not in Search Console"
+        assert got[2][3] == f"  {CRAWLED}: /{{slug}}" and got[2][4] == "2"
+        assert app.rows["g2"].head and app.rows["g2"].group == "g2"
+        await press(pilot, "down", "down", "enter")  # open the explained group
+        assert [r[0] for r in rows(app)] == ["-", "", "-", "", "", "+", "+"]
+
+
+@pytest.mark.asyncio
+async def test_the_page_view_has_what_google_answered(cfg, tmp_path, web):
+    lone_site(cfg, tmp_path, {"/a": page(g_link=None), "/b": page(g_link=None)})
+    conn = store.open_db(tmp_path / "data")
+    answer = indexed("https://a.dev/a")["inspectionResult"]
+    idx = answer["indexStatusResult"]
+    idx.update(
+        sitemap=["https://a.dev/s.xml"],
+        referringUrls=[f"https://a.dev/r{n}" for n in range(5)],
+        crawledAs="MOBILE",
+        userCanonical="https://a.dev/a?x=1",
+        googleCanonical="https://a.dev/a",
+    )
+    store.save_answer(conn, "https://a.dev/a", "2026-11-13", PROP, answer)
+    conn.commit()
+    conn.close()
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await press(pilot, "enter", "enter")  # /a
+        body = shown(app, "#body")
+        assert f"console link  {answer['inspectionResultLink']}" in body
+        assert "you declared  https://a.dev/a?x=1" in body
+        assert (
+            "crawled as    Mobile" in body
+            and "sitemaps      https://a.dev/s.xml" in body
+        )
+        assert (
+            "referred by   https://a.dev/r0, https://a.dev/r1, https://a.dev/r2 (and 2 more)"
+            in body
+        )
+        await press(pilot, "g")
+        assert web == [answer["inspectionResultLink"]]
+        await press(pilot, "escape", "down", "enter")  # /b has no stored answer
+        body = shown(app, "#body")
+        assert "console link" not in body and "referred by" not in body
+        assert "we checked    2026-11-13" in body
+
+
+@pytest.mark.asyncio
+async def test_the_page_view_has_the_detail_and_the_fix_of_a_finding(cfg, tmp_path):
+    f = output.fnd(
+        "google-not-indexed",
+        "warning",
+        "Google",
+        "a.dev/a",
+        CRAWLED,
+        "link to it from the home page",
+        detail="3 pages link here",
+    )
+    folder = tmp_path / "data"
+    cfg(f'data_dir = "{folder}"\n')
+    conn = store.open_db(folder)
+    snapshot(conn, 1, {"a.dev": ({"/a": page()}, DATA, [f])})
+    conn.close()
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await press(pilot, "enter", "enter")
+        body = shown(app, "#body")
+        assert (
+            f"warning google-not-indexed  {CRAWLED}\n    3 pages link here\n    fix: link to it from the home page\n"
+            in body
+        )

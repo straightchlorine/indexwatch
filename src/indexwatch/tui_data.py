@@ -39,6 +39,12 @@ class Data:
     by_url: dict
     # errors, warnings and infos of all findings
     counts: dict = field(default_factory=dict)
+    groups: list = field(
+        default_factory=list
+    )  # the groups of `issues`, each with its members
+    answers: dict = field(
+        default_factory=dict
+    )  # page url -> the stored Google answer of its last lookup
     by_place: dict = field(default_factory=lambda: defaultdict(list))
     changed: set = field(default_factory=set)
     places: dict = field(default_factory=dict)
@@ -58,16 +64,24 @@ def load():
         done = [s for s in store.snapshots(conn) if s["finished"]]
         status = snapshots.status_doc(conn, snap, newer)
         changes = snapshots.changes_doc(conn, done[1], snap) if len(done) > 1 else None
-        found = store.get_findings(conn, snap["id"]) + snapshots.not_connected_findings(
-            status["not_connected"]
-        )
         pages = defaultdict(list)
         for p in store.pages(conn, snap["id"]):
             pages[p["host"]].append(p)
         sites = store.sites(conn, snap["id"])
+        doc = snapshots.issues_doc(
+            conn, snap, done[1] if len(done) > 1 else None, sites, members=True
+        )
+        answers = store.answers(
+            conn,
+            [
+                (p["url"], p["g_checked"])
+                for ps in pages.values()
+                for p in ps
+                if p["g_checked"]
+            ],
+        )
     finally:
         conn.close()
-    doc = output.findings_doc(found)
     d = Data(
         snap,
         newer,
@@ -78,6 +92,8 @@ def load():
         doc["findings"],
         {p["url"]: p for ps in pages.values() for p in ps},
         doc["counts"],
+        doc["groups"],
+        answers,
     )
     d.places = {urltools.bare(u): u for u in d.by_url}
     for f in d.findings:
@@ -176,6 +192,11 @@ class Row:
     host: str | None = None
     note: str = ""  # shown under the table while the row is selected
     pinned: bool = False  # not filtered
+    group: str | None = (
+        None  # in the issues view: the id of the group the row heads or belongs to
+    )
+    head: bool = False  # the row heads its group: Enter opens or closes it
+    link: str | None = None  # the Search Console page of the row, for g
 
     def __post_init__(self):
         self.note = output.printable(self.note)
@@ -193,7 +214,7 @@ def view_rows(data, frame, narrow):
         return pages_rows(data, frame["arg"], frame["sort"], narrow)
     if kind == "changes":
         return changes_rows(data, narrow)
-    return issues_rows(data, narrow)
+    return issues_rows(data, narrow, frame["open"] if not frame["filter"] else None)
 
 
 def sites_rows(data, narrow):
@@ -400,43 +421,115 @@ def changes_rows(data, narrow):
     return cols, rows, "" if rows else done
 
 
-def issues_rows(data, narrow):
+def issues_rows(data, narrow, opened=None):
+    """The issues view: a row for each group (+ closed, - open), and under an open group a row for each of its
+    members, then the groups its root cause explains. `opened` is the set of open group ids, None for all of
+    them (a filter is typed). Only the groups that are open get member rows built."""
     cols = [
+        ("", False, 1),
         ("severity", False, 8),
-        ("code", False, 24),
-        ("where", False, None),
-        ("finding", False, 30 if narrow else 60),
+        ("site", False, 14 if narrow else 24),
+        ("group", False, None),
+        ("count", True, 6),
+        ("change", False, 6),
     ]
+    kids = defaultdict(list)
+    for g in data.groups:
+        if g["under"]:
+            kids[g["under"]].append(g)
     rows = []
-    for i, x in enumerate(data.findings):
-        url = data.url_of(x["where"])
-        target = ("page", url) if url else None
-        rows.append(
-            Row(
-                str(i),
-                [
-                    txt(x["severity"], style=output.STYLE[x["severity"]]),
-                    txt(x["code"]),
-                    txt(x["where"]),
-                    txt(x["finding"]),
-                ],
-                target,
-                url,
-                note=f"{x['finding']}  ->  {x['action']}",
-            )
-        )
+
+    def add(g, indent):
+        open_ = opened is None or g["id"] in opened
+        rows.append(group_row(g, open_, indent))
+        if open_:
+            for i, m in enumerate(g.get("members") or g["examples"]):
+                rows.append(member_row(data, g, i, m, indent))
+            for k in kids.get(g["id"], []):
+                add(k, indent + "  ")
+
+    for g in data.groups:
+        if not g["under"]:
+            add(g, "")
     return cols, rows, "" if rows else "nothing to report"
 
 
+def group_row(g, open_, indent):
+    """The row of a group: its reason (or what the code is) and URL pattern, its count and how it changed."""
+    label = g["reason"] or output.CODES.get(g["code"], g["code"])
+    if g["pattern"]:
+        label += f": {g['pattern']}"
+    elif g["kind"] == "report" and g["validation"]:
+        label += f" ({g['validation']})"
+    change = g["change"]
+    trend = (
+        ""
+        if change is None
+        else "new"
+        if g["previous"] == 0
+        else "same"
+        if change == 0
+        else f"{change:+d}"
+    )
+    n = g["count"]
+    unit = ("URL" if g["kind"] == "urls" else "page") + ("" if n == 1 else "s")
+    return Row(
+        g["id"],
+        [
+            txt("-" if open_ else "+"),
+            txt(g["severity"], style=output.STYLE[g["severity"]]),
+            txt(g["site"] or "-"),
+            txt(f"{indent}{label}"),
+            txt(n, True),
+            txt(trend),
+        ],
+        host=g["site"] or None,
+        note=f"{label}: {n} {unit}"
+        + (f"  ->  fix: {g['action']}" if g["action"] else ""),
+        group=g["id"],
+        head=True,
+        link=g["link"],
+    )
+
+
+def member_row(data, g, i, m, indent):
+    """The row of one member of a group: where it is and what is said about it; Enter opens its page."""
+    url = data.url_of(urltools.bare(m["where"]))
+    where = output.short_place(m["where"], g["site"])
+    return Row(
+        f"{g['id']}:{i}",
+        [
+            txt(""),
+            txt(g["severity"], style=output.STYLE[g["severity"]]),
+            txt(""),
+            txt(f"{indent}  {where}" + (f"  {m['detail']}" if m["detail"] else "")),
+            txt(""),
+            txt(""),
+        ],
+        ("page", url) if url else None,
+        url,
+        note=f"{m['detail'] or m['where']}  ->  {g['action']}",
+        group=g["id"],
+        link=m["link"],
+    )
+
+
 def filter_rows(rows, text, empty):
-    """(the rows that contain the filter text, the note): pinned rows always stay."""
+    """(the rows that contain the filter text, the note): pinned rows always stay. In a grouped view a group
+    stays with all its rows when its own row has the text, and its row stays when one of its rows has."""
     needle = text.casefold()
     if not needle:
         return rows, empty
+
+    def has(r):
+        return needle in "  ".join(c.plain for c in r.cells).casefold()
+
+    named = {r.group for r in rows if r.head and has(r)}
+    holding = {r.group for r in rows if r.group and has(r)}
     rows = [
         r
         for r in rows
-        if r.pinned or needle in "  ".join(c.plain for c in r.cells).casefold()
+        if r.pinned or has(r) or r.group in named or (r.head and r.group in holding)
     ]
     if not [r for r in rows if not r.pinned]:
         empty = f"nothing matches the filter '{text}'"
@@ -484,7 +577,7 @@ def page_text(data, url):
     if g is None and "google" in nc:
         page_line(out, "state", NOT_CONNECTED, output.STYLE["muted"])
     else:
-        google_lines(out, p, url)
+        google_lines(out, p, url, console_link(data, p), data.answers.get(url))
     out.append("Bing\n", style=output.STYLE["strong"])
     if p["b_known"] is None and "bing" in nc:
         page_line(out, "state", NOT_CONNECTED, output.STYLE["muted"])
@@ -497,6 +590,12 @@ def page_text(data, url):
     for x in found:
         out.append(f"  {x['severity']:<8}", style=output.STYLE[x["severity"]])
         out.append(output.printable(f"{x['code']}  {x['finding']}") + "\n")
+        if x.get("detail") and x["detail"] != x["finding"]:
+            out.append(output.printable(f"    {x['detail']}") + "\n")
+        out.append(
+            output.printable(f"    fix: {x['action']}") + "\n",
+            style=output.STYLE["muted"],
+        )
     out.append("History\n", style=output.STYLE["strong"])
     for when, what in history(url):
         out.append(f"  {when}  {output.printable(what)}\n")
@@ -513,7 +612,15 @@ def checked_day(value, when):
     return NOT_CHECKED if when is None else (value or "-")[:10]
 
 
-def google_lines(out, p, url):
+def console_link(data, p):
+    """The Search Console page of a page: from its stored answer, else the link kept with its row, else None."""
+    answer = data.answers.get(p["url"]) or {}
+    return answer.get("inspectionResultLink") or p["g_link"]
+
+
+def google_lines(out, p, url, link, answer=None):
+    """The Google facts of a page: its columns, then what the stored answer of the last lookup adds: Search
+    Console's page for the URL, the canonicals, how Google crawled it, the sitemaps and the pages that link."""
     g = p["g_indexed"]
     if g is None:
         page_line(out, "state", NOT_CHECKED, output.STYLE["muted"])
@@ -535,6 +642,22 @@ def google_lines(out, p, url):
     if p["g_canonical"] and p["g_canonical"] != url:
         page_line(out, "Google chose", p["g_canonical"])
     page_line(out, "we checked", p["g_checked"] or NOT_CHECKED)
+    idx = (answer or {}).get("indexStatusResult") or {}
+    if link:
+        page_line(out, "console link", link)
+    if idx.get("userCanonical"):
+        page_line(out, "you declared", idx["userCanonical"])
+    if idx.get("crawledAs"):
+        page_line(out, "crawled as", idx["crawledAs"].capitalize())
+    page_list(out, "sitemaps", idx.get("sitemap"))
+    page_list(out, "referred by", idx.get("referringUrls"))
+
+
+def page_list(out, label, values, shown=3):
+    """A line for a list of what Google names: the first few, and how many more there are."""
+    if values:
+        more = f" (and {len(values) - shown} more)" if len(values) > shown else ""
+        page_line(out, label, ", ".join(str(v) for v in values[:shown]) + more)
 
 
 def bing_lines(out, p):

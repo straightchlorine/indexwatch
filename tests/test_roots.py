@@ -329,3 +329,72 @@ def test_a_config_host_with_a_property_and_no_bing_site_gets_bing_host_missing(
     assert f["finding"] == "host is in Search Console but not in Bing Webmaster"
     assert len([k for k in got if k[0] == "bing-host-missing"]) == 1
     assert doc["sites"][0]["google"]["property"] == "sc-domain:a.dev"
+
+
+# ---------------------------------------------------------------- hreflang pairs read from the sitemap
+def twin_world(monkeypatch, pairs):
+    """a.dev with a Polish page /p, indexed, and its English twin /en/p, which Google crawled and did not index;
+    its sitemap declares the pair with <xhtml:link> when `pairs` is true."""
+    w = World(monkeypatch, paths=("/p", "/en/p"))
+    links = "".join(
+        f'<xhtml:link rel="alternate" hreflang="{lang}" href="https://a.dev{path}"/>'
+        for lang, path in (("pl", "/p"), ("en", "/en/p"), ("x-default", "/p"))
+    )
+    w.table["https://a.dev/s.xml"] = (
+        200,
+        (
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">'
+            + "".join(
+                f"<url><loc>https://a.dev{p}</loc>{links if pairs else ''}</url>"
+                for p in ("/p", "/en/p")
+            )
+            + "</urlset>"
+        ).encode(),
+        {"Content-Type": "application/xml"},
+    )
+    en = "https://a.dev/en/p"
+    w.answers = {en: indexed(en, "Crawled - currently not indexed", "NEUTRAL")}
+    return w
+
+
+def test_a_pair_the_sitemap_declares_is_a_link_between_the_versions(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    twin_world(monkeypatch, pairs=True)
+    sync_json(monkeypatch, capsys)
+    got = stored(tmp_path)
+    assert got[("google-not-indexed", "a.dev/en/p")]["detail"].startswith(
+        "the EN version /p is indexed; the pair is declared in the sitemap"
+    )
+    assert "no hreflang link" not in json.dumps(list(got.values()))
+    en = db(tmp_path, "SELECT hreflang FROM page WHERE url='https://a.dev/en/p'")[0]
+    assert json.loads(en["hreflang"])["sitemap"] == [
+        ["pl", "https://a.dev/p"],
+        ["en", "https://a.dev/en/p"],
+        ["x-default", "https://a.dev/p"],
+    ]
+
+
+def test_a_sitemap_without_pairs_still_gets_the_hreflang_finding_with_both_ways_to_fix_it(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    twin_world(monkeypatch, pairs=False)
+    sync_json(monkeypatch, capsys)
+    f = stored(tmp_path)[("google-not-indexed", "a.dev/en/p")]
+    assert "no hreflang link between the two" in f["detail"]
+    assert (
+        "page head"
+        in db(tmp_path, "SELECT action FROM finding WHERE place='a.dev/en/p'")[0][
+            "action"
+        ]
+    )
+    assert (
+        "sitemap"
+        in db(tmp_path, "SELECT action FROM finding WHERE place='a.dev/en/p'")[0][
+            "action"
+        ]
+    )
+    en = db(tmp_path, "SELECT hreflang FROM page WHERE url='https://a.dev/en/p'")[0]
+    assert "sitemap" not in json.loads(en["hreflang"])

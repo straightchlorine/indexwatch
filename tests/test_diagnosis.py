@@ -24,7 +24,10 @@ BLOG, TOOLS, PORTAL, DATA, HOME, WIKI = (
     "https://example.dev",
     "https://wiki.example.dev",
 )
-ACTION_HREFLANG = 'add <link rel="alternate" hreflang> links between the language versions, and link each version from the other'
+ACTION_HREFLANG = (
+    'declare the pair in the page head (<link rel="alternate" hreflang>) or in the sitemap (<xhtml:link>), '
+    "in both versions"
+)
 ACTION_LINKS = (
     "link to it from other pages of the site, such as the home page and the navigation"
 )
@@ -61,8 +64,15 @@ def page(url, **kw):
     return {**row, **kw}
 
 
-def hreflang(lang, *links):
-    return json.dumps({"lang": lang, "links": [[c, u] for c, u in links]})
+def hreflang(lang, *links, sitemap=()):
+    """The stored hreflang of a page: its head links and, when it has any, the pairs of its sitemap <url>."""
+    return json.dumps(
+        {
+            "lang": lang,
+            "links": [[c, u] for c, u in links],
+            **({"sitemap": [[c, u] for c, u in sitemap]} if sitemap else {}),
+        }
+    )
 
 
 def facts(pages, listed=None, gsc_maps=None, codes=None):
@@ -573,6 +583,70 @@ def test_r6_the_hreflang_links_between_two_versions():
     assert (
         said(hreflang("en"), hreflang("pl"), twin_indexed=0) is None
     )  # the twin is not indexed
+
+
+def test_r6_counts_a_pair_declared_in_the_sitemap_like_one_in_the_head():
+    url, twin = f"{BLOG}/en/02-eda/", f"{BLOG}/02-eda/"
+    idx = idx_of(url)
+
+    def said(mine, theirs):
+        pages = [page(url, hreflang=mine), page(twin, g_indexed=1, hreflang=theirs)]
+        return engines.rule_twin_no_hreflang(url, idx, pages[0], facts(pages))
+
+    en = hreflang("en", sitemap=[("en", url), ("pl", twin), ("x-default", twin)])
+    pl = hreflang("pl", sitemap=[("pl", twin), ("en", url), ("x-default", twin)])
+    assert said(en, pl) == (
+        "the PL version /02-eda/ is indexed; the pair is declared in the sitemap",
+        None,
+        None,
+    )  # no finding to act on
+    mixed = said(
+        hreflang("en", ("pl", twin)), pl
+    )  # one way in the head, the other in the sitemap
+    assert mixed == (
+        "the PL version /02-eda/ is indexed; the pair is declared in the sitemap",
+        None,
+        None,
+    )
+    only_sitemap_one_way = said(en, hreflang("pl", sitemap=[("pl", twin)]))
+    assert only_sitemap_one_way[0].endswith("and the hreflang link goes only one way")
+    other_way = said(hreflang("en", sitemap=[("en", url)]), pl)
+    assert "only one way" in other_way[0]
+    head_one_way_sitemap_the_same_way = said(
+        hreflang("en", ("pl", twin), sitemap=[("pl", twin)]), hreflang("pl")
+    )
+    assert "only one way" in head_one_way_sitemap_the_same_way[0]
+    nothing = said(
+        hreflang("en", sitemap=[("en", url)]), hreflang("pl", sitemap=[("pl", twin)])
+    )
+    assert nothing[0].endswith("no hreflang link between the two")
+    assert (
+        "page head" in nothing[2] and "sitemap" in nothing[2]
+    )  # not only "add <link> tags"
+    assert nothing[2] == ACTION_HREFLANG
+
+
+def test_blog_pair_declared_in_the_sitemap_gives_no_hreflang_finding_or_advice():
+    pages, _ = blog_site()
+    en, pl = f"{BLOG}/en/02-eda/", f"{BLOG}/02-eda/"
+    pairs = [("pl", pl), ("en", en), ("x-default", pl)]
+    pages = [
+        {**p, "hreflang": hreflang("pl" if p["url"] == pl else "en", sitemap=pairs)}
+        if p["url"] in (en, pl)
+        else p
+        for p in pages
+    ]
+    f = finding(
+        en,
+        RAW[en],
+        next(p for p in pages if p["url"] == en),
+        facts(pages, gsc_maps=SITEMAPS),
+    )
+    assert "no hreflang link" not in f["detail"] and "only one way" not in f["detail"]
+    assert f["detail"].startswith(
+        "the PL version /02-eda/ is indexed; the pair is declared in the sitemap"
+    )
+    assert f["action"] != ACTION_HREFLANG and "hreflang" not in f["action"]
 
 
 def test_r6_finds_the_twin_by_adding_a_language_folder_too():

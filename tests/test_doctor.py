@@ -340,3 +340,129 @@ def test_doctor_reports_a_gsc_die_as_one_problem_line(monkeypatch, capsys):
     g = json.loads(out)["google"]
     assert code == 1 and g["problem"] == "the stored Google login has expired."
     assert "expired" not in err
+
+
+# ---------------------------------------------------------------- hosts that are not tracked
+A_ONLY = [{"Url": "https://a.dev/", "IsVerified": True}]
+TRACK = 'to track it add [sites."wiki.a.dev"] to the config'
+
+
+def untracked_setup(monkeypatch, pages, ent=None, sites=A_ONLY):
+    monkeypatch.setenv("BING_API_KEY", BING_KEY)
+    fake_bing(monkeypatch, sites=sites)
+    svc = Svc(
+        ent or entries(("sc-domain:a.dev", "siteFullUser")),
+        {"sc-domain:a.dev": ["https://a.dev/s.xml"]},
+        pages,
+    )
+    fake_google(monkeypatch, svc)
+    conf_dir().mkdir(parents=True)
+    sa_key(conf_dir() / "credentials.json")
+    return svc
+
+
+def test_doctor_lists_a_host_with_google_impressions_that_is_not_tracked(
+    monkeypatch, capsys
+):
+    svc = untracked_setup(
+        monkeypatch,
+        {
+            "sc-domain:a.dev": {
+                "https://a.dev/x": 5,
+                "https://wiki.a.dev/t/a?budget=1": 3,
+                "https://wiki.a.dev/t/b": 2,
+            }
+        },
+    )
+    code, out, _ = run(monkeypatch, capsys, "doctor")
+    assert code == 0  # the exit code does not change
+    assert (
+        f"missing  google   wiki.a.dev has 2 URLs with Google impressions in the last 28 days; {TRACK}"
+        in out
+    )
+    assert out.strip().splitlines()[-1] == (
+        'next: track wiki.a.dev, which has Google impressions: add [sites."wiki.a.dev"] to the config'
+    )
+    assert out.count("with Google impressions") == 1  # the tracked host is not named
+    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    doc = json.loads(out)
+    assert doc["untracked"] == [
+        {"host": "wiki.a.dev", "property": "sc-domain:a.dev", "urls": 2}
+    ]
+    assert doc["untracked_problems"] == [] and doc["exit"] == 0
+    assert svc.calls.count("query sc-domain:a.dev") == 2  # once for each run
+
+
+def test_the_untracked_host_comes_after_the_per_site_checks_and_before_the_sitemap_one(
+    monkeypatch, capsys
+):
+    untracked_setup(monkeypatch, {"sc-domain:a.dev": {"https://wiki.a.dev/t": 1}})
+    sitemap_published(monkeypatch, status=404, text="")
+    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    assert json.loads(out)["next"].startswith("track wiki.a.dev")
+    code, out, _ = run(monkeypatch, capsys, "doctor")
+    assert "wiki.a.dev has 1 URL with" in out  # singular
+
+
+def test_a_site_the_history_does_not_track_counts_as_untracked(monkeypatch, capsys):
+    untracked_setup(
+        monkeypatch,
+        {"sc-domain:b.dev": {"https://b.dev/x": 4}},
+        entries(
+            ("sc-domain:a.dev", "siteFullUser"), ("sc-domain:b.dev", "siteFullUser")
+        ),
+        sites=SITES[:2],
+    )
+    conn = store.open_db(data_dir())
+    store.set_tracked(conn, ["a.dev"])
+    conn.close()
+    _, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    doc = json.loads(out)
+    assert doc["untracked"] == [
+        {"host": "b.dev", "property": "sc-domain:b.dev", "urls": 1}
+    ]
+
+
+def test_doctor_reads_no_search_data_without_google_or_for_an_unverified_property(
+    monkeypatch, capsys
+):
+    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    assert json.loads(out)["untracked"] == []
+    svc = untracked_setup(
+        monkeypatch,
+        {"https://z.dev/": {"https://z.dev/x": 1}},
+        entries(
+            ("sc-domain:a.dev", "siteFullUser"), ("https://z.dev/", "siteUnverifiedUser")
+        ),
+    )
+    _, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    assert json.loads(out)["untracked"] == []
+    assert (
+        "query https://z.dev/" not in svc.calls and "query sc-domain:a.dev" in svc.calls
+    )
+
+
+def test_a_search_data_failure_is_one_line_and_a_network_one_is_exit_3(
+    monkeypatch, capsys
+):
+    svc = untracked_setup(monkeypatch, {})
+
+    def fails(exc):
+        def query(siteUrl, body):
+            raise exc
+
+        svc.searchanalytics = lambda: types.SimpleNamespace(query=query)
+
+    fails(ValueError("insufficient permission"))
+    code, out, _ = run(monkeypatch, capsys, "doctor")
+    assert code == 0
+    assert "problem  google   search data not read: sc-domain:a.dev: " in out
+    assert "insufficient permission" in out and "Traceback" not in out
+    down = ValueError("HTTP 503")
+    down.resp = types.SimpleNamespace(status=503)
+    fails(down)
+    output.FAILS.clear()
+    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    doc = json.loads(out)
+    assert code == 3 and doc["exit"] == 3 and doc["untracked"] == []
+    assert len(doc["untracked_problems"]) == 1 and len(doc["errors"]) == 1

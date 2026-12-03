@@ -9,9 +9,9 @@ import shutil
 import zipfile
 
 import pytest
-from helpers import D0, FIX, GErr, World, conf, db, indexed, run_cli
+from helpers import D0, FIX, T3, GErr, World, conf, db, indexed, put_snapshot, run_cli
 
-from indexwatch import config, reports, store
+from indexwatch import config, engines, reports, snapshots, store
 
 pytestmark = pytest.mark.usefixtures("engines_connected")
 EXPORT, DRILL = FIX / "gsc" / "export", FIX / "gsc" / "drilldown"
@@ -585,8 +585,9 @@ def test_refresh_inspects_the_imported_urls_and_counts_fixed_changed_and_still(
     today(1)
     code, d, _ = do(
         monkeypatch, capsys, "--refresh"
-    )  # the next day the one left, and only that
-    assert w.inspected == [urls[4]] and d["refresh"]["reports"][0]["inspected"] == 5
+    )  # the next day: the one never asked first, then the three not fixed, none of the fixed one
+    assert w.inspected == [urls[4], urls[1], urls[2], urls[3]]
+    assert d["refresh"]["reports"][0]["inspected"] == 5
     assert d["refresh"]["reports"][0]["fixed"] == 2
 
 
@@ -731,6 +732,114 @@ def test_a_sync_that_inspects_an_imported_url_counts_for_the_refresh(
     ) and code == 1
 
 
+def test_a_url_that_is_still_bad_is_asked_again_the_next_day_and_counted_fixed_when_it_changes(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    w, urls = known_world(cfg, monkeypatch, tmp_path, n=3)
+    w.answers = {u: indexed(u, CRAWLED, "NEUTRAL") for u in urls}
+    code, d, _ = do(monkeypatch, capsys, "--refresh")
+    (r,) = d["refresh"]["reports"]
+    assert code == 1 and w.inspected == urls and (r["fixed"], r["still"]) == (0, 3)
+    w.forget()
+    code, d, _ = do(
+        monkeypatch, capsys, "--refresh"
+    )  # the same day: asked since the import
+    assert code == 1 and w.inspected == [] and d["refresh"]["reports"][0]["still"] == 3
+    today(1)  # the next day, the person has deployed a fix for the first page
+    w.answers[urls[0]] = indexed(urls[0])
+    code, d, _ = do(monkeypatch, capsys, "--refresh")
+    (r,) = d["refresh"]["reports"]
+    assert code == 1 and w.inspected == urls
+    assert (r["fixed"], r["still"], r["left"]) == (1, 2, 0)
+    w.forget()
+    today(2)  # the fixed page is not asked again; the others are fixed now
+    w.answers = {}
+    code, d, _ = do(monkeypatch, capsys, "--refresh")
+    (r,) = d["refresh"]["reports"]
+    assert code == 0 and w.inspected == urls[1:]
+    assert (r["fixed"], r["still"], r["inspected"]) == (3, 0, 3)
+    w.forget()
+    today(3)  # everything is fixed: nothing is asked
+    code, d, _ = do(monkeypatch, capsys, "--refresh")
+    assert code == 0 and w.inspected == [] and d["refresh"]["reports"][0]["fixed"] == 3
+    assert db(tmp_path, "SELECT calls FROM inspect_calls ORDER BY day") == [
+        {"calls": 3},
+        {"calls": 3},
+        {"calls": 2},
+    ]
+
+
+def test_a_url_is_asked_again_only_when_its_last_inspection_is_older_than_max_age_days(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    w, urls = known_world(cfg, monkeypatch, tmp_path, n=2, extra="max_age_days = 3\n")
+    w.answers = {u: indexed(u, CRAWLED, "NEUTRAL") for u in urls}
+    do(monkeypatch, capsys, "--refresh")
+    for day, asked in ((1, []), (2, []), (3, urls)):
+        w.forget()
+        today(day)
+        do(monkeypatch, capsys, "--refresh")
+        assert w.inspected == asked, day
+
+
+def test_never_inspected_urls_come_first_then_the_oldest_inspection(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    w, urls = known_world(cfg, monkeypatch, tmp_path, n=4, extra="inspect_budget = 2\n")
+    w.answers = {u: indexed(u, CRAWLED, "NEUTRAL") for u in urls}
+    do(monkeypatch, capsys, "--refresh")  # o0 and o1, on day 0
+    assert w.inspected == urls[:2]
+    w.forget()
+    today(1)
+    do(
+        monkeypatch, capsys, "--refresh"
+    )  # the never inspected ones before the day-0 ones
+    assert w.inspected == urls[2:]
+    w.forget()
+    today(2)
+    do(monkeypatch, capsys, "--refresh")  # the day-0 ones are older than the day-1 ones
+    assert w.inspected == urls[:2]
+    w.forget()
+    today(3)
+    code, d, _ = do(monkeypatch, capsys, "--refresh")
+    assert w.inspected == urls[2:]
+    assert d["refresh"]["properties"][PROP]["left"] == 2
+
+
+def test_a_url_seen_as_fixed_is_asked_again_only_when_a_newer_import_lists_it(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    w, urls = known_world(cfg, monkeypatch, tmp_path, n=2)
+    w.answers = {urls[1]: indexed(urls[1], CRAWLED, "NEUTRAL")}  # o0 is fixed
+    do(monkeypatch, capsys, "--refresh")
+    w.forget()
+    today(1)
+    do(monkeypatch, capsys, "--refresh")
+    assert w.inspected == [urls[1]]  # the fixed one is left alone
+    w.forget()
+    today(2)  # a newer drill-down of the reason lists it again, and a new URL
+    more = [*urls, "https://a.dev/o2"]
+    drill(tmp_path, more, "a.dev-Coverage-Drilldown-2026-12-05", where="dl")
+    code, d, _ = do(monkeypatch, capsys, "--refresh")
+    assert w.inspected == [
+        more[2],
+        urls[0],
+        urls[1],
+    ]  # never inspected first, then the oldest
+    (r,) = d["refresh"]["reports"]
+    assert (r["urls"], r["inspected"], r["fixed"], r["still"]) == (3, 3, 2, 1)
+
+
+def test_a_url_in_two_reports_is_asked_once(cfg, monkeypatch, capsys, tmp_path, today):
+    conf(cfg, tmp_path, f'import_dirs = ["{tmp_path / "dl"}"]\n')
+    w = World(monkeypatch)
+    urls = ["https://a.dev/a0", "https://a.dev/a1"]
+    drill(tmp_path, urls, where="dl")
+    drill(tmp_path, urls, "a.dev-Coverage-Drilldown-2026-11-28", "Soft 404", where="dl")
+    do(monkeypatch, capsys, "--refresh")
+    assert sorted(w.inspected) == urls
+
+
 def test_the_import_command_has_its_path_and_two_flags(monkeypatch, capsys):
     code, out, _ = run_cli(monkeypatch, capsys, "import", "--help")
     assert (
@@ -738,3 +847,320 @@ def test_the_import_command_has_its_path_and_two_flags(monkeypatch, capsys):
     )
     code, _, err = run_cli(monkeypatch, capsys, "import", "a", "b")
     assert code == 2
+
+
+# ---------------------------------------------------------------- the reports in issues and status
+def with_snapshot(tmp_path, hosts=("a.dev",)):
+    """A finished snapshot of these hosts, each with its Search Console property sc-domain:<host>."""
+    put_snapshot(
+        tmp_path,
+        T3,
+        {h: {} for h in hosts},
+        data={
+            h: {
+                "pages": 0,
+                "not_connected": [],
+                "google": {"property": f"sc-domain:{h}"},
+            }
+            for h in hosts
+        },
+    )
+
+
+def two_overviews(tmp_path, monkeypatch, capsys):
+    """The real overview of a.dev, and a later one: the crawled-not-indexed pages down by 102, the 404 ones up,
+    a reason that is gone, and a non-critical row."""
+    do(monkeypatch, capsys, str(folder(tmp_path, "a.dev-Coverage-2026-11-27")))
+    second = folder(tmp_path, "a.dev-Coverage-2026-12-04")
+    text = (second / "Critical issues.csv").read_text(encoding="utf-8")
+    (second / "Critical issues.csv").write_text(
+        text.replace(",1102", ",1000").replace("Redirect error,Website,Failed,1\n", ""),
+        encoding="utf-8",
+    )
+    (second / "Non-critical issues.csv").write_text(
+        "Reason,Source,Validation,Pages\r\nBlocked by robots.txt,Website,Not Started,4\r\n",
+        encoding="utf-8",
+    )
+    do(monkeypatch, capsys, str(second))
+
+
+def test_issues_json_has_a_group_of_kind_report_for_each_reason_of_the_newest_overview(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    conf(cfg, tmp_path)
+    with_snapshot(tmp_path)
+    two_overviews(tmp_path, monkeypatch, capsys)
+    code, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
+    d = json.loads(out)
+    assert (
+        code == 0 and d["exit"] == 0
+    )  # a report is no finding: the exit code is the findings'
+    assert d["findings"] == [] and d["counts"] == {"error": 0, "warning": 0, "info": 0}
+    groups = d["groups"]
+    assert [g["id"] for g in groups] == [f"g{n}" for n in range(1, 10)]
+    assert {g["kind"] for g in groups} == {"report"}
+    crawled = next(g for g in groups if g["reason"] == CRAWLED)
+    assert crawled == {
+        "id": crawled["id"],
+        "kind": "report",
+        "site": PROP,
+        "property": PROP,
+        "code": "search-console-report",
+        "severity": "error",
+        "source": "Google systems",
+        "reason": CRAWLED,
+        "pattern": "",
+        "count": 1000,
+        "previous": 1102,
+        "change": -102,
+        "since": {"import": str(D0)},
+        "examples": [],
+        "action": engines.GOOGLE_STATES[CRAWLED][4],
+        "link": "https://search.google.com/search-console/index?resource_id=sc-domain%3Aa.dev",
+        "under": None,
+        "absorbs": 0,
+        "validation": "Failed",
+        "critical": True,
+        "refresh": None,
+    }
+    by = {g["reason"]: g for g in groups}
+    assert "Redirect error" not in by  # gone from the newest overview
+    assert (
+        by["Not found (404)"]["change"] == 0 and by["Not found (404)"]["previous"] == 335
+    )
+    robots = by["Blocked by robots.txt"]
+    assert (robots["severity"], robots["critical"], robots["count"]) == (
+        "warning",
+        False,
+        4,
+    )
+    assert (robots["previous"], robots["change"]) == (
+        0,
+        4,
+    )  # new since the overview before
+    assert [g["critical"] for g in groups] == [True] * 8 + [False]  # critical first
+    assert [i["kind"] for i in d["imports"]] == ["overview", "overview"]
+    assert d["imports"][0]["chart"][0] == {
+        "name": "Not indexed",
+        "value": 13174,
+        "day": "2026-11-23",
+        "earlier": 25,
+    }
+    assert [c["name"] for c in d["imports"][0]["chart"]] == [
+        "Not indexed",
+        "Indexed",
+        "Impressions",
+    ]
+    assert all("members" not in g for g in groups)
+
+
+def test_a_first_overview_has_no_trend(cfg, monkeypatch, capsys, tmp_path):
+    conf(cfg, tmp_path)
+    with_snapshot(tmp_path)
+    do(monkeypatch, capsys, str(folder(tmp_path, "a.dev-Coverage-2026-11-27")))
+    _, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
+    groups = json.loads(out)["groups"]
+    assert len(groups) == 9
+    assert all(
+        (g["previous"], g["change"], g["since"]) == (None, None, None) for g in groups
+    )
+
+
+def test_issues_text_has_the_report_section_after_the_findings(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    with_snapshot(tmp_path)
+    two_overviews(tmp_path, monkeypatch, capsys)
+    code, out, _ = run_cli(monkeypatch, capsys, "issues")
+    assert code == 0 and out.startswith("findings of snapshot 1")
+    assert "nothing to report" in out
+    assert out.index("nothing to report") < out.index(
+        "Search Console report of sc-domain:a.dev"
+    )
+    assert "(exported 2026-12-04, data to 2026-11-23)" in out
+    lines = out.splitlines()
+    head = next(
+        i
+        for i, x in enumerate(lines)
+        if "validation" in x and "inspected since import" in x
+    )
+    row = next(x for x in lines[head:] if CRAWLED in x)
+    assert (
+        "Google systems" in row and "Failed" in row and "1000" in row and "-102" in row
+    )
+    cells = next(x for x in lines[head:] if "Blocked by robots.txt" in x).split("|")
+    assert [c.strip() for c in cells[1:-1]][:5] == [
+        "Blocked by robots.txt",
+        "Website",
+        "Not Started",
+        "4",
+        "new",
+    ]
+    assert "Not indexed: 13174 on 2026-11-23 (28 days before: 25)" in out
+    assert "Indexed: 18547 on 2026-11-23 (28 days before: 107)" in out
+    assert "\x1b" not in out and "‘" not in out and "–" not in out
+
+
+def test_the_group_count_leaves_out_the_reports(cfg, monkeypatch, capsys, tmp_path):
+    conf(cfg, tmp_path)
+    put_snapshot(
+        tmp_path,
+        T3,
+        {"a.dev": {}},
+        findings={"a.dev": [("title-missing", "warning", "a.dev/x")]},
+        data={"a.dev": {"pages": 1, "google": {"property": PROP}}},
+    )
+    do(monkeypatch, capsys, str(folder(tmp_path, "a.dev-Coverage-2026-11-27")))
+    _, out, _ = run_cli(monkeypatch, capsys, "issues")
+    assert "1 groups from 1 findings: 0 errors, 1 warnings" in out
+    assert out.count("ERR") == 0  # the reasons are in the table, not in the groups
+
+
+def test_a_drilldown_adds_what_google_answered_since_the_import_to_its_group(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    w, urls = known_world(cfg, monkeypatch, tmp_path, extra="inspect_budget = 4\n")
+    w.answers = {
+        urls[0]: indexed(urls[0]),
+        urls[1]: indexed(urls[1], "Soft 404", "NEUTRAL"),
+        urls[2]: indexed(urls[2], CRAWLED, "NEUTRAL"),
+        urls[3]: indexed(urls[3], CRAWLED, "NEUTRAL"),
+    }
+    do(monkeypatch, capsys, "--refresh")
+    with_snapshot(tmp_path)
+    _, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
+    d = json.loads(out)
+    g = next(g for g in d["groups"] if g["reason"] == CRAWLED)
+    assert g["refresh"] == {
+        "urls": 5,
+        "inspected": 4,
+        "fixed": 1,
+        "changed": 1,
+        "still": 2,
+        "left": 1,
+        "previous": None,
+    }
+    assert g["examples"] == [
+        {"where": urls[0], "detail": "fixed: Submitted and indexed", "link": None},
+        {"where": urls[1], "detail": "changed: Soft 404", "link": None},
+        {"where": urls[2], "detail": f"still: {CRAWLED}", "link": None},
+    ]
+    assert [x for x in d["groups"] if x["refresh"]] == [g]
+    _, out, _ = run_cli(monkeypatch, capsys, "issues")
+    row = next(x for x in out.splitlines() if CRAWLED in x and "Failed" in x)
+    assert "4 of 5: 1 fixed, 1 changed, 2 still" in row
+    assert urls[4] not in out  # the URLs come with --all
+    _, out, _ = run_cli(monkeypatch, capsys, "issues", "--all")
+    assert f"{urls[4]}  not inspected since the import" in out
+    assert f"{urls[1]}  changed: Soft 404" in out
+
+
+def test_the_urls_of_the_drilldown_before_are_counted_as_its_previous(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    with_snapshot(tmp_path)
+    do(monkeypatch, capsys, str(folder(tmp_path, "a.dev-Coverage-2026-11-27")))
+    urls = [f"https://a.dev/o{n}" for n in range(3)]
+    do(monkeypatch, capsys, str(drill(tmp_path, urls[:2])))
+    do(
+        monkeypatch,
+        capsys,
+        str(drill(tmp_path, urls, "a.dev-Coverage-Drilldown-2026-12-01")),
+    )
+    _, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
+    g = next(g for g in json.loads(out)["groups"] if g["refresh"])
+    assert (g["refresh"]["urls"], g["refresh"]["previous"], g["refresh"]["left"]) == (
+        3,
+        2,
+        3,
+    )
+
+
+def test_a_drilldown_of_a_property_with_no_overview_has_its_own_group(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    with_snapshot(tmp_path)
+    do(
+        monkeypatch,
+        capsys,
+        str(drill(tmp_path, ["https://a.dev/o1"])),
+        "--property",
+        PROP,
+    )
+    _, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
+    (g,) = json.loads(out)["groups"]
+    assert (g["reason"], g["count"], g["validation"], g["critical"]) == (
+        CRAWLED,
+        4,
+        None,
+        True,
+    )
+    assert g["refresh"]["urls"] == 1 and g["source"] == "Google"
+
+
+def test_issues_for_one_site_shows_the_reports_of_its_property_only(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    with_snapshot(tmp_path, ("a.dev", "b.dev"))
+    do(monkeypatch, capsys, str(folder(tmp_path, "a.dev-Coverage-2026-11-27")))
+    for site, n in (("a.dev", 9), ("b.dev", 0), (None, 9)):
+        _, out, _ = run_cli(
+            monkeypatch, capsys, "issues", *(["--site", site] if site else []), "--json"
+        )
+        d = json.loads(out)
+        assert len(d["groups"]) == n and len(d["imports"]) == (n and 1), site
+
+
+def test_the_status_footer_names_the_numbers_of_the_report(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    with_snapshot(tmp_path)
+    _, out, _ = run_cli(monkeypatch, capsys, "status")
+    assert "Search Console report" not in out  # none imported yet
+    do(monkeypatch, capsys, str(folder(tmp_path, "a.dev-Coverage-2026-11-27")))
+    _, out, _ = run_cli(monkeypatch, capsys, "status")
+    assert (
+        "Search Console report (exported 2026-11-27, data to 2026-11-23): "
+        "13174 not indexed, 18547 indexed: indexwatch issues"
+    ) in out
+    _, out, _ = run_cli(monkeypatch, capsys, "status", "--json")
+    assert json.loads(out)["search_console"] == [
+        {
+            "property": PROP,
+            "exported": "2026-11-27",
+            "through": "2026-11-23",
+            "not_indexed": 13174,
+            "indexed": 18547,
+        }
+    ]
+    other = folder(tmp_path, "b.dev-Coverage-2026-11-27", where="more")
+    (other / "Chart.csv").write_text("Date,Not indexed,Indexed\r\n2026-11-01,3,4\r\n")
+    do(monkeypatch, capsys, str(other))
+    _, out, _ = run_cli(monkeypatch, capsys, "status")
+    assert "Search Console report of sc-domain:b.dev (exported" in out
+    assert "Search Console report of sc-domain:a.dev (exported" in out
+
+
+def test_the_lines_of_a_chart():
+    chart = {
+        "columns": ["Date", "Not indexed", "Indexed", "Nothing"],
+        "rows": [
+            ["2026-10-26", 5, None, None],
+            ["2026-11-22", 9, 40, None],
+            ["2026-11-23", 10, None, None],
+        ],
+    }
+    assert snapshots.chart_lines(chart) == [
+        {"name": "Not indexed", "value": 10, "day": "2026-11-23", "earlier": 5},
+        {"name": "Indexed", "value": 40, "day": "2026-11-22", "earlier": None},
+    ]
+    odd = {"columns": ["Date", "N"], "rows": [["Nov 3", 1]]}
+    assert snapshots.chart_lines(odd) == [
+        {"name": "N", "value": 1, "day": "Nov 3", "earlier": None}
+    ]
+    assert snapshots.chart_lines({"columns": [], "rows": []}) == []

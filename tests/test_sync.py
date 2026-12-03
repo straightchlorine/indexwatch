@@ -1684,7 +1684,9 @@ def test_no_write_transaction_stays_open_while_the_network_is_used(
         probes.append(what)
 
     real_audit = audit.audit_page
-    monkeypatch.setattr(audit, "audit_page", lambda u: (probe("page"), real_audit(u))[1])
+    monkeypatch.setattr(
+        audit, "audit_page", lambda u, *a: (probe("page"), real_audit(u, *a))[1]
+    )
     monkeypatch.setattr(
         time, "sleep", lambda s: probe("lookup")
     )  # after each Bing/Google call

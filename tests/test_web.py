@@ -864,3 +864,79 @@ def test_redirect_to_ftp_is_not_followed(cfg, monkeypatch):
         srv.shutdown()
         srv.server_close()
     assert st == 302 and output.FAILS == [] and not web.DEAD
+
+
+# ---------------------------------------------------------------- hreflang pairs in a sitemap
+BLOG = "https://blog.example.dev"
+
+
+def test_parse_sitemap_collects_the_hreflang_pairs_of_each_url():
+    xml = fx("gsc/sitemap-hreflang.xml")
+    alternates = {}
+    rows = web.parse_sitemap(xml, alternates=alternates)
+    assert [r[0] for r in rows] == [
+        f"{BLOG}/02-eda/",
+        f"{BLOG}/en/02-eda/",
+        f"{BLOG}/about/",
+    ]
+    both = [
+        ("pl", f"{BLOG}/02-eda/"),
+        ("en", f"{BLOG}/en/02-eda/"),
+        ("x-default", f"{BLOG}/02-eda/"),
+    ]
+    assert alternates == {
+        f"{BLOG}/02-eda/": both,
+        f"{BLOG}/en/02-eda/": both,
+        f"{BLOG}/about/": [
+            ("pl", f"{BLOG}/about/")
+        ],  # once; no stylesheet, no language, no mailto
+    }
+    assert web.parse_sitemap(xml) == rows  # asking for no pairs changes nothing
+
+
+def test_the_pairs_of_a_prefixed_xhtml_namespace_and_of_a_dropped_loc():
+    xml = (
+        "<ns0:urlset xmlns:ns0='http://www.sitemaps.org/schemas/sitemap/0.9' xmlns:x='http://www.w3.org/1999/xhtml'>"
+        "<ns0:url><ns0:loc>https://a.dev/x</ns0:loc>"
+        "<x:link rel='alternate nofollow' hreflang='de' href='https://a.dev/de/x'/></ns0:url>"
+        "<ns0:url><ns0:loc>https://a.dev/ with space</ns0:loc>"
+        "<x:link rel='alternate' hreflang='de' href='https://a.dev/de/y'/></ns0:url></ns0:urlset>"
+    )
+    alternates = {}
+    assert web.parse_sitemap(xml, alternates=alternates) == [("https://a.dev/x", "")]
+    assert alternates == {"https://a.dev/x": [("de", "https://a.dev/de/x")]}
+
+
+def test_site_sitemaps_collects_the_pairs_through_an_index(cfg, monkeypatch):
+    cfg("")
+    fake_net(
+        monkeypatch,
+        {
+            "https://blog.example.dev/robots.txt": (
+                200,
+                {},
+                "Sitemap: https://blog.example.dev/i.xml\n",
+            ),
+            "https://blog.example.dev/i.xml": (
+                200,
+                {},
+                idx("https://blog.example.dev/1.xml", "https://blog.example.dev/2.xml"),
+            ),
+            "https://blog.example.dev/1.xml": (200, {}, fx("gsc/sitemap-hreflang.xml")),
+            "https://blog.example.dev/2.xml": (
+                200,
+                {},
+                urlset("https://blog.example.dev/b"),
+            ),
+        },
+    )
+    alternates = {}
+    (got,) = web.site_sitemaps("https://blog.example.dev/", alternates=alternates)
+    assert [loc for loc, _ in got[1]] == [
+        f"{BLOG}/02-eda/",
+        f"{BLOG}/en/02-eda/",
+        f"{BLOG}/about/",
+        f"{BLOG}/b",
+    ]
+    assert set(alternates) == {f"{BLOG}/02-eda/", f"{BLOG}/en/02-eda/", f"{BLOG}/about/"}
+    assert output.FAILS == []

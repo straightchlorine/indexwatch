@@ -62,3 +62,28 @@ def test_the_sites_view_cells_carry_the_palette_values_not_its_names():
     styles = {str(s.style) for s in cell.spans}
     assert styles == {output.STYLE["unsure"], output.STYLE["muted"]}
     assert not styles & set(output.STYLE) - set(output.STYLE.values())
+
+
+def test_the_filter_keeps_a_group_with_the_rows_that_have_the_text_or_all_of_them():
+    def g(key, text, group, head=False):
+        return tui_data.Row(key, [Text(text)], group=group, head=head)
+
+    rows = [
+        g("g1", "title-length: /a", "g1", True),
+        g("g1:0", "/a/x  short", "g1"),
+        g("g1:1", "/a/y  long", "g1"),
+        g("g2", "no lastmod", "g2", True),
+        g("g2:0", "b.dev", "g2"),
+    ]
+    kept, _ = tui_data.filter_rows(rows, "LONG", "")
+    assert [r.key for r in kept] == [
+        "g1",
+        "g1:1",
+    ]  # the group's row stays for the row that has the text
+    kept, _ = tui_data.filter_rows(rows, "lastmod", "")
+    assert [r.key for r in kept] == [
+        "g2",
+        "g2:0",
+    ]  # the text is in the group's own row: all of it stays
+    kept, note = tui_data.filter_rows(rows, "nope", "")
+    assert kept == [] and note == "nothing matches the filter 'nope'"

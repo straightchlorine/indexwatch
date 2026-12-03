@@ -275,7 +275,7 @@ def import_one(conn, path, override=None):
                 f"{path} names no issue in its Metadata.csv (a row Issue,<reason>)"
             )
         wanted = next(
-            (r for r in latest_rows(conn, prop) if r["reason"] == reason),
+            (r for r in snapshots.latest_rows(conn, prop) if r["reason"] == reason),
             {},
         )
         rows = [
@@ -301,7 +301,7 @@ def import_one(conn, path, override=None):
         "imported": config.utc_now(),
         "chart": chart,
     }
-    before = latest_rows(conn, prop) if overview else []
+    before = snapshots.latest_rows(conn, prop) if overview else []
     rid = store.add_report(conn, meta, rows, urls)
     store.note_urls(
         conn,
@@ -333,12 +333,6 @@ def import_one(conn, path, override=None):
             "ignored": ignored,
         }
     }
-
-
-def latest_rows(conn, prop):
-    """The reason rows of the newest overview of the property, [] when it has none."""
-    found = store.reports(conn, prop, "overview")
-    return store.report_rows(conn, found[0]["id"]) if found else []
 
 
 # ---------------------------------------------------------------- finding exports
@@ -381,64 +375,41 @@ def with_tilde(path):
 
 
 # ---------------------------------------------------------------- --refresh
-def since_import(conn, report, rows):
-    """{reason, ..., urls, inspected, fixed, changed, still, left} of a drill-down: how its URLs answered since its
-    import. Fixed is indexed now, still is the same reason, changed is another state."""
-    urls = store.report_urls(conn, report["id"])
-    known = {k["url"]: k for k in store.known_urls(conn, report["property"])}
-    since = report["imported"][:10]
-    seen = {
-        u["url"]: known[u["url"]]["checked"]
-        for u in urls
-        if u["url"] in known and (known[u["url"]]["checked"] or "") >= since
-    }
-    answers = store.answers(conn, list(seen.items()))
-    n = {"fixed": 0, "changed": 0, "still": 0}
-    for a in answers.values():
-        idx = a.get("indexStatusResult") or {}
-        state = engines.state_label(idx.get("coverageState"))
-        n[
-            "fixed"
-            if idx.get("verdict") == "PASS" or state in engines.INDEXED
-            else "still"
-            if state == report["reason"]
-            else "changed"
-        ] += 1
-    return {
-        "property": report["property"],
-        "reason": report["reason"],
-        "urls": len(urls),
-        "inspected": len(answers),
-        **n,
-        "left": len(urls) - len(answers),
-        "validation": rows[0]["validation"] if rows else None,
-    }
-
-
 def refresh(conn):
-    """Ask Google again about the URLs of the newest drill-down of each property and reason that have not been
-    inspected since the import, as many as the day's budget of the property has left, the reasons in turns.
+    """Ask Google again about the URLs of the newest drill-down of each property and reason: the person's own
+    "Validate fix". A URL is asked when its reason has not been seen as fixed (no answer since the import says
+    it is indexed now) and its last inspection is older than max_age_days or there is none, so a URL that is
+    still bad is asked about once a day. Never inspected first, then the oldest inspection, the reasons in
+    turns among equals; as many as the day's budget of the property has left.
     Returns {"properties": {property: {inspected, failed, left, stopped}}, "reports": [...]}."""
     newest = {}
     for r in store.reports(conn, kind="drilldown"):
         newest.setdefault((r["property"], r["reason"]), r)
     known = {
-        p: {k["url"]: k for k in store.known_urls(conn, p)}
+        p: {k["url"]: k["checked"] for k in store.known_urls(conn, p)}
         for p in {p for p, _ in newest}
     }
     todo = {}
     for (prop, _), r in newest.items():
-        since = r["imported"][:10]
+        fixed = {
+            u
+            for u, (_, outcome) in snapshots.answered_since(conn, r).items()
+            if outcome == "fixed"
+        }
         todo.setdefault(prop, []).append(
             [
                 u["url"]
                 for u in store.report_urls(conn, r["id"])
-                if (known[prop].get(u["url"], {}).get("checked") or "") < since
+                if u["url"] not in fixed
+                and gather.stale(known[prop].get(u["url"]), False)
             ]
         )
     done = {}
     for prop, lists in todo.items():
-        urls = [u for group in itertools.zip_longest(*lists) for u in group if u]
+        turns = dict.fromkeys(
+            u for group in itertools.zip_longest(*lists) for u in group if u
+        )
+        urls = sorted(turns, key=lambda u: known[prop].get(u) or "")
         limit = store.calls_left(
             conn, str(config.TODAY), prop, config.CFG["inspect_budget"]
         )
@@ -457,7 +428,7 @@ def refresh(conn):
     return {
         "properties": done,
         "reports": [
-            since_import(conn, r, store.report_rows(conn, r["id"]))
+            snapshots.since_import(conn, r, store.report_rows(conn, r["id"]))
             for r in newest.values()
         ],
     }

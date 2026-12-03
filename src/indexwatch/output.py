@@ -555,6 +555,7 @@ def show_group(g, all=False, indent=""):
 def show_groups(groups, all=False):
     """The groups by site. A group a root cause explains is hidden, and with all shown under that root."""
     kids = {}
+    groups = [g for g in groups if g["kind"] != "report"]
     for g in groups:
         if g["under"]:
             kids.setdefault(g["under"], []).append(g)
@@ -578,7 +579,7 @@ def show_findings(d, all=False):
         return
     show_groups(d["groups"], all)
     c = d["counts"]
-    shown = sum(all or not g["under"] for g in d["groups"])
+    shown = sum(g["kind"] != "report" and (all or not g["under"]) for g in d["groups"])
     out.print(
         f"\n{shown} groups from {len(d['findings'])} findings: [error]{c['error']} errors[/], "
         f"[warning]{c['warning']} warnings[/], [info]{c['info']} notes[/]"
