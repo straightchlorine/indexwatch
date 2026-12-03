@@ -13,7 +13,7 @@ import webbrowser
 import pytest
 from helpers import indexed, run_cli
 from rich.cells import cell_len
-from textual.content import Content
+from rich.text import Text as RichText
 from textual.widgets import DataTable
 
 from indexwatch import cli, output, store, tui, tui_data
@@ -188,8 +188,9 @@ def shown(app, sel):
 
 
 def plain(markup):
-    """The text of a border title or subtitle, which Textual keeps as markup."""
-    return Content.from_markup(markup or "").plain
+    """The text of a border title or subtitle, which Textual hands back as markup. Rich reads it: Textual 2.0's own
+    parser knows no "\\[" escape, and the app sets a Rich Text that is never parsed."""
+    return RichText.from_markup(markup or "").plain
 
 
 def note(app):

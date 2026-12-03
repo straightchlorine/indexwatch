@@ -990,7 +990,7 @@ def hint_text(kind, width, rows=5, gap=3):
 def frame_title(data, frame, rows):
     """The title in the border of the main frame: the view, what it is about and how many rows it shows (the total
     row and the members of a group are not counted), then the filter, in reverse. The frame pads it with a space on
-    each side."""
+    each side. A Text, not markup: a "[" from a path, a host or the filter stays text in every Textual version."""
     kind, arg = frame["kind"], frame["arg"]
     shown = [r for r in rows if not r.pinned and (r.head or kind != "issues")]
     count = len(shown)

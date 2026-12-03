@@ -209,6 +209,12 @@ def test_the_issues_title_says_groups_when_there_are_several():
     assert title.plain == "Issues[2 groups]"
 
 
+def test_brackets_in_a_title_are_text():
+    """The title is a Text, so a "[" from a host or the filter is shown as it is, never read as markup."""
+    title = tui_data.frame_title(None, frame("pages", "a[b].example.dev", "[q"), [])
+    assert title.plain == "Pages(a[b].example.dev)[0] </[q>"
+
+
 def test_the_page_title_has_its_path():
     title = tui_data.frame_title(None, frame("page", "https://example.dev/docs/a"), [])
     assert title.plain == "Page(/docs/a)"

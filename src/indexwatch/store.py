@@ -327,7 +327,8 @@ def open_ro(folder):
     """Open <folder>/history.db for reading only, without creating or changing anything.
 
     A missing database, or one at version 0, reads as an empty database held in memory.
-    If a plain read-only open fails, it retries as immutable, unless the write-ahead log holds data.
+    With no write-ahead log beside it, it opens as immutable, so that no -wal or -shm file is made. Otherwise a plain
+    read-only open joins the running writer's log; if that fails, it retries as immutable, unless the log holds data.
     A file of an older version is migrated in a memory copy, so the file itself stays as it is.
     """
     path = Path(folder) / "history.db"
@@ -344,8 +345,14 @@ def open_ro(folder):
     except (OSError, sqlite3.Error) as e:
         raise StoreError(f"cannot open the history database in {folder}: {e}") from e
 
+    # With no -wal or -shm beside it, nobody is writing: immutable opens it without creating them, which an older
+    # SQLite does for a plain read-only open of a WAL database. A running sync has them, so join its log instead.
+    side = [path.with_name(f"{path.name}-{x}") for x in ("wal", "shm")]
+    quiet = not any(f.exists() for f in side)
     error = None
-    for options in ("mode=ro", "mode=ro&immutable=1"):
+    for options in (
+        ("mode=ro&immutable=1",) if quiet else ("mode=ro", "mode=ro&immutable=1")
+    ):
         if "immutable" in options and has_wal(path):
             raise StoreError(
                 f"{path} has changes that are only in {path.name}-wal, and its folder cannot be written to. "
