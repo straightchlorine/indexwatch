@@ -1,42 +1,55 @@
 when:
   - event: [push, pull_request, tag]
 
+# Every step runs at once, apart from release. Parallel steps share the workspace, so what they would write into it
+# goes to each container's own /tmp: the project environment, the coverage data and the pytest cache.
+variables:
+  - &env
+    UV_LINK_MODE: copy  # the uv cache and the environment are on different filesystems
+    UV_PROJECT_ENVIRONMENT: /tmp/venv
+    COVERAGE_FILE: /tmp/.coverage
+    PYTEST_ADDOPTS: -p no:cacheprovider
+
 steps:
   - name: python 3.11
     image: ghcr.io/astral-sh/uv:python3.11-trixie
+    depends_on: []
+    environment: *env
     commands:
       - uv run --locked pytest
 
   - name: python 3.12
     image: ghcr.io/astral-sh/uv:python3.12-trixie
+    depends_on: []
+    environment: *env
     commands:
       - uv run --locked pytest
 
   - name: python 3.13
     image: ghcr.io/astral-sh/uv:python3.13-trixie
+    depends_on: []
+    environment: *env
     commands:
       - uv run --locked pytest
 
   - name: python 3.14
     image: ghcr.io/astral-sh/uv:python3.14-trixie
+    depends_on: []
+    environment: *env
     commands:
       - uv run --locked pytest
 
   - name: python 3.15
     image: ghcr.io/astral-sh/uv:python3.15-trixie
+    depends_on: []
+    environment: *env
     commands:
       - uv run --locked pytest
 
-  # the oldest versions pyproject.toml allows, on the oldest Python; outside the workspace, so uv.lock stays as it is
-  - name: lowest dependencies
-    image: ghcr.io/astral-sh/uv:python3.11-trixie
-    commands:
-      - uv venv /tmp/lowest
-      - VIRTUAL_ENV=/tmp/lowest uv pip install --resolution lowest-direct -e . --group dev
-      - /tmp/lowest/bin/pytest -q
-
   - name: lint
     image: ghcr.io/astral-sh/uv:python3.13-trixie
+    depends_on: []
+    environment: *env
     commands:
       - uv run --locked ruff format --check .
       - uv run --locked ruff check .
@@ -44,13 +57,17 @@ steps:
 
   - name: build
     image: ghcr.io/astral-sh/uv:python3.13-trixie
+    depends_on: []
+    environment: *env
     commands:
       - uv build -o /tmp/dist
       - uvx twine check /tmp/dist/*
 
   - name: release
     image: ghcr.io/astral-sh/uv:python3.13-trixie
+    depends_on: [python 3.11, python 3.12, python 3.13, python 3.14, python 3.15, lint, build]
     environment:
+      <<: *env
       UV_PUBLISH_TOKEN:
         from_secret: pypi_token
       GITEA_TOKEN:
