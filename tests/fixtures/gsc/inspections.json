@@ -1,0 +1,1096 @@
+{
+ "https://docs.data.example.dev/data-platform/kafka-streaming/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=4K1U6sWW0Hn89teTnQSOqg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://docs.portal.example.dev/about/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=X3aILYRzVZ3oaJ9cX6VK7Q&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-10-30T05:08:16Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://docs.portal.example.dev/about/",
+   "userCanonical": "https://docs.portal.example.dev/about/",
+   "referringUrls": [
+    "https://docs.portal.example.dev/getting-started/"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://docs.portal.example.dev/architecture/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Vd-7YcSIyK1RAKI-DzwCDw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-03T02:47:19Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://docs.portal.example.dev/architecture/",
+   "userCanonical": "https://docs.portal.example.dev/architecture/",
+   "referringUrls": [
+    "https://docs.portal.example.dev/getting-started/"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://blog.example.dev/en/02-eda/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=M3NH7UNFVxUSItjSShwjZw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-09-30T20:08:00Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://blog.example.dev/en/02-eda/",
+   "userCanonical": "https://blog.example.dev/en/02-eda/",
+   "referringUrls": [
+    "https://blog.example.dev/sitemap.xml"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://blog.example.dev/en/03-regression-laptime/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=0lZTWFC5awGjOTzRdAplEQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-15T09:31:16Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://blog.example.dev/en/03-regression-laptime/",
+   "userCanonical": "https://blog.example.dev/en/03-regression-laptime/",
+   "referringUrls": [
+    "https://blog.example.dev/en/05-error-analysis/"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://blog.example.dev/en/04-classification-podium/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=PC5_9zjaSqI4uGCwdLQsBA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-16T11:02:30Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://blog.example.dev/en/04-classification-podium/",
+   "userCanonical": "https://blog.example.dev/en/04-classification-podium/",
+   "referringUrls": [
+    "https://blog.example.dev/en/05-error-analysis/"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://tools.example.dev/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=1dicpRhRq74r4enYaAWP_g&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://example.dev/blog/voice-interrupt-handling": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=gm2TXPec99lt4j7ewnBdkQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-09-15T07:10:06Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://example.dev/blog/voice-interrupt-handling",
+   "userCanonical": "https://example.dev/blog/voice-interrupt-handling",
+   "referringUrls": [
+    "https://example.dev/sitemap.xml"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://example.dev/work/honeywatch": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=vPKZjuI8v52ORO60eTlhUg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Discovered - currently not indexed",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED",
+   "crawledAs": "CRAWLING_USER_AGENT_UNSPECIFIED",
+   "sitemap": [
+    "https://example.dev/sitemap.xml"
+   ],
+   "referringUrls": [
+    "https://example.dev/sitemap.xml"
+   ]
+  }
+ },
+ "https://shop.example.dev/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=z6raGVj9BD9QFUXMlYM2xA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/about/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=mZ4eHKDaOf_1-AiwIDyAaA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/archive/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=fCZeSGItdCyTThhvvv_gmA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/commands/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=GQWFiDefoGCyzFC0ArzeSw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/configuration/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=9xutQAdfMCbM6XuZblXarw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/en/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=ss6t1dWBL70TpSVEFiW8iQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/en/about/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=0oK7CdyD3ypvIAMmObz4KQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/en/archive/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=BXGG0poK3wK3LVwdJ0f-Qg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/en/commands/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=qkgXukyPJXeKr8io0y4uPg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/en/configuration/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=2zWaQOaCTnNs__ESBYt7lw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/en/rules/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=kVwW_pJrXdXYKJGzCNND4Q&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/en/year/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Hs9WpWanTP5S3zwywuEr-Q&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/rules/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=mHJn2-zV4dW5g_TSI8tsbQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://shop.example.dev/year/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=u0n-ui-rmo677LjyAmkwFg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://blog.example.dev/02-eda/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=ktN3PjuVGG5UCpyfXIN39w&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-10-01T00:20:18Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://blog.example.dev/02-eda/",
+   "userCanonical": "https://blog.example.dev/02-eda/",
+   "referringUrls": [
+    "https://blog.example.dev/03-regression-laptime/",
+    "https://blog.example.dev/01-build-dataset/"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://blog.example.dev/04-classification-podium/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=eELTz3-zsqHjOfWHqDQ7Kg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-10-22T10:41:16Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://blog.example.dev/04-classification-podium/",
+   "userCanonical": "https://blog.example.dev/04-classification-podium/",
+   "referringUrls": [
+    "https://blog.example.dev/03-regression-laptime/",
+    "https://blog.example.dev/01-build-dataset/"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://tools.example.dev/en/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=izGJAG6pXo5qDRWxXWDTsw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-13T00:17:50Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://tools.example.dev/en/",
+   "userCanonical": "https://tools.example.dev/en/",
+   "referringUrls": [
+    "https://tools.example.dev/en/about/",
+    "https://tools.example.dev/en/sitemap.xml"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://docs.portal.example.dev/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=oqdjRn4YrpZrwwILBqtrKg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-10-26T21:35:12Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://docs.portal.example.dev/",
+   "userCanonical": "https://docs.portal.example.dev/",
+   "referringUrls": [
+    "https://docs.portal.example.dev/getting-started/"
+   ],
+   "crawledAs": "MOBILE",
+   "sitemap": [
+    "https://docs.portal.example.dev/sitemap.xml"
+   ]
+  }
+ },
+ "https://example.dev/blog/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=4WzUtCcOZfKzIT788j8Dng&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://wiki.example.dev/t/Rojda_Sekers%C3%B6z?budget=8000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=w7PUTtgy6Ud4zFKXZ1XnBg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T21:03:50Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/Rojda_Sekers%C3%B6z?budget=8000",
+   "userCanonical": "https://wiki.example.dev/t/Rojda_Sekers%C3%B6z",
+   "referringUrls": [
+    "https://wiki.example.dev/t/Evil_(Swedish_TV_series)?budget=8000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/Suhaag_(1979_film)?budget=8000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=8ozGk5kHI9Q1smw7LKowOQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-20T10:34:54Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/Suhaag_(1979_film)?budget=8000",
+   "userCanonical": "https://wiki.example.dev/t/Suhaag_(1979_film)",
+   "referringUrls": [
+    "https://wiki.example.dev/t/Coolie_(1983_Hindi_film)?budget=8000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/Tahoe_Biltmore?budget=8000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=migID9oOucyuY5WPFGNWFA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-22T16:04:59Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/Tahoe_Biltmore?budget=8000",
+   "userCanonical": "https://wiki.example.dev/t/Tahoe_Biltmore",
+   "referringUrls": [
+    "https://wiki.example.dev/t/Four_Seasons_Resort_The_Biltmore_Santa_Barbara"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/%C3%81nimas_Trujano_(film)?budget=32000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=-0VftOIRHhBPoOIOcrg72Q&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-20T03:38:13Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/%C3%81nimas_Trujano_(film)?budget=32000",
+   "userCanonical": "https://wiki.example.dev/t/%C3%81nimas_Trujano_(film)",
+   "referringUrls": [
+    "https://wiki.example.dev/t/Deep_River_(film)?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  },
+  "richResultsResult": {
+   "verdict": "PASS",
+   "detectedItems": [
+    {
+     "richResultType": "Breadcrumbs",
+     "items": [
+      {
+       "name": "Unnamed item"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards?budget=32000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=v1E-aB7U6i75TE02j5mSBw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T17:53:00Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards?budget=32000",
+   "userCanonical": "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards",
+   "referringUrls": [
+    "https://wiki.example.dev/t/7th_Japan_Film_Professional_Awards?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/16th_Japan_Film_Professional_Awards?budget=32000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Xh_18WF1st7EmOVz5n5A9A&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T18:24:16Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/16th_Japan_Film_Professional_Awards?budget=32000",
+   "userCanonical": "https://wiki.example.dev/t/16th_Japan_Film_Professional_Awards",
+   "referringUrls": [
+    "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/1925_Indianapolis_500?budget=8000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=bY6ZKgY3tr9YPh248FG8VA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-22T08:38:26Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/1925_Indianapolis_500?budget=8000",
+   "userCanonical": "https://wiki.example.dev/t/1925_Indianapolis_500",
+   "referringUrls": [
+    "https://wiki.example.dev/t/1935_Indianapolis_500?budget=8000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/1936_Belgian_general_election?budget=8000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=arQxc7ssWD7sGNXscBqd2Q&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-23T19:52:30Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/1936_Belgian_general_election?budget=8000",
+   "userCanonical": "https://wiki.example.dev/t/1936_Belgian_general_election",
+   "referringUrls": [
+    "https://wiki.example.dev/t/1912_Belgian_general_election"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/1977_in_New_Zealand_television?budget=32000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=yWP0T6bRw8UBfZts7aC2eQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-23T23:04:06Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/1977_in_New_Zealand_television?budget=32000",
+   "userCanonical": "https://wiki.example.dev/t/1977_in_New_Zealand_television",
+   "referringUrls": [
+    "https://wiki.example.dev/t/A_Week_of_It?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/1993_Buffalo_Bills_season?budget=32000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=HHNNPgQqxet0Y1kSZc1Hew&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-23T19:33:33Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/1993_Buffalo_Bills_season?budget=32000",
+   "userCanonical": "https://wiki.example.dev/t/1993_Buffalo_Bills_season",
+   "referringUrls": [
+    "https://wiki.example.dev/t/1991_Buffalo_Bills_season?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  },
+  "richResultsResult": {
+   "verdict": "PASS",
+   "detectedItems": [
+    {
+     "richResultType": "Breadcrumbs",
+     "items": [
+      {
+       "name": "Unnamed item"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "https://wiki.example.dev/t/1996_in_architecture?budget=2000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=uls1lcNAUk87H6aheag0Qw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T17:32:17Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/1996_in_architecture?budget=2000",
+   "userCanonical": "https://wiki.example.dev/t/1996_in_architecture",
+   "referringUrls": [
+    "https://wiki.example.dev/t/7132_Thermal_Baths?budget=2000"
+   ],
+   "crawledAs": "MOBILE"
+  },
+  "richResultsResult": {
+   "verdict": "PASS",
+   "detectedItems": [
+    {
+     "richResultType": "Breadcrumbs",
+     "items": [
+      {
+       "name": "Unnamed item"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "https://wiki.example.dev/t/1997_Cannes_Film_Festival?budget=32000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=OcZC9-butUNIVgG8Ryn9Vw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T19:10:47Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/1997_Cannes_Film_Festival?budget=32000",
+   "userCanonical": "https://wiki.example.dev/t/1997_Cannes_Film_Festival",
+   "referringUrls": [
+    "https://wiki.example.dev/t/1991_Cannes_Film_Festival?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/1999%E2%80%932000_First_League_of_FR_Yugoslavia?budget=32000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=q3Brbn9B287PMMmFOBPsIg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Alternate page with proper canonical tag",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-20T03:36:43Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/1999%E2%80%932000_First_League_of_FR_Yugoslavia?budget=32000",
+   "userCanonical": "https://wiki.example.dev/t/1999%E2%80%932000_First_League_of_FR_Yugoslavia",
+   "referringUrls": [
+    "https://wiki.example.dev/t/1992%E2%80%9393_First_League_of_FR_Yugoslavia?budget=32000",
+    "https://wiki.example.dev/t/FK_Partizan?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/2003_Seattle_Seahawks_season?budget=32000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Z0Rbx0ti86jCEQWKuD6Byg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T10:11:29Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/2003_Seattle_Seahawks_season?budget=32000",
+   "userCanonical": "https://wiki.example.dev/t/2003_Seattle_Seahawks_season",
+   "referringUrls": [
+    "https://wiki.example.dev/t/2009_Seattle_Seahawks_season?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  },
+  "richResultsResult": {
+   "verdict": "PASS",
+   "detectedItems": [
+    {
+     "richResultType": "Breadcrumbs",
+     "items": [
+      {
+       "name": "Unnamed item"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "https://wiki.example.dev/t/Balcony_on_the_Moon": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=E49YaMQ5Rb11lrdRV2WkcA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T11:52:57Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/Balcony_on_the_Moon",
+   "userCanonical": "https://wiki.example.dev/t/Balcony_on_the_Moon",
+   "referringUrls": [
+    "https://wiki.example.dev/t/Balcony_on_the_Moon?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/Brian_Greenspan": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=cGEeWOqqHxda5Otd49grkg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T15:06:54Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/Brian_Greenspan",
+   "userCanonical": "https://wiki.example.dev/t/Brian_Greenspan",
+   "referringUrls": [
+    "https://wiki.example.dev/t/Brian_Greenspan?budget=2000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "http://wiki.example.dev/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=fBOzlpmeVtRQvk0qbEe1Ew&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Page with redirect",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-19T21:17:09Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/",
+   "userCanonical": "https://wiki.example.dev/",
+   "referringUrls": [
+    "https://github.com/acme/wiki/pull/37"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=n08YTPRUj7s6aDkNBbhsUw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-17T12:53:48Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/",
+   "userCanonical": "https://wiki.example.dev/",
+   "referringUrls": [
+    "https://wiki.example.dev/sitemap.xml",
+    "http://wiki.example.dev/",
+    "https://plugmcp.ai/mcp?sort=newest&transport=stdio&page=2"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/machines": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Nx2aKpBGTcKJThdrYxNUmA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-16T21:15:44Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/machines",
+   "userCanonical": "https://wiki.example.dev/machines",
+   "referringUrls": [
+    "https://wiki.example.dev/sitemap.xml",
+    "https://wiki.example.dev/t/Rogers_Pass_(Montana)",
+    "https://wiki.example.dev/t/TensorFlow?budget=8000",
+    "http://wiki.example.dev/",
+    "https://wiki.example.dev/t/VisionQuest?budget=32000",
+    "https://wiki.example.dev/"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=6OZ8U_nnGO3AgM6D_FFwwQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-23T23:43:57Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/",
+   "userCanonical": "https://wiki.example.dev/t/",
+   "referringUrls": [
+    "https://wiki.example.dev/sitemap.xml",
+    "https://wiki.example.dev/t/Ciryl_Gane?budget=8000",
+    "https://wiki.example.dev/t"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/13th_Youth_in_Film_Awards": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=KLO0mVW7Dmn8WKi3VtZHrQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-20T22:20:04Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/13th_Youth_in_Film_Awards",
+   "userCanonical": "https://wiki.example.dev/t/13th_Youth_in_Film_Awards",
+   "referringUrls": [
+    "https://wiki.example.dev/t/13th_Youth_in_Film_Awards?budget=8000"
+   ],
+   "crawledAs": "MOBILE"
+  },
+  "richResultsResult": {
+   "verdict": "PASS",
+   "detectedItems": [
+    {
+     "richResultType": "Breadcrumbs",
+     "items": [
+      {
+       "name": "Unnamed item"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "https://wiki.example.dev/t/2012%E2%80%9313_Serbian_SuperLiga": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=S60L9gjM3UvPG7RkedVq0Q&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T17:00:10Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/2012%E2%80%9313_Serbian_SuperLiga",
+   "userCanonical": "https://wiki.example.dev/t/2012%E2%80%9313_Serbian_SuperLiga",
+   "referringUrls": [
+    "https://wiki.example.dev/t/2012%E2%80%9313_Serbian_SuperLiga?budget=8000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/2018%E2%80%9319_Premiership_Rugby_Cup": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=meLjAJHwJ6G2RvGfccGCRw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-19T04:19:17Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/2018%E2%80%9319_Premiership_Rugby_Cup",
+   "userCanonical": "https://wiki.example.dev/t/2018%E2%80%9319_Premiership_Rugby_Cup",
+   "referringUrls": [
+    "https://wiki.example.dev/t/2018%E2%80%9319_Premiership_Rugby_Cup?budget=8000"
+   ],
+   "crawledAs": "MOBILE"
+  },
+  "richResultsResult": {
+   "verdict": "PASS",
+   "detectedItems": [
+    {
+     "richResultType": "Breadcrumbs",
+     "items": [
+      {
+       "name": "Unnamed item"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "https://wiki.example.dev/t/2025_Streamer_Awards": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=lau-sFJ0fv3r1HbwcJZbxg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-18T17:44:55Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/2025_Streamer_Awards",
+   "userCanonical": "https://wiki.example.dev/t/2025_Streamer_Awards",
+   "referringUrls": [
+    "https://wiki.example.dev/t/2025_Streamer_Awards?budget=2000"
+   ],
+   "crawledAs": "MOBILE"
+  },
+  "richResultsResult": {
+   "verdict": "PASS",
+   "detectedItems": [
+    {
+     "richResultType": "Breadcrumbs",
+     "items": [
+      {
+       "name": "Unnamed item"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "https://wiki.example.dev/t/2nd_Astra_Creative_Arts_Awards": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=PD56UwwYdBivlH_iUsqvGw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-22T15:24:49Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/2nd_Astra_Creative_Arts_Awards",
+   "userCanonical": "https://wiki.example.dev/t/2nd_Astra_Creative_Arts_Awards",
+   "referringUrls": [
+    "https://wiki.example.dev/t/2nd_Astra_Creative_Arts_Awards?budget=8000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/45th_Filmfare_Awards": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=87Z_VGAfzHQm3tL1s7fSnQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-21T09:10:07Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/45th_Filmfare_Awards",
+   "userCanonical": "https://wiki.example.dev/t/45th_Filmfare_Awards",
+   "referringUrls": [
+    "https://wiki.example.dev/t/45th_Filmfare_Awards?budget=2000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/52nd_Tony_Awards": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Q-eWA0okS3vmOaq_Vh4YXw&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "Crawled - currently not indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-23T10:46:00Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/52nd_Tony_Awards",
+   "userCanonical": "https://wiki.example.dev/t/52nd_Tony_Awards",
+   "referringUrls": [
+    "https://wiki.example.dev/t/52nd_Tony_Awards?budget=32000",
+    "https://wiki.example.dev/t/52nd_Tony_Awards?budget=8000"
+   ],
+   "crawledAs": "MOBILE"
+  }
+ },
+ "https://wiki.example.dev/t/56th_Filmfare_Awards": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=p7sZNb7EtvoAse7GlOGPeQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-19T21:14:25Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://wiki.example.dev/t/56th_Filmfare_Awards",
+   "userCanonical": "https://wiki.example.dev/t/56th_Filmfare_Awards",
+   "referringUrls": [
+    "https://wiki.example.dev/t/56th_Filmfare_Awards?budget=32000"
+   ],
+   "crawledAs": "MOBILE"
+  },
+  "richResultsResult": {
+   "verdict": "PASS",
+   "detectedItems": [
+    {
+     "richResultType": "Breadcrumbs",
+     "items": [
+      {
+       "name": "Unnamed item"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "https://wiki.example.dev/t/Big_Campbell's_Soup_Can_with_Can_Opener_(Vegetable)": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=uSCrf3tbD8sgiGysMWNgkg&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://wiki.example.dev/t/Bankhead_Tunnel": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=PgdquUXAYwxNoBYsdAwEUA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://wiki.example.dev/t/Emily_Gravett": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=OSo9IzcBGAYNa69-GT2qTQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://wiki.example.dev/t/Super_Bowl_XXIV": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=bTGvwdiO1OhREEXWfZ_i0w&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://wiki.example.dev/t/Rio_Shimamoto": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=XASEutAgBcIOBuQ5tibM1w&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://wiki.example.dev/t/List_of_transfers_of_Segunda_Divisi%C3%B3n_%E2%80%93_2005%E2%80%9306_season": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Pr1D9-u-BLvx_YbYQKJbrA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://wiki.example.dev/t/Stewart_Jackson": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=V_edb9yWUFHuCkF41N_HxA&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://wiki.example.dev/t/List_of_Alain_Delon_performances": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Q6cS4nbVVlhirhtUfJLH5Q&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://wiki.example.dev/t/Chris_Westry": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=uTBZWgiYxUYFldgtqbSfJQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "NEUTRAL",
+   "coverageState": "URL is unknown to Google",
+   "robotsTxtState": "ROBOTS_TXT_STATE_UNSPECIFIED",
+   "indexingState": "INDEXING_STATE_UNSPECIFIED",
+   "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
+  }
+ },
+ "https://example.dev/blog/bad-breadcrumbs": {
+  "_note": "synthetic",
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=KLO0mVW7Dmn8WKi3VtZHrQ&utm_medium=link&utm_source=api",
+  "indexStatusResult": {
+   "verdict": "PASS",
+   "coverageState": "Submitted and indexed",
+   "robotsTxtState": "ALLOWED",
+   "indexingState": "INDEXING_ALLOWED",
+   "lastCrawlTime": "2026-11-20T22:20:04Z",
+   "pageFetchState": "SUCCESSFUL",
+   "googleCanonical": "https://example.dev/blog/bad-breadcrumbs",
+   "userCanonical": "https://example.dev/blog/bad-breadcrumbs",
+   "referringUrls": [
+    "https://example.dev/sitemap.xml"
+   ],
+   "crawledAs": "MOBILE"
+  },
+  "richResultsResult": {
+   "verdict": "FAIL",
+   "detectedItems": [
+    {
+     "richResultType": "Breadcrumbs",
+     "items": [
+      {
+       "name": "Unnamed item",
+       "issues": [
+        {
+         "issueMessage": "Missing field \"item\"",
+         "severity": "ERROR"
+        },
+        {
+         "issueMessage": "Missing field \"name\"",
+         "severity": "WARNING"
+        }
+       ]
+      },
+      {
+       "name": "Unnamed item",
+       "issues": [
+        {
+         "issueMessage": "Missing field \"item\"",
+         "severity": "ERROR"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

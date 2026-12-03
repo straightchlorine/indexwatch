@@ -161,16 +161,16 @@ def url_reason(cols, lastmod, stale_days):
 
 def show_bing_submit(d):
     output.out.print(
-        "[bold green]APPLY[/]"
+        "[apply]APPLY[/]"
         if d["apply"]
-        else "[bold yellow]DRY RUN[/] nothing is submitted; add --apply",
+        else "[dry]DRY RUN[/] nothing is submitted; add --apply",
         f"- stale after {d['stale_days']} days\n",
     )
     show_results(d["sitemaps"], ("site", "sitemap", "reason", "result"))
     for u in d["urls"]:
         if u.get("skipped"):
             output.out.print(
-                f"\n{output.short(u['site'])}: [red]{escape(u['skipped'])}[/]"
+                f"\n{output.short(u['site'])}: [bad]{escape(u['skipped'])}[/]"
             )
             continue
         output.out.print(
@@ -179,7 +179,7 @@ def show_bing_submit(d):
         )
         for i, c in enumerate(u["candidates"]):
             output.out.print(
-                f"  {'' if i < u['room'] else '[red]SKIPPED (quota)[/] '}{output.short(c['url'])}  [dim]({escape(c['reason'])})[/]"
+                f"  {'' if i < u['room'] else '[bad]SKIPPED (quota)[/] '}{output.short(c['url'])}  [muted]({escape(c['reason'])})[/]"
             )
 
 
@@ -187,9 +187,9 @@ def fmt_result(res):
     return (
         "-"
         if res is None
-        else "[green]submitted[/]"
+        else "[good]submitted[/]"
         if res == "submitted"
-        else f"[red]{escape(res)}[/]"
+        else f"[bad]{escape(res)}[/]"
     )
 
 
@@ -207,7 +207,7 @@ def show_results(rows, cols):
                 for c in cols
             )
         )
-    output.out.print(t if t.row_count else "[green]no sitemap needs resubmitting[/]")
+    output.out.print(t if t.row_count else "[good]no sitemap needs resubmitting[/]")
 
 
 def failed(rows):
@@ -284,19 +284,19 @@ def show_submit(d):
     for name in d["not_connected"]:
         how = config.bing_how() if name == "Bing" else config.google_how()
         output.out.print(
-            f"[yellow]{name} is not connected: skipped.[/]\n[dim]{escape(how)}[/]\n"
+            f"[unsure]{name} is not connected: skipped.[/]\n[muted]{escape(how)}[/]\n"
         )
     if d["bing"]:
-        output.out.print("[bold]BING[/]")
+        output.out.print("[bing]BING[/]")
         show_bing_submit(d["bing"])
     if d["google"] is not None:
         output.out.print(
-            "\n[bold]GOOGLE[/] [dim](writing needs Full permission for the service account in Search Console)[/]"
+            "\n[google]GOOGLE[/] [muted](writing needs Full permission for the service account in Search Console)[/]"
         )
         show_results(d["google"], ("sitemap", "reason", "result"))
         for host in d["no_property"]:
             output.out.print(
-                f"[yellow]{escape(host)}[/]: not in Search Console, skipped"
+                f"[unsure]{escape(host)}[/]: not in Search Console, skipped"
             )
 
 
@@ -389,31 +389,31 @@ def cmd_list_sync(a):
 
     def render(d):
         output.out.print(
-            "[bold green]APPLY[/]"
+            "[apply]APPLY[/]"
             if d["apply"]
-            else "[bold yellow]DRY RUN[/] nothing is written; add --apply",
+            else "[dry]DRY RUN[/] nothing is written; add --apply",
             f"- {escape(d['list'])}\n",
         )
         for u in d["add"]:
-            output.out.print(f"[green]ADD   [/] {escape(u)}")
+            output.out.print(f"[good]ADD   [/] {escape(u)}")
         for r in d["remove"]:
             output.out.print(
-                f"[red]REMOVE[/] {escape(r['line'])}  [dim]({r['reason']})[/]"
+                f"[bad]REMOVE[/] {escape(r['line'])}  [muted]({r['reason']})[/]"
             )
         for u in d["stale"]:
             output.out.print(
-                f"[yellow]STALE [/] {escape(u)}  [dim](not in any sitemap; kept)[/]"
+                f"[unsure]STALE [/] {escape(u)}  [muted](not in any sitemap; kept)[/]"
             )
         output.out.print(
             f"\n{len(d['add'])} to add, {len(d['remove'])} to remove, {len(d['stale'])} stale (never removed)"
         )
         if d["written"]:
             output.out.print(
-                f"[green]written[/], previous content in {escape(d['list'])}.bak"
+                f"[good]written[/], previous content in {escape(d['list'])}.bak"
             )
         for sm in d["failed_sitemaps"]:
             output.out.print(
-                f"[red]could not fetch sitemap[/] {escape(sm)}: the add list may be incomplete"
+                f"[bad]could not fetch sitemap[/] {escape(sm)}: the add list may be incomplete"
                 + (", nothing written" if d["apply"] else "")
             )
 
@@ -439,4 +439,4 @@ def log_write(command, target, result):
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except OSError as e:
-        output.err.print(f"[red]could not write writes.log:[/] {escape(str(e))}")
+        output.err.print(f"[bad]could not write writes.log:[/] {escape(str(e))}")

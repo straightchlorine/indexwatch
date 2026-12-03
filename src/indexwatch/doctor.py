@@ -221,7 +221,7 @@ def next_step(doc):
 
 
 def line(status, name, text):
-    color = {"ok": "green", "missing": "yellow"}.get(status, "red")
+    color = {"ok": "good", "missing": "unsure"}.get(status, "bad")
     output.out.print(f"[{color}]{status:<8}[/] {name:<8} {escape(text)}", soft_wrap=True)
 
 

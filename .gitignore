@@ -9,6 +9,12 @@ client_secret*.json
 *.db
 *.csv
 .cache/
+!tests/fixtures/**
+
+# Search Console exports (the Page indexing report): your own data, never commit
+*-Coverage-*.zip
+*-Coverage-Drilldown-*.zip
+*-Coverage-*/
 
 # python
 __pycache__/

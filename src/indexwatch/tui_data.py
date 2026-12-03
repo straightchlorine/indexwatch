@@ -6,7 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from rich.cells import cell_len
-from rich.text import Text
+from rich.text import Span, Text
 
 from indexwatch import config, output, snapshots, store, urltools
 
@@ -232,7 +232,7 @@ def site_row(data, r, per, narrow):
     )
     f = data.counts if total else r["findings"]
     cells = [
-        txt("total" if total else host, style="bold" if total else ""),
+        txt("total" if total else host, style=output.STYLE["strong"] if total else ""),
         txt(r["pages"], True),
         engine_cell(r, "google", nc),
         engine_cell(r, "bing", nc),
@@ -256,11 +256,15 @@ def engine_cell(r, e, nc):
     key = "indexed" if e == "google" else "known"
     asked = r[f"{e}_looked_up"]
     if not asked:
-        return txt(NOT_CONNECTED if e in nc else "-", style="dim")
-    return Text.from_markup(
-        output.frac(r[f"{e}_{key}"], asked, r["pages"] - asked),
-        justify="default",
+        return txt(NOT_CONNECTED if e in nc else "-", style=output.STYLE["muted"])
+    cell = Text.from_markup(
+        output.frac(r[f"{e}_{key}"], asked, r["pages"] - asked), justify="default"
     )
+    # Textual has no console theme: the palette's names become its values
+    cell.spans = [
+        Span(s.start, s.end, output.STYLE.get(str(s.style), s.style)) for s in cell.spans
+    ]
+    return cell
 
 
 def impressions_cell(r, e, nc):
@@ -339,8 +343,10 @@ def pages_rows(data, host, sort, narrow):
 def state_cell(p, key, yes, no, engine, nc):
     v = p[key]
     if v is None:
-        return txt(NOT_CONNECTED if engine in nc else NOT_CHECKED, style="dim")
-    return txt(yes if v else no, style="green" if v else "red")
+        return txt(
+            NOT_CONNECTED if engine in nc else NOT_CHECKED, style=output.STYLE["muted"]
+        )
+    return txt(yes if v else no, style=output.STYLE["good" if v else "bad"])
 
 
 def day_cell(v):
@@ -378,7 +384,12 @@ def changes_rows(data, narrow):
         rows.append(
             Row(
                 str(i),
-                [txt(label, style=color), txt(host or "-"), txt(page), txt(full)],
+                [
+                    txt(label, style=output.STYLE[color]),
+                    txt(host or "-"),
+                    txt(page),
+                    txt(full),
+                ],
                 target,
                 url if target else None,
                 host,
@@ -404,7 +415,7 @@ def issues_rows(data, narrow):
             Row(
                 str(i),
                 [
-                    txt(x["severity"], style=output.SEV[x["severity"]]),
+                    txt(x["severity"], style=output.STYLE[x["severity"]]),
                     txt(x["code"]),
                     txt(x["where"]),
                     txt(x["finding"]),
@@ -465,28 +476,28 @@ def page_text(data, url):
     p = data.by_url[url]
     nc = data.sites.get(p["host"], {}).get("not_connected", [])
     out = Text()
-    out.append(f"{output.printable(url)}\n", style="bold")
+    out.append(f"{output.printable(url)}\n", style=output.STYLE["strong"])
     title = (p["title"] or "(no title)") if p["a_checked"] else NOT_CHECKED
-    out.append(f"{output.printable(title)}\n\n", style="dim")
-    out.append("Google\n", style="bold")
+    out.append(f"{output.printable(title)}\n\n", style=output.STYLE["muted"])
+    out.append("Google\n", style=output.STYLE["strong"])
     g = p["g_indexed"]
     if g is None and "google" in nc:
-        page_line(out, "state", NOT_CONNECTED, "dim")
+        page_line(out, "state", NOT_CONNECTED, output.STYLE["muted"])
     else:
         google_lines(out, p, url)
-    out.append("Bing\n", style="bold")
+    out.append("Bing\n", style=output.STYLE["strong"])
     if p["b_known"] is None and "bing" in nc:
-        page_line(out, "state", NOT_CONNECTED, "dim")
+        page_line(out, "state", NOT_CONNECTED, output.STYLE["muted"])
     else:
         bing_lines(out, p)
-    out.append("The page\n", style="bold")
+    out.append("The page\n", style=output.STYLE["strong"])
     audit_lines(out, p)
     found = data.by_place.get(urltools.bare(url), [])
-    out.append(f"Findings ({len(found)})\n", style="bold")
+    out.append(f"Findings ({len(found)})\n", style=output.STYLE["strong"])
     for x in found:
-        out.append(f"  {x['severity']:<8}", style=output.SEV[x["severity"]])
+        out.append(f"  {x['severity']:<8}", style=output.STYLE[x["severity"]])
         out.append(output.printable(f"{x['code']}  {x['finding']}") + "\n")
-    out.append("History\n", style="bold")
+    out.append("History\n", style=output.STYLE["strong"])
     for when, what in history(url):
         out.append(f"  {when}  {output.printable(what)}\n")
     return out
@@ -505,12 +516,20 @@ def checked_day(value, when):
 def google_lines(out, p, url):
     g = p["g_indexed"]
     if g is None:
-        page_line(out, "state", NOT_CHECKED, "dim")
+        page_line(out, "state", NOT_CHECKED, output.STYLE["muted"])
     elif g:
-        page_line(out, "state", f"indexed ({p['g_state'] or 'no state given'})", "green")
+        page_line(
+            out,
+            "state",
+            f"indexed ({p['g_state'] or 'no state given'})",
+            output.STYLE["good"],
+        )
     else:
         page_line(
-            out, "state", f"not indexed: {p['g_state'] or 'no state given'}", "red"
+            out,
+            "state",
+            f"not indexed: {p['g_state'] or 'no state given'}",
+            output.STYLE["bad"],
         )
     page_line(out, "last crawl", checked_day(p["g_crawled"], p["g_checked"]))
     if p["g_canonical"] and p["g_canonical"] != url:
@@ -521,11 +540,11 @@ def google_lines(out, p, url):
 def bing_lines(out, p):
     b = p["b_known"]
     if b is None:
-        page_line(out, "known", NOT_CHECKED, "dim")
+        page_line(out, "known", NOT_CHECKED, output.STYLE["muted"])
     elif b:
-        page_line(out, "known since", p["b_seen"] or "-", "green")
+        page_line(out, "known since", p["b_seen"] or "-", output.STYLE["good"])
     else:
-        page_line(out, "known", "no, Bing does not know this page", "red")
+        page_line(out, "known", "no, Bing does not know this page", output.STYLE["bad"])
     page_line(out, "last crawl", checked_day(p["b_crawled"], p["b_checked"]))
     page_line(out, "we checked", p["b_checked"] or NOT_CHECKED)
 
@@ -565,10 +584,13 @@ def crumbs(stack, data):
 def header_text(data, stack, progress, columns):
     """The two header lines: the open views and the running sync, then the snapshot and what is not connected."""
     t, s = data.status, data.snap
-    first = Text(output.printable(f"indexwatch  {crumbs(stack, data)}"), style="bold")
+    first = Text(
+        output.printable(f"indexwatch  {crumbs(stack, data)}"),
+        style=output.STYLE["strong"],
+    )
     if progress:
         room = max(columns - cell_len(first.plain) - len("   sync: ") - 2, 10)
-        first.append(f"   sync: {cut(progress, room)}", style="cyan")
+        first.append(f"   sync: {cut(progress, room)}", style=output.STYLE["head"])
     line = (
         f"snapshot {s['id']} taken {store.minute(s['finished'])} UTC "
         f"({snapshots.ago(s['finished'])}); Google traffic to {t['through']['google'] or '-'}, "
@@ -576,13 +598,13 @@ def header_text(data, stack, progress, columns):
     )
     second = Text(line)
     for n in t["not_connected"]:
-        second.append(f"; {n.capitalize()} {NOT_CONNECTED}", style="red")
+        second.append(f"; {n.capitalize()} {NOT_CONNECTED}", style=output.STYLE["bad"])
     if data.newer:
         second.append(
             f"; snapshot {data.newer} is being taken by a running sync"
             if t["sync_running"]
             else f"; a sync was interrupted (snapshot {data.newer}): r continues it",
-            style="yellow",
+            style=output.STYLE["unsure"],
         )
     return Text("\n").join([first, second])
 

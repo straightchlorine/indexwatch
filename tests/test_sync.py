@@ -19,6 +19,7 @@ from helpers import (
     HTMLH,
     KEY,
     REAL_GSC,
+    V1_SCHEMA,
     FakeResp,
     GErr,
     World,
@@ -999,21 +1000,33 @@ def test_schema_version_wal_and_directory_mode(tmp_path):
     finally:
         os.umask(old)
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 3
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     cols = [r[1] for r in conn.execute("PRAGMA table_info(page)")]
     assert tuple(cols) == store.PAGE_COLS
     tables = {
         r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
     }
-    assert tables == {"snapshot", "tracked", "site", "page", "finding", "inspect_calls"}
+    assert tables == {
+        "snapshot",
+        "tracked",
+        "site",
+        "page",
+        "finding",
+        "inspect_calls",
+        "inspection",
+        "known_url",
+        "report",
+        "report_row",
+        "report_url",
+    }
     idx = {
         r[0]
         for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'"
         )
     }
-    assert idx == {"page_url", "finding_snapshot"}
+    assert idx == {"page_url", "finding_snapshot", "known_url_host"}
     store.open_snapshot(
         conn, "2026-11-01T00:00:00Z"
     )  # a write: the -wal and -shm files exist
@@ -1432,11 +1445,7 @@ def v1_database(folder):
     failed inspections, which version 1 kept meanwhile."""
     folder.mkdir()
     raw = sqlite3.connect(folder / "history.db")
-    raw.executescript(
-        store.SCHEMA.replace(store.INSPECT_CALLS, "").replace(
-            "user_version = 2", "user_version = 1"
-        )
-    )
+    raw.executescript(V1_SCHEMA)
     raw.execute(
         "INSERT INTO snapshot(started, finished) VALUES ('2026-11-01T00:00:00Z', '2026-11-01T00:01:00Z')"
     )
@@ -1459,7 +1468,7 @@ def test_open_db_migrates_a_version_1_file_and_keeps_its_data(tmp_path):
     v1_database(tmp_path / "data")
     conn = store.open_db(tmp_path / "data")
     version, tables = schema_of(conn)
-    assert version == store.VERSION == 2 and "inspect_calls" in tables
+    assert version == store.VERSION == 3 and "inspect_calls" in tables
     assert store.sites(conn, 1) == {
         "a.dev": {"pages": 3}
     }  # the half-written row is no site
@@ -1468,17 +1477,24 @@ def test_open_db_migrates_a_version_1_file_and_keeps_its_data(tmp_path):
     conn.commit()
     conn.close()
     conn = store.open_db(tmp_path / "data")  # opened again: nothing is done twice
-    assert schema_of(conn)[0] == 2
+    assert schema_of(conn)[0] == 3
     assert store.inspect_calls(conn, "2026-11-01", "sc-domain:a.dev") == 1
     conn.close()
 
 
-def test_a_version_1_file_is_read_without_being_migrated(tmp_path):
+def test_a_version_1_file_is_read_as_a_migrated_copy_and_left_as_it_is(tmp_path):
     v1_database(tmp_path / "data")
     conn = store.open_ro(tmp_path / "data")
     assert [s["id"] for s in store.snapshots(conn)] == [1]
-    assert "inspect_calls" not in schema_of(conn)[1]
+    assert store.sites(conn, 1) == {"a.dev": {"pages": 3}}  # the copy is migrated too
+    assert (
+        schema_of(conn) == (3, schema_of(conn)[1])
+        and "inspect_calls" in schema_of(conn)[1]
+    )
     conn.close()
+    raw = sqlite3.connect(tmp_path / "data" / "history.db")
+    assert "inspect_calls" not in schema_of(raw)[1]
+    raw.close()
     conn = sqlite3.connect(tmp_path / "data" / "history.db")
     assert schema_of(conn)[0] == 1
     conn.close()
@@ -2051,3 +2067,22 @@ def test_a_new_page_copies_the_google_findings_of_the_row_it_copies(tmp_path):
     )  # a new lookup replaces them
     assert store.get_findings(conn, s2) == []
     conn.close()
+
+
+def test_sync_stores_the_hash_of_the_html_and_the_hreflang_of_each_page(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    conf(cfg, tmp_path)
+    w = World(monkeypatch)
+    sync_json(monkeypatch, capsys)
+    rows = pages_of(tmp_path, 1)
+    assert set(rows) == {"/", "/a", "/b"}
+    hashes = {r["html_hash"] for r in rows.values()}
+    assert len(hashes) == 3 and all(re.fullmatch(r"[0-9a-f]{16}", h) for h in hashes)
+    assert json.loads(rows["/a"]["hreflang"]) == {"lang": "en", "links": []}
+    today(1)
+    w.forget()
+    sync_json(monkeypatch, capsys)
+    assert {p: r["html_hash"] for p, r in pages_of(tmp_path, 2).items()} == {
+        p: r["html_hash"] for p, r in rows.items()
+    }  # the same pages, the same hashes

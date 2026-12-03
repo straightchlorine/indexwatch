@@ -1,0 +1,223 @@
+[
+ {
+  "path": "https://tools.example.dev/en/sitemap.xml",
+  "lastSubmitted": "2026-11-12T17:22:47.960Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-25T16:40:13.280Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "6",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://tools.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-11-12T17:21:37.935Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-26T10:23:50.625Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "6",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://portal.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:29.738Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-22T14:51:13.340Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "3",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:29.460Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-28T07:00:20.287Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "14",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://watch.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:29.142Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-27T17:56:01.117Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "6",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://blog.example.dev/en/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:28.896Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-28T12:58:03.421Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "8",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://blog.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:28.773Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-20T07:53:59.133Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "8",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://docs.portal.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:28.370Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-21T10:17:29.121Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "6",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://docs.data.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:27.988Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-21T05:24:24.198Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "33",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://docs.watchdog.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:27.476Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-28T01:35:42.406Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "12",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://docs.grid.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:27.129Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-20T02:51:24.734Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "5",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://docs.paint.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:26.784Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-20T17:43:30.653Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "6",
+    "indexed": "0"
+   }
+  ]
+ },
+ {
+  "path": "https://docs.http.example.dev/sitemap.xml",
+  "lastSubmitted": "2026-10-29T20:00:26.500Z",
+  "isPending": false,
+  "isSitemapsIndex": false,
+  "type": "sitemap",
+  "lastDownloaded": "2026-11-26T14:45:59.605Z",
+  "warnings": "0",
+  "errors": "0",
+  "contents": [
+   {
+    "type": "web",
+    "submitted": "6",
+    "indexed": "0"
+   }
+  ]
+ }
+]

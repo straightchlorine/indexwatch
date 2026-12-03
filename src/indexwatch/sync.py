@@ -92,9 +92,9 @@ def cmd_sites(a):
             )
         output.out.print(t)
         output.out.print(
-            "[dim]sites --only HOST... chooses the tracked sites, sites --all tracks every site again[/]"
+            "[muted]sites --only HOST... chooses the tracked sites, sites --all tracks every site again[/]"
             if d["chosen"]
-            else "[dim]no choice made: every site is tracked. sites --only HOST... chooses.[/]"
+            else "[muted]no choice made: every site is tracked. sites --only HOST... chooses.[/]"
         )
 
     return output.finish(a, d, render)
@@ -426,7 +426,7 @@ def show_sync(d):
         c = s.get("carried")
         if c:
             output.out.print(
-                f"[bold]{escape(s['host'])}[/]: {s.get('pages', 0)} pages carried forward "
+                f"[strong]{escape(s['host'])}[/]: {s.get('pages', 0)} pages carried forward "
                 + (f"from snapshot {c['from']}" if c["from"] else "(nothing to carry)")
                 + f": {escape(c['why'])}"
             )
@@ -435,19 +435,19 @@ def show_sync(d):
         if "audit" in s:
             bits.append(f"audited {s['audit']['fetched']}")
             if s["audit"]["incomplete"]:
-                bits.append(f"[red]{s['audit']['incomplete']} not fetched[/]")
+                bits.append(f"[bad]{s['audit']['incomplete']} not fetched[/]")
         g, b = s.get("google"), s.get("bing")
         if g and g["known"]:
             bits.append(
                 f"Google inspected {g['inspected']}"
                 + (f", {g['left']} left ({g['stopped']})" if g["left"] else "")
-                + (f", [red]{g['failed']} failed[/]" if g["failed"] else "")
+                + (f", [bad]{g['failed']} failed[/]" if g["failed"] else "")
             )
         if b and b["known"]:
             bits.append(
                 f"Bing looked up {b['looked_up']}"
                 + (f", {b['left']} left" if b["left"] else "")
-                + (f", [red]{b['failed']} failed[/]" if b["failed"] else "")
+                + (f", [bad]{b['failed']} failed[/]" if b["failed"] else "")
             )
         if g is not None and g["known"] is None:
             bits.append("Google not read")
@@ -460,10 +460,10 @@ def show_sync(d):
                 else "not known to Bing"
             )
         bits += [f"{n} not connected" for n in s.get("not_connected", [])]
-        output.out.print(f"[bold]{escape(s['host'])}[/]: {', '.join(bits)}")
+        output.out.print(f"[strong]{escape(s['host'])}[/]: {', '.join(bits)}")
     for n in sorted({n for s in d["sites"] for n in s.get("not_connected", [])}):
         output.out.print(
-            f"[dim]{n.capitalize()} is not connected: run indexwatch connect {n}[/]"
+            f"[muted]{n.capitalize()} is not connected: run indexwatch connect {n}[/]"
         )
     output.out.print(
         f"\nsnapshot {d['snapshot']} {'continued and ' if d['resumed'] else ''}finished; data in {escape(d['database'])}\n"

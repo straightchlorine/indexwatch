@@ -16,7 +16,7 @@ BUSY_SECONDS = (
 STAMP = "%Y-%m-%dT%H:%M:%SZ"  # how every time in the history is written
 RESUME_HOURS = 24  # an unfinished snapshot older than this is not continued
 
-VERSION = 2  # PRAGMA user_version; when the tables change, bump it, add a line to MIGRATIONS and edit SCHEMA
+VERSION = 3  # PRAGMA user_version; when the tables change, bump it, add a line to MIGRATIONS and edit SCHEMA
 
 # the page columns after the key: what a new page row copies from the URL's latest earlier row
 VALUES = (
@@ -41,17 +41,52 @@ VALUES = (
     "h1",
     "words",
     "a_checked",
+    "html_hash",
+    "hreflang",
 )
 PAGE_COLS = ("snapshot_id", "url", "host", "lastmod", *VALUES)
 
-TABLES = ("snapshot", "tracked", "site", "page", "finding", "inspect_calls")
+TABLES = (
+    "snapshot",
+    "tracked",
+    "site",
+    "page",
+    "finding",
+    "inspect_calls",
+    "inspection",
+    "known_url",
+    "report",
+    "report_row",
+    "report_url",
+)
 SINCE = {
-    "inspect_calls": 2
+    "inspect_calls": 2,
+    "inspection": 3,
+    "known_url": 3,
+    "report": 3,
+    "report_row": 3,
+    "report_url": 3,
 }  # the version that added a table; the others are there from version 1
+DISCOVER_MAX = 10000  # known URLs kept per Search Console property
+SOURCES = (
+    "import",
+    "search",
+    "link",
+)  # where a known URL came from, the most trusted first
 LOCK_FILE = "sync.lock"
 
 # what one Google lookup of a URL makes (its place is the URL without the scheme); the sitemap findings are not
 URL_GOOGLE = "source='Google' AND code NOT LIKE 'google-sitemap-%'"
+
+FINDING_COLS = "snapshot_id, code, severity, source, host, place, finding, action"
+FINDING_KEYS = (
+    "code",
+    "severity",
+    "source",
+    "where",
+    "finding",
+    "action",
+)  # what fnd() always makes
 
 # the Google URL inspections made per day and Search Console property, whatever snapshot they were for
 INSPECT_CALLS = """
@@ -60,6 +95,56 @@ CREATE TABLE IF NOT EXISTS inspect_calls(
     property TEXT NOT NULL,
     calls    INTEGER NOT NULL,
     PRIMARY KEY (day, property)
+) WITHOUT ROWID;
+"""
+
+# version 3: the Google answers, the URLs Google knows outside the sitemaps, and the imported Search Console reports
+V3 = """
+CREATE TABLE IF NOT EXISTS inspection(
+    url      TEXT NOT NULL,
+    day      TEXT NOT NULL,   -- YYYY-MM-DD
+    property TEXT NOT NULL,
+    answer   TEXT NOT NULL,   -- JSON: indexStatusResult, richResultsResult, inspectionResultLink
+    PRIMARY KEY (url, day)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS known_url(
+    property    TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    host        TEXT NOT NULL,
+    source      TEXT NOT NULL,   -- import, search or link
+    first_seen  TEXT NOT NULL,
+    last_seen   TEXT NOT NULL,
+    impressions INTEGER,
+    checked     TEXT,            -- the day of the last answer
+    tried       TEXT,            -- the day of the last call, answered or failed
+    PRIMARY KEY (property, url)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS known_url_host ON known_url(host);
+CREATE TABLE IF NOT EXISTS report(
+    id       INTEGER PRIMARY KEY,
+    property TEXT NOT NULL,
+    kind     TEXT NOT NULL,          -- overview or drilldown
+    reason   TEXT,                   -- of a drilldown
+    digest   TEXT NOT NULL UNIQUE,
+    file     TEXT NOT NULL,
+    exported TEXT NOT NULL,          -- YYYY-MM-DD
+    through  TEXT,                   -- the newest day of the chart that has a value
+    imported TEXT NOT NULL,          -- UTC timestamp
+    chart    TEXT NOT NULL           -- JSON {"columns": [...], "rows": [[day, n, ...]]}
+);
+CREATE TABLE IF NOT EXISTS report_row(
+    report_id  INTEGER NOT NULL,
+    reason     TEXT NOT NULL,
+    source     TEXT,
+    validation TEXT,
+    pages      INTEGER,
+    critical   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS report_url(
+    report_id    INTEGER NOT NULL,
+    url          TEXT NOT NULL,
+    last_crawled TEXT,
+    PRIMARY KEY (report_id, url)
 ) WITHOUT ROWID;
 """
 
@@ -104,6 +189,8 @@ CREATE TABLE IF NOT EXISTS page(
     h1            INTEGER,
     words         INTEGER,
     a_checked     TEXT,
+    html_hash     TEXT,
+    hreflang      TEXT,
     PRIMARY KEY (snapshot_id, url)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS page_url ON page(url, snapshot_id);
@@ -115,13 +202,15 @@ CREATE TABLE IF NOT EXISTS finding(
     host        TEXT NOT NULL,
     place       TEXT NOT NULL,
     finding     TEXT NOT NULL,
-    action      TEXT NOT NULL
+    action      TEXT NOT NULL,
+    data        TEXT NOT NULL DEFAULT '{}'   -- JSON: the keys of the finding beyond the six of fnd()
 );
 CREATE INDEX IF NOT EXISTS finding_snapshot ON finding(snapshot_id, host);
 """
     + INSPECT_CALLS
+    + V3
     + """
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 COMMIT;
 """
 )
@@ -136,6 +225,17 @@ DELETE FROM site WHERE data NOT LIKE '%"pages"%';
     + INSPECT_CALLS
     + """
 PRAGMA user_version = 2;
+COMMIT;
+""",
+    2: """
+BEGIN;
+ALTER TABLE page ADD COLUMN html_hash TEXT;   -- sha256[:16] of the raw HTML of a 200 HTML page
+ALTER TABLE page ADD COLUMN hreflang TEXT;    -- JSON {"lang": <html lang>, "links": [[code, url], ...]}
+ALTER TABLE finding ADD COLUMN data TEXT NOT NULL DEFAULT '{}';
+"""
+    + V3
+    + """
+PRAGMA user_version = 3;
 COMMIT;
 """,
 }
@@ -221,7 +321,8 @@ def has_wal(path):
 def open_ro(folder):
     """Open <folder>/history.db for reading only: nothing is created or changed. A missing (or empty) database
     reads as one with no snapshot, held in memory. A folder that cannot be written to is read as it is
-    (immutable) when SQLite cannot open the WAL files there."""
+    (immutable) when SQLite cannot open the WAL files there. A file of an older version is copied into memory
+    and the copy is migrated, so the file stays as it is and the readers still see the current tables."""
     path = Path(folder) / "history.db"
 
     def empty():
@@ -249,9 +350,18 @@ def open_ro(folder):
             continue
         try:
             conn.row_factory = sqlite3.Row
-            if checked_version(conn, path) == 0:
+            version = checked_version(conn, path)
+            if version == 0:
                 conn.close()
                 return empty()
+            if version < VERSION:
+                mem = sqlite3.connect(":memory:")
+                conn.backup(mem)
+                conn.close()
+                mem.row_factory = sqlite3.Row
+                for old in range(version, VERSION):
+                    mem.executescript(MIGRATIONS[old])
+                return mem
             return conn
         except sqlite3.Error as e:
             error = e
@@ -389,6 +499,11 @@ def count_inspect_call(conn, day, prop):
     )
 
 
+def calls_left(conn, day, prop, budget):
+    """The inspection calls the budget still allows the property on `day` (never below 0)."""
+    return max(budget - inspect_calls(conn, day, prop), 0)
+
+
 def finish_snapshot(conn, snap, now):
     conn.execute("UPDATE snapshot SET finished=? WHERE id=?", (now, snap))
     conn.commit()
@@ -457,13 +572,13 @@ def copy_url_findings(conn, snap, host, urls):
     for src in set(source.values()):
         found[src] = by_place = {}
         for row in conn.execute(
-            "SELECT code, severity, source, place, finding, action FROM finding "
+            "SELECT code, severity, source, place, finding, action, data FROM finding "
             f"WHERE snapshot_id=? AND {URL_GOOGLE}",
             (src,),
         ):
             by_place.setdefault(row["place"], []).append(row)
     conn.executemany(
-        "INSERT INTO finding VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        f"INSERT INTO finding({FINDING_COLS}, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             (
                 snap,
@@ -474,6 +589,7 @@ def copy_url_findings(conn, snap, host, urls):
                 r["place"],
                 r["finding"],
                 r["action"],
+                r["data"],
             )
             for url, src in source.items()
             for r in found[src].get(url.split("://", 1)[-1], [])
@@ -594,14 +710,19 @@ def current_action(text):
 
 
 def get_findings(conn, snap, host=None, source=None):
-    """Findings of a snapshot as dicts with the keys fnd() makes (code, severity, source, where, finding, action).
+    """Findings of a snapshot as dicts with the keys fnd() makes (code, severity, source, where, finding, action),
+    and after them any extra keys the finding was stored with (detail, link, count, examples, under).
     The action names its commands in their current spelling, also in a snapshot taken under an older one."""
     rows = conn.execute(
-        "SELECT code, severity, source, place AS 'where', finding, action FROM finding "
+        "SELECT code, severity, source, place AS 'where', finding, action, data FROM finding "
         "WHERE snapshot_id=? AND host=coalesce(?, host) AND source=coalesce(?, source) ORDER BY rowid",
         (snap, host, source),
     )
-    return [{**r, "action": current_action(r["action"])} for r in map(dict, rows)]
+    found = []
+    for r in map(dict, rows):
+        extra = json.loads(r.pop("data"))
+        found.append({**r, "action": current_action(r["action"]), **extra})
+    return found
 
 
 def replace_findings(conn, snap, host, findings):
@@ -621,8 +742,9 @@ def replace_url_findings(conn, snap, host, place, findings):
 
 
 def add_findings(conn, snap, host, findings):
+    """Store findings. The keys beyond the six of fnd() (but not the transient `members`) go into `data` as JSON."""
     conn.executemany(
-        "INSERT INTO finding VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        f"INSERT INTO finding({FINDING_COLS}, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             (
                 snap,
@@ -633,6 +755,14 @@ def add_findings(conn, snap, host, findings):
                 f["where"],
                 f["finding"],
                 f["action"],
+                json.dumps(
+                    {
+                        k: v
+                        for k, v in f.items()
+                        if k not in FINDING_KEYS and k != "members"
+                    },
+                    default=str,
+                ),
             )
             for f in findings
         ],
@@ -665,3 +795,167 @@ def carry_site(conn, snap, host, note):
     replace_findings(conn, snap, host, get_findings(conn, src, host))
     conn.commit()
     return src
+
+
+# ---------------------------------------------------------------- Google answers
+def save_answer(conn, url, day, prop, answer):
+    """Keep what Google answered for the URL on `day`: {indexStatusResult, richResultsResult,
+    inspectionResultLink}, as the API gave it. A second answer on the same day replaces the first. The caller
+    commits it with the page row."""
+    conn.execute(
+        "INSERT OR REPLACE INTO inspection VALUES (?, ?, ?, ?)",
+        (url, day, prop, json.dumps(answer, default=str)),
+    )
+
+
+def answers(conn, keys):
+    """{url: answer} for the keys [(url, day)] that have an answer; a key with no answer is left out."""
+    found = {}
+    for url, day in keys:
+        row = conn.execute(
+            "SELECT answer FROM inspection WHERE url=? AND day=?", (url, day)
+        ).fetchone()
+        if row:
+            found[url] = json.loads(row[0])
+    return found
+
+
+# ---------------------------------------------------------------- URLs Google knows outside the sitemaps
+def note_urls(conn, prop, rows, day):
+    """Remember URLs of the property: rows = [(url, host, source, impressions)] with the source one of SOURCES.
+    A URL already known has its last_seen set to `day`, keeps its first_seen and the most trusted source it was
+    seen from, and takes the impressions when the row has them. A new URL is ignored once the property has
+    DISCOVER_MAX of them. The caller commits."""
+    (n,) = conn.execute(
+        "SELECT count(*) FROM known_url WHERE property=?", (prop,)
+    ).fetchone()
+    for url, host, source, impressions in rows:
+        old = conn.execute(
+            "SELECT source FROM known_url WHERE property=? AND url=?", (prop, url)
+        ).fetchone()
+        if old:
+            best = min(old[0], source, key=SOURCES.index)
+            conn.execute(
+                "UPDATE known_url SET source=?, last_seen=?, impressions=coalesce(?, impressions) "
+                "WHERE property=? AND url=?",
+                (best, day, impressions, prop, url),
+            )
+        elif n < DISCOVER_MAX:
+            conn.execute(
+                "INSERT INTO known_url(property, url, host, source, first_seen, last_seen, impressions) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (prop, url, host, source, day, day, impressions),
+            )
+            n += 1
+
+
+def known_urls(conn, prop=None, hosts=None):
+    """The known URLs (of the property, of the hosts) as dicts, by property and URL."""
+    rows = conn.execute(
+        "SELECT * FROM known_url WHERE property=coalesce(?, property) ORDER BY property, url",
+        (prop,),
+    )
+    return [dict(r) for r in rows if hosts is None or r["host"] in hosts]
+
+
+def url_checked(conn, prop, url, day):
+    """Google answered for the known URL on `day`. The caller commits."""
+    conn.execute(
+        "UPDATE known_url SET checked=?, tried=? WHERE property=? AND url=?",
+        (day, day, prop, url),
+    )
+
+
+def url_tried(conn, prop, url, day):
+    """A call for the known URL failed on `day` (it used quota, and there is no new answer). The caller commits."""
+    conn.execute(
+        "UPDATE known_url SET tried=? WHERE property=? AND url=?", (day, prop, url)
+    )
+
+
+# ---------------------------------------------------------------- Search Console reports
+def report_dict(row):
+    d = dict(row)
+    d["chart"] = json.loads(d["chart"])
+    return d
+
+
+def add_report(conn, meta, rows, urls):
+    """Store an imported report: meta = {property, kind, reason, digest, file, exported, through, imported,
+    chart}, rows = [{reason, source, validation, pages, critical}], urls = [(url, last_crawled)]. Returns its id,
+    or None when a report with the same digest is stored already (nothing is written then). The caller commits."""
+    if report_by_digest(conn, meta["digest"]):
+        return None
+    cur = conn.execute(
+        "INSERT INTO report(property, kind, reason, digest, file, exported, through, imported, chart) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            meta["property"],
+            meta["kind"],
+            meta.get("reason"),
+            meta["digest"],
+            meta["file"],
+            meta["exported"],
+            meta.get("through"),
+            meta["imported"],
+            json.dumps(meta["chart"], default=str),
+        ),
+    )
+    conn.executemany(
+        "INSERT INTO report_row VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (
+                cur.lastrowid,
+                x["reason"],
+                x.get("source"),
+                x.get("validation"),
+                x.get("pages"),
+                int(bool(x["critical"])),
+            )
+            for x in rows
+        ],
+    )
+    conn.executemany(
+        "INSERT OR IGNORE INTO report_url VALUES (?, ?, ?)",
+        [(cur.lastrowid, url, crawled) for url, crawled in urls],
+    )
+    return cur.lastrowid
+
+
+def report_by_digest(conn, digest):
+    """The stored report with this digest as a dict (chart parsed), or None."""
+    row = conn.execute("SELECT * FROM report WHERE digest=?", (digest,)).fetchone()
+    return report_dict(row) if row else None
+
+
+def reports(conn, prop=None, kind=None):
+    """The stored reports (of the property, of the kind) as dicts, the newest export first."""
+    rows = conn.execute(
+        "SELECT * FROM report WHERE property=coalesce(?, property) AND kind=coalesce(?, kind) "
+        "ORDER BY exported DESC, id DESC",
+        (prop, kind),
+    )
+    return [report_dict(r) for r in rows]
+
+
+def report_rows(conn, rid):
+    """The reason rows of a report, in the order of the file."""
+    return [
+        dict(r)
+        for r in conn.execute(
+            "SELECT reason, source, validation, pages, critical FROM report_row "
+            "WHERE report_id=? ORDER BY rowid",
+            (rid,),
+        )
+    ]
+
+
+def report_urls(conn, rid):
+    """The example URLs of a drill-down report, by URL: [{url, last_crawled}]."""
+    return [
+        dict(r)
+        for r in conn.execute(
+            "SELECT url, last_crawled FROM report_url WHERE report_id=? ORDER BY url",
+            (rid,),
+        )
+    ]

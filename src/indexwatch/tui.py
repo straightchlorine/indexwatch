@@ -174,7 +174,7 @@ class IndexwatchApp(App):
     # ------------------------------------------------------------ header and footer
     def say(self, message=""):
         self.message = message
-        self.query_one("#msg").update(Text(message, style="yellow"))
+        self.query_one("#msg").update(Text(message, style=output.STYLE["unsure"]))
 
     def paint(self):
         self.query_one("#head").update(

@@ -11,6 +11,11 @@ from indexwatch import config, output, urltools, web
 QUOTA_SPENT = "quota spent"
 
 
+ANSWER_KEYS = (
+    "indexStatusResult",
+    "richResultsResult",
+    "inspectionResultLink",
+)  # what the history keeps of an answer
 SEARCH_ROWS = 25000  # the most rows one Search Analytics answer holds
 
 
@@ -165,7 +170,9 @@ def quota_spent(e):
 def inspect_urls(urls, site, on_row=None):
     """URL Inspection for every URL (retried: the API throws sporadic 500s). Returns the rows; failures are verdict ERROR.
     When Google says the quota is spent (see quota_spent) that URL and every later one are rows with verdict SKIPPED
-    and coverageState QUOTA_SPENT: not retried, and not an ERROR. on_row(row) is called as each row is made."""
+    and coverageState QUOTA_SPENT: not retried, and not an ERROR. on_row(row) is called as each row is made.
+    An answered row also has "answer": what Google gave, {indexStatusResult, richResultsResult,
+    inspectionResultLink}, for the history to keep."""
     svc, rows = gsc(), []
     spent = False
     with output.err.status("inspecting URLs in Google") as st:
@@ -201,6 +208,7 @@ def inspect_urls(urls, site, on_row=None):
                             "verdict", ""
                         ),
                         "link": res.get("inspectionResultLink"),
+                        "answer": {k: res[k] for k in ANSWER_KEYS if k in res},
                     }
                 )
             except Exception as e:  # keep going; the table shows the failure
@@ -245,10 +253,11 @@ def search_rows(svc, site, body):
             return rows
 
 
-def google_page_traffic(days, site, info=None):
+def google_page_traffic(days, site, info=None, seen=None):
     """{page: [clicks, impressions, position]} over the last `days`, final data only. Rows of URLs that are the
     same page after norm() are added up, the position weighted by impressions. info, when given, gets
-    "through": the last date with final data, from one more query by date."""
+    "through": the last date with final data, from one more query by date. seen, when given, gets every URL
+    as Google wrote it, with its impressions: {url: impressions}."""
     end = final_data_end()
     body = {
         "startDate": window_start(end, days),
@@ -267,6 +276,8 @@ def google_page_traffic(days, site, info=None):
         info["through"] = max((r["keys"][0] for r in dates), default=None)
     traffic = {}
     for r in rows:
+        if seen is not None:
+            seen[r["keys"][0]] = seen.get(r["keys"][0], 0) + r["impressions"]
         t = traffic.setdefault(urltools.norm(r["keys"][0]), [0, 0, 0.0])
         t[0] += r["clicks"]
         t[1] += r["impressions"]

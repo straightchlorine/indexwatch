@@ -35,20 +35,20 @@ def not_connected_findings(names):
     return f
 
 
-# the kinds of change, worst news first: key, label, colour
+# the kinds of change, worst news first: key, label, style name
 KINDS = (
-    ("google_lost", "Google lost", "red"),
-    ("bing_lost", "Bing lost", "red"),
-    ("status_changed", "status", "yellow"),
-    ("pages_removed", "removed", "red"),
-    ("findings_appeared", "new finding", "red"),
-    ("google_state_changed", "Google state", "yellow"),
-    ("title_changed", "title", "yellow"),
-    ("canonical_changed", "canonical", "yellow"),
-    ("pages_added", "added", "green"),
-    ("google_gained", "Google gained", "green"),
-    ("bing_gained", "Bing gained", "green"),
-    ("findings_resolved", "resolved", "green"),
+    ("google_lost", "Google lost", "bad"),
+    ("bing_lost", "Bing lost", "bad"),
+    ("status_changed", "status", "unsure"),
+    ("pages_removed", "removed", "bad"),
+    ("findings_appeared", "new finding", "bad"),
+    ("google_state_changed", "Google state", "unsure"),
+    ("title_changed", "title", "unsure"),
+    ("canonical_changed", "canonical", "unsure"),
+    ("pages_added", "added", "good"),
+    ("google_gained", "Google gained", "good"),
+    ("bing_gained", "Bing gained", "good"),
+    ("findings_resolved", "resolved", "good"),
 )
 TRAFFIC = (  # engine, measure, page column
     ("google", "impressions", "g_impressions"),
@@ -305,7 +305,7 @@ def show_changes(d):
         )
         return
     if d["note"]:
-        output.out.print(f"[dim]{escape(d['note'])}[/]")
+        output.out.print(f"[muted]{escape(d['note'])}[/]")
     when = [store.minute(x["finished"]) for x in (d["from"], d["to"])]
     c = d["counts"]
     apart = (
@@ -332,20 +332,22 @@ def show_changes(d):
         moved_traffic = traffic_differs(s["traffic"])
         if not s["count"] and not moved_traffic:
             continue
-        output.out.print(f"\n[bold]{escape(s['host'] or '(not tied to a site)')}[/]")
+        output.out.print(f"\n[strong]{escape(s['host'] or '(not tied to a site)')}[/]")
         for kind, label, color in KINDS:
             for e in s[kind]:
                 output.out.print(f"  [{color}]{label:<13}[/] {change_text(kind, e)}")
         if moved_traffic:
             output.out.print(
-                f"  [dim]{'traffic':<13} {escape(traffic_text(s['traffic']))}[/]"
+                f"  [muted]{'traffic':<13} {escape(traffic_text(s['traffic']))}[/]"
             )
     for what, hosts in (
         ("sites new in the later snapshot", d["new_sites"]),
         ("sites no longer in the later snapshot", d["gone_sites"]),
     ):
         if hosts:
-            output.out.print(f"[dim]{what}, not compared: {escape(', '.join(hosts))}[/]")
+            output.out.print(
+                f"[muted]{what}, not compared: {escape(', '.join(hosts))}[/]"
+            )
 
 
 def since_cutoff(text, newest):
@@ -487,9 +489,9 @@ def show_status_header(d):
     """The notice about an unfinished snapshot, the line about the one shown, and the engines not connected."""
     if d["unfinished"]:
         output.out.print(
-            f"[yellow]snapshot {d['unfinished']} is being taken by a running sync; showing the latest finished one.[/]"
+            f"[unsure]snapshot {d['unfinished']} is being taken by a running sync; showing the latest finished one.[/]"
             if d["sync_running"]
-            else f"[yellow]snapshot {d['unfinished']} was interrupted; showing the latest finished one. "
+            else f"[unsure]snapshot {d['unfinished']} was interrupted; showing the latest finished one. "
             "Run indexwatch sync to continue.[/]"
         )
     s, t = d["snapshot"], d["through"]
@@ -497,11 +499,11 @@ def show_status_header(d):
         f"snapshot {s['id']} taken {store.minute(s['finished'])} UTC ({ago(s['finished'])}); "
         f"Google traffic to {t['google'] or '-'}, Bing traffic to {t['bing'] or '-'}"
         + "".join(
-            f"; [red]{n.capitalize()} not connected[/]" for n in d["not_connected"]
+            f"; [bad]{n.capitalize()} not connected[/]" for n in d["not_connected"]
         )
     )
     for n in d["not_connected"]:
-        output.out.print(f"[dim]{n.capitalize()}: run indexwatch connect {n}[/]")
+        output.out.print(f"[muted]{n.capitalize()}: run indexwatch connect {n}[/]")
 
 
 def status_table(d):
@@ -544,7 +546,7 @@ def status_table(d):
             for k in (f"{e}_{m}" for e, m, _ in TRAFFIC)
         }
         tb.add_row(
-            escape(r["host"]) if r is not d["total"] else "[bold]total[/]",
+            escape(r["host"]) if r is not d["total"] else "[strong]total[/]",
             str(r["pages"]),
             cell(r, "google"),
             cell(r, "bing"),
@@ -552,8 +554,8 @@ def status_table(d):
             num["google_clicks"],
             num["bing_impressions"],
             num["bing_clicks"],
-            f"[red]{f['error']}[/]" if f["error"] else "0",
-            f"[yellow]{f['warning']}[/]" if f["warning"] else "0",
+            f"[error]{f['error']}[/]" if f["error"] else "0",
+            f"[warning]{f['warning']}[/]" if f["warning"] else "0",
             str(f["info"]),
         )
     return tb
@@ -563,7 +565,7 @@ def show_status_footer(d):
     """The findings that belong to no site, then the pages Google has not indexed and Bing does not know."""
     if d["general_findings"]:
         output.out.print(
-            f"[dim]{d['general_findings']} more findings belong to no site: indexwatch issues[/]"
+            f"[muted]{d['general_findings']} more findings belong to no site: indexwatch issues[/]"
         )
     for title, rows, key in (
         ("not indexed in Google", d["google_not_indexed"], "state"),
@@ -574,7 +576,7 @@ def show_status_footer(d):
             for r in rows[:9] if len(rows) > 10 else rows:
                 output.out.print(
                     f"  {output.short(r['url'])}"
-                    + (f"  [dim]{escape(reason(r[key]))}[/]" if key else "")
+                    + (f"  [muted]{escape(reason(r[key]))}[/]" if key else "")
                 )
             if len(rows) > 10:
                 output.out.print(f"  and {len(rows) - 9} more")
@@ -619,7 +621,7 @@ def cmd_issues(a):
             output.out.print(NO_SNAPSHOT)
             return
         output.out.print(
-            f"[dim]findings of snapshot {d['snapshot']['id']}, finished {store.minute(d['snapshot']['finished'])} UTC[/]"
+            f"[muted]findings of snapshot {d['snapshot']['id']}, finished {store.minute(d['snapshot']['finished'])} UTC[/]"
         )
         output.show_findings(d)
 

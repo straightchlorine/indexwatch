@@ -26,6 +26,66 @@ def norm(u):
     return u.rstrip("/")
 
 
+def query_names(url):
+    """The names of the query parameters of a URL, sorted, each once."""
+    return sorted(
+        {
+            k
+            for k, _ in urllib.parse.parse_qsl(
+                urllib.parse.urlsplit(url).query, keep_blank_values=True
+            )
+        }
+    )
+
+
+def without_query(url, names=None):
+    """The URL without its query, or without the parameters called `names` (the rest of the query stays as written)."""
+    x = urllib.parse.urlsplit(url)
+    if names is None:
+        return urllib.parse.urlunsplit(x._replace(query=""))
+    keep = [
+        p
+        for p in x.query.split("&")
+        if p and urllib.parse.unquote_plus(p.split("=", 1)[0]) not in names
+    ]
+    return urllib.parse.urlunsplit(x._replace(query="&".join(keep)))
+
+
+def url_patterns(urls):
+    """{url: pattern} for URLs or places (host/path) of one site: the path and query as a template, so that
+    `/en/02-eda/` and `/en/03-regression/` are both `/en/{slug}/`. A path segment of digits is `{n}`; the query
+    is its parameter names with `{n}` or `{v}` for the values. From the last segment to the first, a segment that
+    takes several values among URLs that are alike everywhere else is `{slug}`; one that takes a single value stays
+    as written, so `/blog/a` next to `/work/b` is not one pattern."""
+    parts = {}
+    for u in urls:
+        x = urllib.parse.urlsplit(u if "://" in u else f"//{u}")
+        segs = [re.sub(r"^\d+$", "{n}", s) for s in x.path.split("/") if s]
+        query = "&".join(
+            f"{k}={'{n}' if v.isdigit() else '{v}'}"
+            for k, v in sorted(urllib.parse.parse_qsl(x.query, keep_blank_values=True))
+        )
+        parts[u] = (segs, (len(segs), x.path.endswith("/"), query))
+    for i in range(max((len(s) for s, _ in parts.values()), default=0) - 1, -1, -1):
+        buckets = {}
+        for u, (segs, shape) in parts.items():
+            if len(segs) > i:
+                buckets.setdefault(
+                    (shape, tuple(segs[:i]), tuple(segs[i + 1 :])), []
+                ).append(u)
+        for members in buckets.values():
+            if len({parts[u][0][i] for u in members}) > 1:
+                for u in members:
+                    parts[u][0][i] = "{slug}"
+    return {
+        u: "/"
+        + "/".join(segs)
+        + ("/" if shape[1] and segs else "")
+        + (f"?{shape[2]}" if shape[2] else "")
+        for u, (segs, shape) in parts.items()
+    }
+
+
 def same_page(a, b):
     """True when two URLs name the same page: scheme and host in any case, default port and trailing slash do not matter."""
 

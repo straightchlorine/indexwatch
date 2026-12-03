@@ -1,7 +1,10 @@
 """Page fetching and the page audit: charset, control characters, noindex scope, redirects, canonicals, robots."""
 
+import hashlib
+import json
+
 import pytest
-from helpers import HTML, facts, fake_net, fx, serve, sev
+from helpers import HTML, HTMLH, facts, fake_net, fx, page_table, run_cli, serve, sev
 
 from indexwatch import audit, config, output, web
 
@@ -603,3 +606,189 @@ def test_googlebot_meta_and_canonical_case():
     q = audit.PageFacts()
     q.feed('<meta name="googlebot" content="all"><link rel="CANONICAL" href="/y">')
     assert not q.noindex and q.canonical == "/y"
+
+
+# ---- hreflang, the hash of the HTML, and several pages that serve one shell
+SHELL = fx(
+    "gsc/wiki-shell.html"
+)  # the real 3.7 KB page every /t/<title> of the wiki app serves
+
+
+def test_the_hreflang_links_of_a_page_are_absolute_and_listed_once():
+    p = audit.PageFacts("https://blog.example.dev/en/02-eda/")
+    p.feed(fx("gsc/blog-hreflang.html"))
+    assert p.lang == "en"
+    assert p.hreflang == [
+        ("en", "https://blog.example.dev/en/02-eda/"),
+        ("pl", "https://blog.example.dev/02-eda/"),
+        ("x-default", "https://blog.example.dev/02-eda/"),
+    ]  # no hreflang on the feed link, no mailto, no second copy of pl
+
+
+def test_hreflang_follows_base_href_and_a_page_without_any_has_none():
+    p = audit.PageFacts("https://a.dev/en/x/")
+    p.feed(
+        '<base href="https://b.dev/docs/"><link rel="alternate" hreflang="de" href="de/x/">'
+    )
+    assert p.hreflang == [("de", "https://b.dev/docs/de/x/")]
+    q = audit.PageFacts("https://a.dev/")
+    q.feed(fx("gsc/wiki-shell.html"))
+    assert q.hreflang == [] and q.lang == "en"
+
+
+def test_audit_page_facts_hold_the_hash_of_the_html_and_the_hreflang_json(monkeypatch):
+    text = fx("gsc/blog-hreflang.html")
+    url = "https://blog.example.dev/en/02-eda/"
+    got, _, _ = audit_html(monkeypatch, text, url)
+    assert got["html_hash"] == hashlib.sha256(text.encode()).hexdigest()[:16]
+    assert json.loads(got["hreflang"]) == {
+        "lang": "en",
+        "links": [
+            ["en", url],
+            ["pl", "https://blog.example.dev/02-eda/"],
+            ["x-default", "https://blog.example.dev/02-eda/"],
+        ],
+    }
+    other, _, _ = audit_html(monkeypatch, text + " ", url)
+    assert other["html_hash"] != got["html_hash"] and len(got["html_hash"]) == 16
+    nolang, _, _ = audit_html(monkeypatch, "<html><body><h1>x</h1></body></html>")
+    assert json.loads(nolang["hreflang"]) == {"lang": None, "links": []}
+
+
+def test_a_page_that_is_not_html_or_not_200_has_no_hash(monkeypatch):
+    fake_net(
+        monkeypatch,
+        {
+            PAGE: (404, HTML, "gone"),
+            "https://example.com/p.pdf": (
+                200,
+                {"content-type": "application/pdf"},
+                "%PDF",
+            ),
+        },
+    )
+    for url in (PAGE, "https://example.com/p.pdf"):
+        facts_, _, _ = audit.audit_page(url)
+        assert facts_["html_hash"] is None and facts_["hreflang"] is None
+
+
+def shell_findings(cfg, monkeypatch, paths, page=None):
+    """The findings of the audit of a host whose routes serve the page `page` (the real wiki shell)."""
+    cfg("")
+    host = "wiki.example.dev"
+    table = page_table(host, paths)
+    for path in paths:
+        table[f"https://{host}{path}"] = (200, (page or SHELL).encode(), HTMLH)
+    serve(monkeypatch, table)
+    return audit.audit_findings([f"https://{host}{p}" for p in paths], guess_api=False)
+
+
+def test_three_routes_that_serve_the_same_shell_are_one_root_cause(cfg, monkeypatch):
+    f = shell_findings(cfg, monkeypatch, ["/t/Rojda", "/t/Animas", "/t/Tahoe"])
+    (root,) = [x for x in f if x["code"] == "app-shell"]
+    place = "wiki.example.dev: WKE: Wikipedia Knowledge Explorer"
+    assert (root["severity"], root["source"], root["where"]) == (
+        "warning",
+        "Page",
+        place,
+    )
+    assert root["finding"].startswith(
+        '3 pages serve the same HTML: title "WKE: Wikipedia Knowledge Explorer", '
+    )
+    assert (
+        root["finding"].endswith(" words of text, no canonical")
+        and "None" not in root["finding"]
+    )
+    assert (
+        root["action"]
+        == "render each route on the server or prerender it, with its own title, text and canonical"
+    )
+    assert "members" not in root  # absorb() took it
+    under = {x["code"]: x.get("under") for x in f if x["code"] != "app-shell"}
+    mine = f"app-shell {place}"
+    assert under["title-duplicate"] == mine and under["description-duplicate"] == mine
+    assert under["canonical-missing"] == mine and under["shell"] == mine
+    assert (
+        under["icon-broken"] is None and "under" not in root
+    )  # not what a shell explains
+    assert all(x.get("under") in (None, mine) for x in f)
+
+
+def test_two_routes_with_the_same_html_are_not_a_shell(cfg, monkeypatch):
+    f = shell_findings(cfg, monkeypatch, ["/t/Rojda", "/t/Animas"])
+    assert "app-shell" not in {x["code"] for x in f}
+    assert {x["code"] for x in f} >= {"title-duplicate"} and not any(
+        "under" in x for x in f
+    )
+
+
+def test_routes_with_their_own_html_are_not_a_shell(cfg, monkeypatch):
+    cfg("")
+    host = "watch.example.dev"
+    paths = ["/", "/a", "/b", "/c"]
+    table = page_table(host, paths)  # every page has its own title and text
+    serve(monkeypatch, table)
+    f = audit.audit_findings([f"https://{host}{p}" for p in paths], guess_api=False)
+    assert "app-shell" not in {x["code"] for x in f}
+
+
+def test_a_shared_canonical_is_part_of_the_shell(cfg, monkeypatch):
+    page = SHELL.replace(
+        "<title>", '<link rel="canonical" href="https://wiki.example.dev/"><title>'
+    )
+    f = shell_findings(cfg, monkeypatch, ["/t/A", "/t/B", "/t/C"], page)
+    (root,) = [x for x in f if x["code"] == "app-shell"]
+    assert not root["finding"].endswith("no canonical")
+    shared = [x for x in f if x["code"] == "canonical-shared"]
+    assert len(shared) == 1 and shared[0]["under"] == f"app-shell {root['where']}"
+
+
+def test_rule_app_shell_reads_the_stored_rows_and_skips_rows_with_no_hash():
+    def row(title, h, **kw):
+        return {
+            "title": title,
+            "description": "d",
+            "canonical": None,
+            "words": 40,
+            "html_hash": h,
+            **kw,
+        }
+
+    pages = {
+        "https://a.dev/1": row("T", "h1"),
+        "https://a.dev/2": row("T", "h1"),
+        "https://a.dev/3": row("T", "h1"),
+        "https://a.dev/4": row("T", None),  # a row of an older version
+        "https://b.dev/1": row(
+            "T", "h1"
+        ),  # the same HTML on another host is another count
+    }
+    (root,) = audit.rule_app_shell(pages)
+    assert root["where"] == "a.dev: T" and root["finding"].startswith(
+        "3 pages serve the same HTML"
+    )
+    assert root["members"] == ["a.dev/1", "a.dev/2", "a.dev/3", "a.dev: T", "a.dev: d"]
+    untitled = {f"https://a.dev/{n}": row(None, "x", description=None) for n in range(3)}
+    (root,) = audit.rule_app_shell(untitled)
+    assert root["where"] == "a.dev: (no title)" and root["members"] == [
+        "a.dev/0",
+        "a.dev/1",
+        "a.dev/2",
+    ]
+
+
+def test_check_reports_a_shell_with_its_members_marked(bare_env, monkeypatch, capsys):
+    host = "wiki.example.dev"
+    paths = ["/t/A", "/t/B", "/t/C"]
+    table = page_table(host, paths)
+    for path in paths:
+        table[f"https://{host}{path}"] = (200, SHELL.encode(), HTMLH)
+    serve(monkeypatch, table)
+    code, out, _ = run_cli(monkeypatch, capsys, "check", host, "--json")
+    (site,) = json.loads(out)["sites"]
+    roots = [x for x in site["findings"] if x["code"] == "app-shell"]
+    assert len(roots) == 1 and "members" not in roots[0]
+    assert any(
+        x.get("under", "").startswith("app-shell wiki.example.dev")
+        for x in site["findings"]
+    )

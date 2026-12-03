@@ -1,5 +1,6 @@
 """The page audit and the `check` command that runs it live."""
 
+import hashlib
 import json
 import re
 import urllib.parse
@@ -14,6 +15,7 @@ W3C = re.compile(
     r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2}))?$"
 )
 HTML_TYPES = ("text/html", "application/xhtml+xml")
+SHELL_PAGES = 3  # pages of a host with identical HTML before that is one finding
 
 
 # Chinese, Japanese and Thai are written without spaces: each of these characters counts as a word
@@ -47,6 +49,7 @@ class PageFacts(HTMLParser):
             False,
         )  # words of text outside head, title, script, style, template
         self.icons, self.icon_inline, self.url, self.base = [], False, url, None
+        self.hreflang = []  # (language code, absolute URL) of each <link rel=alternate hreflang>
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -74,6 +77,18 @@ class PageFacts(HTMLParser):
             self.base = a.get("href")
         elif tag == "link" and "canonical" in (a.get("rel") or "").lower().split():
             self.canonical = output.printable(a.get("href"))
+        elif (
+            tag == "link"
+            and "alternate" in (a.get("rel") or "").lower().split()
+            and a.get("hreflang")
+            and a.get("href")
+        ):
+            href = urllib.parse.urljoin(
+                urllib.parse.urljoin(self.url, self.base or ""), a["href"].strip()
+            )
+            link = (output.printable(a["hreflang"]).strip(), output.printable(href))
+            if urltools.is_url(href) and link not in self.hreflang:
+                self.hreflang.append(link)
         elif (
             tag == "link"
             and "icon" in (a.get("rel") or "").lower().split()
@@ -527,13 +542,16 @@ def audit_page(u):
     """Fetch one page and apply the rules that need that page alone. Returns (facts, findings, p), or None when the
     fetch was incomplete (timeout, 429, 5xx: already in FAILS). facts is what the history stores: status, title,
     description, canonical (absolute), h1 and words, None where the page has no such thing. p is the parsed
-    PageFacts of an HTML page that answered 200, else None."""
+    PageFacts of an HTML page that answered 200, else None. For such a page the facts also have html_hash (a hash of
+    the raw HTML, to tell pages that serve the same HTML) and hreflang (JSON: its lang and its hreflang links)."""
     code, final, hd, text = web.fetch_full(u)
     p, w = PageFacts(u), urltools.bare(u)
     if code == 0 or code == 429 or code >= 500:  # incomplete fetch: already in FAILS
         return None
     f = rule_status(w, u, code, final)
-    facts = dict.fromkeys(("title", "description", "canonical", "h1", "words"))
+    facts = dict.fromkeys(
+        ("title", "description", "canonical", "h1", "words", "html_hash", "hreflang")
+    )
     facts["status"] = code
     if code != 200:
         return facts, f, None
@@ -554,6 +572,13 @@ def audit_page(u):
         canonical=p.canonical or None,
         h1=p.h1,
         words=p.words,
+        html_hash=hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16],
+        hreflang=json.dumps(
+            {
+                "lang": (output.printable(p.lang) or "").strip() or None,
+                "links": p.hreflang,
+            }
+        ),
     )
     return facts, f, p
 
@@ -586,6 +611,44 @@ def og_findings(extras):
     ]
 
 
+def rule_app_shell(pages):
+    """Several pages of a host serve the same HTML (SHELL_PAGES or more with one html_hash): a JavaScript app that
+    answers every route with one shell. One root-cause finding for each such group; its `members` are the places
+    of the pages, of the title and the description they share, and of the host when they share a canonical.
+    pages = {url: facts of audit_page}."""
+    groups = {}
+    for u, x in pages.items():
+        if x.get("html_hash"):
+            groups.setdefault(
+                (urllib.parse.urlparse(u).netloc, x["html_hash"]), []
+            ).append(u)
+    f = []
+    for (host, _), urls in groups.items():
+        if len(urls) < SHELL_PAGES:
+            continue
+        first = pages[urls[0]]
+        title = first["title"] or ""
+        members = [urltools.bare(u) for u in urls]
+        members += [
+            f"{host}: {first[k][:50]}" for k in ("title", "description") if first[k]
+        ]
+        if first["canonical"] and len({pages[u]["canonical"] for u in urls}) == 1:
+            members.append(host)  # the canonical they all declare is canonical-shared
+        f.append(
+            output.fnd(
+                "app-shell",
+                "warning",
+                "Page",
+                f"{host}: {title[:50] or '(no title)'}",
+                f'{len(urls)} pages serve the same HTML: title "{title[:50]}", {first["words"]} words of text'
+                + ("" if first["canonical"] else ", no canonical"),
+                "render each route on the server or prerender it, with its own title, text and canonical",
+                members=members,
+            )
+        )
+    return f
+
+
 def cross_findings(pages):
     """The rules across pages, from the stored facts: pages = {url: facts of audit_page}."""
     canons, seen_t, seen_d = {}, {}, {}
@@ -595,7 +658,7 @@ def cross_findings(pages):
             canons.setdefault((host, x["canonical"]), []).append(w)
         seen_t.setdefault((host, x["title"]), []).append(w)
         seen_d.setdefault((host, x["description"]), []).append(w)
-    f = rule_shared_canonical(canons)
+    f = rule_shared_canonical(canons) + rule_app_shell(pages)
     for seen, label in ((seen_t, "title"), (seen_d, "description")):
         for (host, text), ws in seen.items():
             if text and len(ws) > 1:
@@ -635,7 +698,7 @@ def audit_findings(urls, guess_api=True):
                 host in extras["inline"],
                 guess_api,
             )
-    return f
+    return output.absorb(f)
 
 
 def missing_findings(hosts):
@@ -768,11 +831,11 @@ def show_check(d):
             else f"{n} page{'s' if n != 1 else ''} checked"
         )
         output.out.print(
-            f"[bold]{output.short(s['site'])}[/]: "
+            f"[strong]{output.short(s['site'])}[/]: "
             + (
-                f"{pages}, [red]{c['error']} errors[/], [yellow]{c['warning']} warnings[/], [blue]{c['info']} notes[/]"
+                f"{pages}, [error]{c['error']} errors[/], [warning]{c['warning']} warnings[/], [info]{c['info']} notes[/]"
                 if s["reachable"]
-                else "[red]could not connect, nothing checked[/]"
+                else "[bad]could not connect, nothing checked[/]"
             )
         )
     for s in d["sites"]:

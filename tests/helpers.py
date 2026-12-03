@@ -29,6 +29,78 @@ from indexwatch import (
 )
 
 D0 = datetime.date(2026, 11, 16)
+
+
+# The schemas older versions wrote, kept as text for the migration tests: the code no longer holds them.
+V2_INSPECT_CALLS = """
+CREATE TABLE IF NOT EXISTS inspect_calls(
+    day      TEXT NOT NULL,   -- YYYY-MM-DD
+    property TEXT NOT NULL,
+    calls    INTEGER NOT NULL,
+    PRIMARY KEY (day, property)
+) WITHOUT ROWID;
+"""
+V2_HEAD = """
+BEGIN;
+CREATE TABLE IF NOT EXISTS snapshot(
+    id       INTEGER PRIMARY KEY,
+    started  TEXT NOT NULL,   -- UTC timestamp
+    finished TEXT             -- NULL = interrupted
+);
+CREATE TABLE IF NOT EXISTS tracked(host TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS site(
+    snapshot_id INTEGER NOT NULL,
+    host        TEXT NOT NULL,
+    data        TEXT NOT NULL,   -- JSON
+    PRIMARY KEY (snapshot_id, host)
+);
+CREATE TABLE IF NOT EXISTS page(
+    snapshot_id   INTEGER NOT NULL,
+    url           TEXT NOT NULL,
+    host          TEXT NOT NULL,
+    lastmod       TEXT,
+    g_indexed     INTEGER,
+    g_state       TEXT,
+    g_crawled     TEXT,
+    g_canonical   TEXT,
+    g_link        TEXT,
+    g_checked     TEXT,   -- YYYY-MM-DD
+    b_known       INTEGER,
+    b_seen        TEXT,
+    b_crawled     TEXT,
+    b_checked     TEXT,
+    g_clicks      INTEGER,
+    g_impressions INTEGER,
+    b_clicks      INTEGER,
+    b_impressions INTEGER,
+    status        INTEGER,
+    title         TEXT,
+    description   TEXT,
+    canonical     TEXT,
+    h1            INTEGER,
+    words         INTEGER,
+    a_checked     TEXT,
+    PRIMARY KEY (snapshot_id, url)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS page_url ON page(url, snapshot_id);
+CREATE TABLE IF NOT EXISTS finding(
+    snapshot_id INTEGER NOT NULL,
+    code        TEXT NOT NULL,
+    severity    TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    host        TEXT NOT NULL,
+    place       TEXT NOT NULL,
+    finding     TEXT NOT NULL,
+    action      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS finding_snapshot ON finding(snapshot_id, host);
+"""
+V2_TAIL = """
+PRAGMA user_version = 2;
+COMMIT;
+"""
+V2_SCHEMA = V2_HEAD + V2_INSPECT_CALLS + V2_TAIL
+V1_SCHEMA = (V2_HEAD + V2_TAIL).replace("user_version = 2", "user_version = 1")
 HTTP_ERRORS: list[
     urllib.error.HTTPError
 ] = []  # closed after each test by close_http_errors
@@ -55,6 +127,12 @@ FIX = Path(__file__).resolve().parent / "fixtures"
 
 def fx(name):
     return (FIX / name).read_text()
+
+
+def gsc(name):
+    """A JSON file of tests/fixtures/gsc: real Search Console answers with the hosts renamed to example.dev
+    (inspections.json, sitemaps.json, search_pages.json)."""
+    return json.loads((FIX / "gsc" / name).read_text(encoding="utf-8"))
 
 
 def facts(name):

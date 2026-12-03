@@ -3,7 +3,7 @@
 from rich.cells import cell_len
 from rich.text import Text
 
-from indexwatch import tui_data
+from indexwatch import output, tui_data
 
 
 def test_cut_keeps_both_ends_of_a_path():
@@ -54,3 +54,11 @@ def test_a_finished_sync_says_how_it_ended():
     assert tui_data.sync_message(2, "not json") == (
         "sync failed (exit 2): no error message"
     )
+
+
+def test_the_sites_view_cells_carry_the_palette_values_not_its_names():
+    r = {"pages": 5, "google_indexed": 3, "google_looked_up": 4}
+    cell = tui_data.engine_cell(r, "google", [])
+    styles = {str(s.style) for s in cell.spans}
+    assert styles == {output.STYLE["unsure"], output.STYLE["muted"]}
+    assert not styles & set(output.STYLE) - set(output.STYLE.values())

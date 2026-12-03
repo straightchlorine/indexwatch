@@ -399,6 +399,13 @@ class Inspector:
                 row.get("coverageState") or ("" if v else "no verdict")
             )
             return
+        store.save_answer(
+            run.conn,
+            row["url"],
+            str(config.TODAY),
+            google.prop[host],
+            row.get("answer", {}),
+        )  # the whole answer, for the findings that are worked out from it
         store.update_page(
             run.conn,
             run.snap,
@@ -415,7 +422,7 @@ class Inspector:
             run.snap,
             host,
             urltools.bare(row["url"]),
-            engines.google_url_findings([row]),
+            engines.google_row_findings([row]),
         )  # the values and their findings are one lookup
         run.conn.commit()  # no transaction stays open while the next URL is inspected
         google.now[host]["inspected"] += 1

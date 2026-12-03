@@ -18,6 +18,7 @@ from helpers import (
     conf,
     db,
     fake_gsc,
+    gsc,
     pages_of,
     run_cli,
     sub_args,
@@ -32,6 +33,7 @@ from indexwatch import (
     gather,
     google_api,
     output,
+    store,
     submit,
     urltools,
     web,
@@ -687,3 +689,127 @@ def test_sync_goes_on_when_the_google_client_cannot_be_used(
     assert a["g_indexed"] == 1 and a["g_checked"] == str(D0)  # the old values stay
     assert a["b_checked"] == str(D0 + datetime.timedelta(days=2))  # Bing went on
     assert w.lookups()
+
+
+# ---------------------------------------------------------------- the whole answer is kept
+REAL = "https://blog.example.dev/en/02-eda/"
+
+
+def real_answer():
+    """What the API gave for a page that Google crawled and did not index, as the full inspectionResult."""
+    answer = gsc("inspections.json")[REAL]
+    return {
+        "inspectionResult": {
+            **answer,
+            "mobileUsabilityResult": {"verdict": "VERDICT_UNSPECIFIED"},
+        }
+    }
+
+
+def test_inspect_rows_carry_the_answer_without_what_the_history_does_not_keep(
+    cfg, monkeypatch
+):
+    cfg("")
+    fake_gsc(monkeypatch, [real_answer(), GErr(500)])
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    rows = google_api.inspect_urls([REAL, "https://a.dev/2"], "sc-domain:example.dev")
+    kept = gsc("inspections.json")[REAL]
+    assert rows[0]["answer"] == kept and set(rows[0]["answer"]) == set(
+        google_api.ANSWER_KEYS
+    ) - {"richResultsResult"}
+    assert rows[0]["answer"]["indexStatusResult"]["referringUrls"] == [
+        "https://blog.example.dev/sitemap.xml"
+    ]
+    assert rows[0]["link"] == kept["inspectionResultLink"]  # the flat keys are as before
+    assert rows[0]["coverageState"] == "Crawled - currently not indexed"
+    assert rows[1]["verdict"] == "ERROR" and "answer" not in rows[1]
+
+
+def test_inspect_keeps_the_rich_results_of_an_indexed_page(cfg, monkeypatch):
+    cfg("")
+    indexed_url = "https://wiki.example.dev/t/13th_Youth_in_Film_Awards"
+    answer = gsc("inspections.json")[indexed_url]
+    fake_gsc(monkeypatch, [{"inspectionResult": answer}])
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    (row_,) = google_api.inspect_urls([indexed_url], "sc-domain:example.dev")
+    assert row_["answer"] == answer and row_["richResults"] == "PASS"
+    assert (
+        row_["answer"]["richResultsResult"]["detectedItems"][0]["richResultType"]
+        == "Breadcrumbs"
+    )
+
+
+def test_traffic_tells_which_urls_google_saw_as_it_wrote_them(today, monkeypatch):
+    analytics(
+        monkeypatch,
+        lambda body: [
+            row("https://a.dev/a/", 5, 50, 3),
+            row("https://a.dev/a", 1, 10, 8),
+            row("https://a.dev/t/X?budget=8000", 0, 4, 9),
+        ],
+    )
+    seen = {}
+    traffic = google_api.google_page_traffic(
+        gather.TRAFFIC_DAYS, "sc-domain:a.dev", seen=seen
+    )
+    assert seen == {
+        "https://a.dev/a/": 50,
+        "https://a.dev/a": 10,
+        "https://a.dev/t/X?budget=8000": 4,
+    }
+    assert sorted(traffic) == [
+        "https://a.dev/a",
+        "https://a.dev/t/X?budget=8000",
+    ]  # the merge is as before
+    assert (
+        google_api.google_page_traffic(gather.TRAFFIC_DAYS, "sc-domain:a.dev") == traffic
+    )
+
+
+def test_the_real_search_rows_are_all_seen(today, monkeypatch):
+    rows = gsc("search_pages.json")
+    analytics(monkeypatch, lambda body: rows)
+    seen = {}
+    google_api.google_page_traffic(
+        gather.TRAFFIC_DAYS, "sc-domain:example.dev", seen=seen
+    )
+    assert len(seen) == len(rows) > 100
+    assert seen["https://wiki.example.dev/t/Rojda_Sekers%C3%B6z?budget=8000"] == 2
+
+
+def test_sync_stores_each_answer_by_url_and_day_and_none_for_a_failure(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    conf(cfg, tmp_path)
+    w = World(monkeypatch)
+    w.answers = {
+        "https://a.dev/a": real_answer(),
+        "https://a.dev/b": RuntimeError("bad url"),
+    }
+    code, doc, _ = sync_json(monkeypatch, capsys)
+    conn = store.open_ro(tmp_path / "data")
+    day = str(D0)
+    keys = [(f"https://a.dev{p}", day) for p in ("/", "/a", "/b")]
+    got = store.answers(conn, keys)
+    assert sorted(got) == [
+        "https://a.dev/",
+        "https://a.dev/a",
+    ]  # the failed one has no answer
+    assert got["https://a.dev/a"] == gsc("inspections.json")[REAL]
+    assert got["https://a.dev/"]["indexStatusResult"]["verdict"] == "PASS"
+    row_ = db(tmp_path, "SELECT property FROM inspection WHERE url='https://a.dev/a'")[0]
+    assert row_["property"] == "sc-domain:a.dev"
+    conn.close()
+    today(1)
+    w.forget()
+    w.answers.pop("https://a.dev/b")
+    sync_json(monkeypatch, capsys)
+    conn = store.open_ro(tmp_path / "data")
+    tomorrow = str(D0 + datetime.timedelta(days=1))
+    assert set(store.answers(conn, [("https://a.dev/b", tomorrow)])) == {
+        "https://a.dev/b"
+    }
+    assert set(store.answers(conn, [("https://a.dev/a", day)])) == {
+        "https://a.dev/a"
+    }  # kept, not replaced
+    conn.close()
