@@ -1,0 +1,25 @@
+.env
+*.key
+*.pem
+.env.*
+credentials*.json
+client_secret*.json
+*token*.json
+*.json
+*.db
+*.csv
+.cache/
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.venv/
+dist/
+build/
+*.egg-info/
+.coverage
+.coverage.*
+coverage.xml

@@ -1,0 +1,79 @@
+when:
+  - event: [push, pull_request, tag]
+
+steps:
+  - name: python 3.11
+    image: ghcr.io/astral-sh/uv:python3.11-trixie
+    commands:
+      - uv run --locked pytest
+
+  - name: python 3.12
+    image: ghcr.io/astral-sh/uv:python3.12-trixie
+    commands:
+      - uv run --locked pytest
+
+  - name: python 3.13
+    image: ghcr.io/astral-sh/uv:python3.13-trixie
+    commands:
+      - uv run --locked pytest
+
+  - name: python 3.14
+    image: ghcr.io/astral-sh/uv:python3.14-trixie
+    commands:
+      - uv run --locked pytest
+
+  - name: python 3.15
+    image: ghcr.io/astral-sh/uv:python3.15-trixie
+    commands:
+      - uv run --locked pytest
+
+  # the oldest versions pyproject.toml allows, on the oldest Python; outside the workspace, so uv.lock stays as it is
+  - name: lowest dependencies
+    image: ghcr.io/astral-sh/uv:python3.11-trixie
+    commands:
+      - uv venv /tmp/lowest
+      - VIRTUAL_ENV=/tmp/lowest uv pip install --resolution lowest-direct -e . --group dev
+      - /tmp/lowest/bin/pytest -q
+
+  - name: lint
+    image: ghcr.io/astral-sh/uv:python3.13-trixie
+    commands:
+      - uv run --locked ruff format --check .
+      - uv run --locked ruff check .
+      - uv run --locked mypy src
+
+  - name: build
+    image: ghcr.io/astral-sh/uv:python3.13-trixie
+    commands:
+      - uv build -o /tmp/dist
+      - uvx twine check /tmp/dist/*
+
+  - name: release
+    image: ghcr.io/astral-sh/uv:python3.13-trixie
+    environment:
+      UV_PUBLISH_TOKEN:
+        from_secret: pypi_token
+      GITEA_TOKEN:
+        from_secret: gitea_token
+    commands:
+      # tag and pyproject.toml have to agree
+      - |
+        expected="v$(uv version --short)"
+        if [ "$CI_COMMIT_TAG" != "$expected" ]; then
+          echo "tag $CI_COMMIT_TAG does not match pyproject.toml ($expected)"
+          exit 1
+        fi
+      - uv build -o /tmp/dist
+      - (cd /tmp/dist && sha256sum *) > /tmp/checksums.txt
+      - uv publish /tmp/dist/*
+      - |
+        api="$CI_FORGE_URL/api/v1/repos/$CI_REPO/releases"
+        note="Published on PyPI: https://pypi.org/project/indexwatch/$(uv version --short)/"
+        id=$(curl -fsS -H "Authorization: token $GITEA_TOKEN" -H 'Content-Type: application/json' \
+          -d "{\"tag_name\": \"$CI_COMMIT_TAG\", \"body\": \"$note\"}" "$api" |
+          python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')
+        for file in /tmp/dist/* /tmp/checksums.txt; do
+          curl -fsS -H "Authorization: token $GITEA_TOKEN" -F "attachment=@$file" "$api/$id/assets" >/dev/null
+        done
+    when:
+      - event: tag
