@@ -116,7 +116,7 @@ def cmd_sync(a):
         found, bsites = engines.discover()
         dfail = (
             len(output.FAILS) > n0
-        )  # the only failure discover() records is the Search Console host list (Bing dies)
+        )  # discover() records only a failed Search Console host list, because a Bing failure exits
         conn = config.open_store()
         try:
             return run_sync(a, conn, found, bsites, bing_on, google_on, dfail)
@@ -134,7 +134,7 @@ def run_sync(a, conn, found, bsites, bing_on, google_on, dfail=False):
     if resumed:
         store.keep_hosts(
             conn, snap, tracked
-        )  # sites untracked since the run was interrupted
+        )  # drops hosts untracked since the interrupted run
 
     output.progress(
         f"sync: {'continuing' if resumed else 'starting'} snapshot {snap}, "
@@ -153,11 +153,11 @@ def run_sync(a, conn, found, bsites, bing_on, google_on, dfail=False):
 
 def choose_hosts(a, conn, by_host, bing_on, google_on, dfail):
     """(the tracked hosts, the ones to read): the chosen sites, else every site the engines and the config know.
-    Exits 2 when there is none, or when a SITE of the command line is not tracked."""
+    Exits 2 when there is no host, or when a SITE of the command line is not tracked."""
     chosen = store.tracked(conn)
     tracked = chosen or list(by_host)
     if not chosen and not (bing_on and google_on and not dfail):
-        # an engine that cannot name its sites now must not make its sites leave the tracked set
+        # An engine that cannot name its sites this time must not drop them from the tracked set.
         tracked += [h for h in store.last_hosts(conn) if h not in tracked]
 
     tracked = sorted(tracked)
@@ -176,7 +176,7 @@ def choose_hosts(a, conn, by_host, bing_on, google_on, dfail):
     return tracked, [h for h in tracked if not names or h in names]
 
 
-# ---------------------------------------------------------------- 6. the findings and the site rows
+# ---------------------------------------------------------------- the findings and the site rows
 def write_sites(run, bing, google):
     config_found = config_findings({h: len(r.urls) for h, r in run.reads.items()}.get)
     for host in run.reads:
@@ -285,7 +285,7 @@ def site_errors(read, host, bing, google):
 def bing_site(read, host, bing, google, old):
     """(the Bing part of the site data, the Bing findings of the host); no data when Bing is not connected."""
     kept = [x for x in old if x["source"] == "Bing"]
-    if not bing.on:  # what the last snapshot knew stays, as the page values do
+    if not bing.on:  # keeps what the last snapshot knew, as the page values do
         return None, kept
 
     site = bing.site_of.get(host)
@@ -397,9 +397,9 @@ def google_site(run, host, google, old, before, page_f):
             )
 
     if not google.on or (google.hosts_unknown and host not in google.now):
-        f += old_sitemap_findings(old)  # as for Bing
+        f += old_sitemap_findings(old)  # keeps the earlier sitemap findings, as for Bing
 
-    kept = kept_sitemaps(before)  # the sitemap list of the earlier snapshot
+    kept = kept_sitemaps(before)
     if gsc is None and kept is not None:
         gsc = {
             m["path"]: {"downloaded": m["downloaded"], "submitted": m["submitted"]}

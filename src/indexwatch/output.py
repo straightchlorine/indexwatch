@@ -1,4 +1,4 @@
-"""The output contract: what reaches stdout and stderr, the exit codes, the finding codes, and keeping secrets out of all of it."""
+"""Console output, exit codes, finding codes and secret redaction."""
 
 import contextlib
 import io
@@ -18,18 +18,18 @@ from indexwatch import urltools
 
 FAILS: list[
     str
-] = []  # API or network failures that survived the retries; any entry makes the exit code 3
+] = []  # API or network failures that survived the retries; finish() exits with code 3 when there are any
 
 
-KEY = ""  # the Bing key once loaded, so redact() can hide it
+KEY = ""  # the Bing key once loaded, so that redact() can hide it
 
 
 WIDTH = (
     None if sys.stdout.isatty() else 150
-)  # pipes get a readable width, terminals their own
+)  # a pipe gets a fixed width, a terminal keeps its own
 
 
-# The one palette. Markup in the code names these styles, never a colour. Rich's own style names are not used here.
+# The one palette. Markup in the code uses these style names, never a colour.
 STYLE = {
     "error": "red",  # the severity of a finding
     "warning": "yellow",
@@ -49,8 +49,7 @@ THEME = Theme(STYLE)
 
 
 def console(**kw):
-    """A Console with the palette that prints no styles at all (no bold or dim either) when NO_COLOR is set. An
-    empty NO_COLOR is not set (no-color.org), whatever the Rich version says of it."""
+    """A Console with the palette. When NO_COLOR is set and not empty, it prints no styles at all."""
     no_color = bool(os.environ.get("NO_COLOR"))
     return Console(
         highlight=False,
@@ -68,12 +67,12 @@ err = console(
 
 
 def progress(text):
-    """One progress or log line on stderr, as it is: no markup, no highlighting."""
+    """Print one line to stderr, as it is, without markup or highlighting."""
     err.print(escape(text), highlight=False)
 
 
 class Die(SystemExit):
-    """die() raises this: main() turns it into the exit code (and the JSON error document)."""
+    """Raised by die(); main() turns it into the exit code and the JSON error document."""
 
     def __init__(self, text, code):
         super().__init__(code)
@@ -86,7 +85,7 @@ def die(msg, code=2):
 
 
 def redact(text):
-    """Hide the Bing key, apikey= parameters and PEM private keys."""
+    """The text with the Bing key, apikey= values and PEM private keys replaced by ***."""
     text = str(text)
     if KEY:
         text = text.replace(KEY, "***")
@@ -104,7 +103,7 @@ CONTROL_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
 def printable(text):
-    """The text without terminal control characters: C0, DEL, C1 and the bidi overrides and isolates are removed, tab and newline become a space. None stays None."""
+    """The text without terminal control characters and bidi overrides; a tab or newline becomes a space. None stays None."""
     if text is None:
         return None
     return CONTROL_CHARS.sub(lambda m: " " if m[0] in "\t\n" else "", str(text))
@@ -122,18 +121,17 @@ PLAIN = str.maketrans(
 
 
 def plain(text):
-    """Text from Google or from a file in plain ASCII punctuation, with the white space collapsed: curly quotes
-    become ' and ", en and em dashes and the minus sign become -, a no-break space becomes a space, a BOM goes."""
+    """The text with curly quotes, dashes and no-break spaces made plain, a BOM dropped and white space collapsed."""
     return " ".join(str(text or "").translate(PLAIN).split())
 
 
 def msg(e, n=200):
-    """One redacted line for an exception."""
+    """The exception as one redacted line of at most `n` characters."""
     return " ".join(redact(f"{type(e).__name__}: {e}").split())[:n]
 
 
 class FitTable(Table):
-    """A table that prints one block per row when its columns cannot fit the terminal, so the name stays readable."""
+    """A table that prints one block per row when its columns cannot fit the terminal."""
 
     def __init__(self, *args, **kw):
         super().__init__(*args, **kw)
@@ -175,7 +173,7 @@ def table(*cols, title=None, right=()):
 
     for i, c in enumerate(
         cols
-    ):  # numbers and the name never wrap; other text (urls) folds instead of being cut off
+    ):  # right-aligned columns and the first column never wrap; other text folds instead of being cut off
         t.add_column(
             c,
             justify="right" if c in right else "left",
@@ -187,7 +185,7 @@ def table(*cols, title=None, right=()):
 
 
 def frac(n, total, unknown=0):
-    """n/total colored by how complete it is; '+k?' marks lookups not done yet."""
+    """n/total colored by how complete it is; `+k?` counts the `unknown` lookups not done yet."""
     style = (
         "good" if n == total and not unknown else "unsure" if n * 2 >= total else "bad"
     )
@@ -203,12 +201,12 @@ def short(url):
 
 
 def command_name(a):
-    """The command as typed: "sync", or "google perf" for a command with an engine or action."""
+    """The command name, such as "sync", or "google perf" when it has a subcommand."""
     return " ".join(x for x in (getattr(a, "cmd", None), getattr(a, "sub", None)) if x)
 
 
 def print_document(name, doc, errors, code):
-    """The one JSON document --json promises on stdout: the command, its data, the errors and the exit code."""
+    """Print the JSON document of --json: the command, its data, the errors and the exit code."""
     print(
         json.dumps(
             {"command": name, **doc, "errors": errors, "exit": code},
@@ -219,13 +217,13 @@ def print_document(name, doc, errors, code):
 
 
 def quietly(fn):
-    """fn() with stderr muted, for a die() whose message the caller reports itself."""
+    """Call fn() with stderr muted, for a die() whose message the caller reports itself."""
     with contextlib.redirect_stderr(io.StringIO()):
         return fn()
 
 
 def finish(a, doc, render, code=0):
-    """Print the command's data as JSON, or render it; returns the exit code (3 when an API failed)."""
+    """Print the data as JSON, or render it, and return the exit code; 3 when an API call failed."""
     errors = [redact(x) for x in dict.fromkeys(FAILS)]
     if errors:
         code = 3
@@ -242,12 +240,12 @@ def finish(a, doc, render, code=0):
     return code
 
 
-# pages of a host with identical HTML before that is one finding (app-shell)
+# The number of pages of a host with identical HTML that make one app-shell finding.
 SHELL_PAGES = 3
 
 
-# Every finding has a code: a kebab-case slug for the rule, never with numbers or site data. One rule, one code;
-# two rules never share one. Later runs are matched by code + where, so a code must not change once released.
+# Every finding has a code: a kebab-case slug for its rule, without numbers or site data.
+# One rule has one code. Snapshots are compared by code and place, so a released code must not change.
 CODES = {
     # page rules (audit)
     "page-status": "a sitemap URL does not answer 200",
@@ -327,11 +325,11 @@ CODES = {
     "app-shell": "several pages serve the same HTML",
 }
 
-# the codes whose finding text is the Google state, so that one state is one group
+# The codes whose finding text is the Google state, so that each state forms its own group.
 STATE_CODES = ("google-not-indexed", "google-urls-not-indexed", "google-indexed-problem")
 
-# the states a shell page or a page with a query parameter in its URL can be in because of that, as Search Console spells them.
-# Not "unknown" or "discovered": Google has not read such a page, so its HTML cannot be the reason.
+# The Search Console states that a shell page, or a page with a query parameter in its URL, can be in because of that.
+# They leave out "unknown" and "discovered", because Google has not read such a page, so its HTML cannot be the reason.
 SHELL_STATES = (
     "Crawled - currently not indexed",
     "Duplicate without user-selected canonical",
@@ -346,10 +344,9 @@ QUERY_STATES = (
     "Alternate page with proper canonical tag",
 )
 
-# What a root-cause finding explains: root code -> {code of a finding it absorbs: the states of that finding it
-# explains (None: any)} when its place is one of the root's members. A root never hides what it does not explain:
-# a page the shell serves that is noindex, 404 or redirected has its own state, and the fix of that state.
-# Absorbed findings stay stored and in --json; the issues text hides them.
+# What a root-cause finding explains, as {root code: {absorbed code: states}}. Only findings at the root's members count.
+# None as the states means any state. A finding whose state is not listed has its own cause, so it stays visible.
+# Absorbed findings stay stored and in --json; only the issues text hides them.
 ABSORBS = {
     "google-sitemap-unsubmitted": {
         "google-not-indexed": (
@@ -379,8 +376,7 @@ ABSORBS = {
 
 
 def fnd(code, severity, source, where, finding, action, **extra):
-    """A finding. `extra` keys (detail, link, count, examples, under) are stored with it; a root-cause finding
-    passes `members`, the places it explains, which absorb() uses and drops."""
+    """A finding as a dict. A root-cause finding passes `members`, the places it explains, which absorb() uses and drops."""
     return {
         "code": code,
         "severity": severity,
@@ -393,16 +389,16 @@ def fnd(code, severity, source, where, finding, action, **extra):
 
 
 def root_key(f):
-    """How a finding names itself as a root cause: its code and place. `under` holds it."""
+    """The key of a root-cause finding, its code and place, which `under` of the findings it explains holds."""
     return f"{f['code']} {f['where']}"
 
 
 def absorb(findings):
-    """Mark the findings that a root-cause finding explains: each finding whose place is in the root's `members`,
-    whose code is in ABSORBS[root code] and, when that code lists states, whose text is one of them gets `under` =
-    root_key(root) (the first root that names it wins). A finding that is under a root which is not among the
-    findings (an old finding carried over) loses its `under` first. Then the roots lose `members`. Nothing is
-    removed. Returns the findings."""
+    """Set `under` to the root key on each finding that a root-cause finding explains, and return the findings.
+
+    A finding is explained when its place is in the root's `members` and ABSORBS lists its code and state. The first root wins.
+    An `under` that names a root not among the findings is dropped first. The roots lose `members`. No finding is removed.
+    """
     roots = {root_key(f) for f in findings if f["code"] in ABSORBS}
     for f in findings:
         if f.get("under") not in roots:
@@ -423,18 +419,18 @@ def absorb(findings):
     return findings
 
 
-SEVERITIES = {"error": 0, "warning": 1, "info": 2}  # the worst first
+SEVERITIES = {"error": 0, "warning": 1, "info": 2}  # the lowest number is the worst
 LABELS = {"error": "ERR", "warning": "WARN", "info": "INFO"}
-PLACE = re.compile(r"[^/\s:]+/")  # a place that is a host and a path
+PLACE = re.compile(r"[^/\s:]+/")  # matches a place that is a host followed by a path
 
 
 def site_of(where):
-    """The host a place belongs to: what comes before its first / or ': ' ("" for a place of no site)."""
+    """The host of a place: the text before its first / or ': '. A place of no site gives ""."""
     site = where.split("/")[0].split(": ")[0]
     return "" if site == "-" else site
 
 
-# what a group of these codes counts, when it is not pages or URLs
+# The unit that a group of each of these codes counts, instead of pages or URLs.
 UNITS = {
     "google-sitemap-unsubmitted": "sitemap",
     "google-host-untracked": "host",
@@ -444,15 +440,16 @@ UNITS = {
 
 
 def group_base(f):
-    """What findings share to be one group before their URL pattern and root cause: site, code, reason, action.
-    The reason is the finding text for the codes of STATE_CODES, else ""."""
+    """The (site, code, reason, action) that findings share to be one group, before the URL pattern and root cause.
+
+    The reason is the finding text for the codes of STATE_CODES, else "".
+    """
     reason = f["finding"] if f["code"] in STATE_CODES else ""
     return site_of(f["where"]), f["code"], reason, f["action"]
 
 
 def group_patterns(findings):
-    """{group_base: {place: URL pattern}} over the findings given. A root cause, a place that is no page and a
-    finding that is a group already (it has `examples`) have no pattern."""
+    """The URL pattern of each place, by group_base. A root cause, a place that is no page and a finding with `examples` get none."""
     places = {}
     for f in findings:
         if PLACE.match(f["where"]) and f["code"] not in ABSORBS and "examples" not in f:
@@ -461,8 +458,10 @@ def group_patterns(findings):
 
 
 def group_key(f, patterns):
-    """(site, code, reason, action, pattern, root cause) of the group a finding is in. A finding that is a group
-    already keeps its own pattern, the rest of its place after the host."""
+    """The key of the group a finding is in: group_base, the pattern and the root cause.
+
+    A finding with `examples` is a group already and keeps the rest of its place after the host as its pattern.
+    """
     base = group_base(f)
     if "examples" in f:
         pattern = f["where"][len(base[0]) :]
@@ -472,9 +471,11 @@ def group_key(f, patterns):
 
 
 def fold_singles(found):
-    """{key: the key it joins} for each group of one page (not a root cause, a place with no pattern or a group of
-    URLs) that has a group of several pages with the same site, code, reason, action and root cause: it joins the
-    biggest of them. found = {group key: findings}."""
+    """The group key that each one-page group joins, from `found`, a dict of findings by group key.
+
+    A one-page group joins the biggest group of several pages with the same site, code, reason, action and root cause.
+    Root causes, places with no pattern and groups of URLs never join.
+    """
 
     def pages(k):
         fs = found[k]
@@ -494,9 +495,10 @@ def fold_singles(found):
 
 
 def group_rows(fs):
-    """The members of a group, a row each: {where, detail, link}. A finding that is a group already gives its
-    examples. The detail is the finding text, with the detail after it when there is one, except for the codes
-    of STATE_CODES, whose text is the reason that heads the group."""
+    """The members of a group, a {where, detail, link} row each; a finding with `examples` gives its examples.
+
+    The detail is the finding text with its detail in parentheses, except for STATE_CODES, where it is the detail alone.
+    """
     rows = []
     for f in sorted(fs, key=lambda f: f["where"]):
         text = f.get("detail") or f["finding"]
@@ -510,8 +512,11 @@ def group_rows(fs):
 
 
 def new_group(k, fs, before, members):
-    """The group of the findings `fs` that have the key k, without id, root cause and absorbs; `before` is the
-    count of the group in the earlier snapshot, None when there is none to compare with."""
+    """The group dict for the findings `fs` with key `k`, without an id.
+
+    `before` is the count of the group in the earlier snapshot, or None when there is nothing to compare with.
+    `under` still holds the root key, and `absorbs` is 0.
+    """
     site, code, reason, action, pattern, _ = k
     rows = group_rows(fs)
     urls = "examples" in fs[0]
@@ -542,21 +547,17 @@ def new_group(k, fs, before, members):
 
 
 def group_findings(findings, before=None, members=False):
-    """The findings as groups, for a long list: one group for each site, code, reason, action, URL pattern and
-    root cause (`under`). The reason is the finding text for the codes of STATE_CODES, else "". The pattern comes
-    from urltools.url_patterns over the places of the findings of one site, code, reason and action, those of
-    `before` (the findings of an earlier snapshot, or None) too, so that it does not change when pages come and
-    go; a root cause and a place that is no page have none, and a finding that is a group already (it has
-    `examples`) keeps its own. count adds up what the findings stand for: 1 each, the `count` of a finding that
-    is a group already (a host with 1219 URLs is one finding, one group of 1 host); places is the number of
-    distinct places, and previous does the same as count for `before`. Each group is {id, kind, site, property,
-    code, severity (the worst), source, reason, pattern, count, places, previous, change, since, examples (the
-    first 3: where, detail, link), action, link, under (the id of the group of the root cause), absorbs (the
-    findings its root cause explains)}; property, link and since are for the caller to set. A group of one page
-    joins the biggest group of several pages with the same site, code, reason, action and root cause (see
-    fold_singles); its pattern is then added to the group's: "/{slug}/ and /". members=True adds
-    `members`, every finding as {where, detail, link}. Ids g1... run by site (no site last), root causes first,
-    severity, count."""
+    """The findings as group dicts, one group for each site, code, reason, action, URL pattern and root cause.
+
+    The patterns come from urltools.url_patterns over the places of the findings and of `before`,
+    the findings of an earlier snapshot, so that a pattern stays the same when pages come and go.
+    `count` adds up what the findings stand for: 1 each, or the `count` of a finding that is a group already.
+    `previous` is the same count for `before`, and `places` is the number of distinct places.
+    A one-page group joins a bigger group (see fold_singles), and its pattern is added to that group's, as "/{slug}/ and /".
+    `under` is the id of the root-cause group, and `absorbs` counts the findings that the group's root cause explains.
+    `members=True` adds every finding as `members`. The caller sets `property`, `link` and `since`.
+    Ids g1, g2 and so on run by site with no site last, then root causes first, then severity and count.
+    """
     patterns = group_patterns([*findings, *(before or [])])
 
     found, past = {}, {}
@@ -613,7 +614,7 @@ def group_findings(findings, before=None, members=False):
 
 
 def findings_doc(findings, before=None, members=False):
-    """The findings sorted, how many of each severity, and their groups (see group_findings)."""
+    """The findings sorted by severity, the count of each severity, and the groups from group_findings."""
     findings = sorted(
         findings, key=lambda x: (SEVERITIES[x["severity"]], x["source"], x["where"])
     )
@@ -641,20 +642,19 @@ def findings_table(findings, title=None):
 
 
 def short_place(where, site):
-    """The place of a finding without its host, when it has one."""
+    """The place of a finding without its host, when it starts with `site`."""
     return where[len(site) :] if site and where.startswith(f"{site}/") else where
 
 
 def trend(previous, change):
-    """How a count moved against the earlier snapshot, as the text after "since": "" when there is nothing to
-    compare with (change is None), "new" for a count that was 0, "same", or the difference with its sign."""
+    """How a count moved since the earlier snapshot: "" without one, "new" after a count of 0, "same", or a signed difference."""
     if change is None:
         return ""
     return "new" if previous == 0 else "same" if change == 0 else f"{change:+d}"
 
 
 def count_text(g):
-    """What a group counts, with the unit: "3 pages", "1 URL", "1 sitemap", "2 findings on 1 page"."""
+    """What a group counts, with its unit, such as "3 pages", "1 URL" or "2 findings on 1 page"."""
     n, places = g["count"], g["places"]
     if g["kind"] == "urls":
         unit = "URL"
@@ -669,8 +669,7 @@ def count_text(g):
 
 
 def hang(lead, text, more=0):
-    """Print lead and text. A line of text that wraps continues under the text, `more` columns further in, not at
-    column 0, and no line ends in spaces."""
+    """Print `lead` and `text`. Wrapped lines continue under the text, indented `more` columns further."""
     start = Text.from_markup(lead)
     indent = Text(" " * (start.cell_len + more))
     room = max(out.width - len(indent), 20)
@@ -681,7 +680,7 @@ def hang(lead, text, more=0):
 
 
 def show_group(g, full=False, indent=""):
-    """One group: its header, its examples (all its members with full), the fix and the Search Console link."""
+    """Print one group: its header, its examples (all its members with `full`), the fix and the Search Console link."""
     label = g["reason"] or CODES[g["code"]]
     n = g["count"]
     since = trend(g["previous"], g["change"])
@@ -719,11 +718,11 @@ def show_group(g, full=False, indent=""):
         out.print(f"{indent}  [muted]Search Console:[/]")
         out.print(
             Text(f"{indent}  {printable(g['link'])}"), soft_wrap=True
-        )  # a link is never broken
+        )  # a link is never wrapped, so that it stays clickable
 
 
 def show_groups(groups, full=False):
-    """The groups by site. A group a root cause explains is hidden, and with full shown under that root."""
+    """Print the groups by site. A group that a root cause explains is hidden, or with `full` shown under its root."""
     kids = {}
     groups = [g for g in groups if g["kind"] != "report"]
     for g in groups:
@@ -746,7 +745,7 @@ def show_groups(groups, full=False):
 
 
 def show_findings(d, full=False):
-    """The groups of a findings document, then one line that counts them."""
+    """Print the groups of a findings document, then one line that counts them."""
     if not d["findings"]:
         out.print("[good]nothing to report[/]")
         return

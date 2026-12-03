@@ -121,10 +121,8 @@ def google_hosts():
                 output.FAILS.append(f"Google sitemaps.list: {output.msg(e)}")
     except (
         SystemExit
-    ) as e:  # die() already said why on stderr; this caller only wanted extra hosts
-        output.FAILS.append(
-            google_unusable(e)
-        )  # callers ask only when Google is connected
+    ) as e:  # die() already printed the reason; this caller only wants extra hosts
+        output.FAILS.append(google_unusable(e))
         return []
     except Exception as e:
         output.FAILS.append(f"Google sites.list: {output.msg(e)}")
@@ -178,11 +176,9 @@ def quota_spent(e):
 
 
 def inspect_urls(urls, site, on_row=None):
-    """URL Inspection for every URL (retried: the API throws sporadic 500s). Returns the rows; failures are verdict ERROR.
-    When Google says the quota is spent (see quota_spent) that URL and every later one are rows with verdict SKIPPED
-    and coverageState QUOTA_SPENT: not retried, and not an ERROR. on_row(row) is called as each row is made.
-    An answered row also has "answer": what Google gave, {indexStatusResult, richResultsResult,
-    inspectionResultLink}, for the history to keep."""
+    """URL Inspection for every URL, retried because the API throws sporadic 500s. Returns the rows; a failure is verdict ERROR.
+    Once the quota is spent (see quota_spent), that URL and every later one get verdict SKIPPED and coverageState QUOTA_SPENT, without a retry.
+    on_row(row) is called as each row is made. An answered row also has "answer", the ANSWER_KEYS parts of what Google gave."""
     svc, rows = gsc(), []
     spent = False
     with output.err.status("inspecting URLs in Google") as st:

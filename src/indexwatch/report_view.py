@@ -1,4 +1,4 @@
-"""The Search Console reports as the history holds them, read for `issues`, `status` and `import --refresh`: the reasons of the newest overview, how the URLs of a drill-down answered since its import, and the lines of a chart."""
+"""The Search Console reports as the history holds them, for `issues`, `status` and `import --refresh`."""
 
 import datetime
 import re
@@ -43,9 +43,10 @@ def answered_since(conn, report):
 
 
 def since_import(conn, report, rows):
-    """{property, reason, urls, inspected, fixed, changed, still, left, validation} of a drill-down: how its URLs
-    answered since its import. Fixed is indexed now, still is the same reason, changed is another state; left
-    are the URLs not inspected since the import."""
+    """{property, reason, urls, inspected, fixed, changed, still, left, validation} of a drill-down.
+
+    The counts say how its URLs answered since the import: fixed is indexed now, still is the same reason and changed is another state. Left counts the URLs not inspected since the import.
+    """
     got = answered_since(conn, report)
     urls = len(store.report_urls(conn, report["id"]))
     return {
@@ -63,8 +64,10 @@ def since_import(conn, report, rows):
 
 
 def chart_lines(chart):
-    """What a chart last says, a line for each column after the date that has a value: {name, value, day (the
-    newest with a value), earlier (the value 28 days before that day, None when the chart has none)}."""
+    """For each column after the date that has a value: {name, value, day, earlier}.
+
+    Day is the newest day with a value. Earlier is the value 28 days before that day, or None when the chart has none.
+    """
     lines = []
     for i, name in enumerate(chart["columns"][1:], 1):
         have = [r for r in chart["rows"] if len(r) > i and r[i] is not None]
@@ -92,8 +95,10 @@ def chart_lines(chart):
 
 
 def overview_totals(conn):
-    """For each property with an overview: {property, exported, through, not_indexed, indexed}, the numbers the
-    chart ends with (None when it has none)."""
+    """For each property with an overview: {property, exported, through, not_indexed, indexed}.
+
+    The two counts are the last values of the chart, or None when it has no such column.
+    """
     newest = {}
     for r in store.reports(conn, kind="overview"):
         newest.setdefault(r["property"], r)
@@ -120,10 +125,10 @@ def overview_totals(conn):
 
 
 def severity_of(reason, pages, validation):
-    """The severity of a reason of a Search Console report: "info" when it has no page or Google has validated the
-    fix (Passed), else what the table of states says for a URL outside the sitemap, since a report covers every URL
-    Google knows and a noindex there is usually deliberate. A reason that failed validation is at least a warning. Search Console files every row of its overview as critical, so that
-    says nothing."""
+    """The severity of a reason of a Search Console report.
+
+    It is "info" when the reason has no page or its validation Passed. Otherwise it is what the table of states gives for a URL outside the sitemap, because a report covers every URL Google knows. A reason that failed validation is at least a warning. The report's own critical flag is not used, because Search Console marks every row of an overview as critical.
+    """
     if not pages or validation == "Passed":
         return "info"
 
@@ -141,8 +146,13 @@ def query_params(urls):
 
 
 def drilldown_view(conn, drill):
-    """(every URL of the newest drill-down of a reason as an example, with what Google answered since the import;
-    its `refresh` counts; how many of its URLs carry each query parameter). drill: the reports of the reason, newest first."""
+    """(examples, refresh, params) of the newest drill-down of a reason.
+
+    Examples are all its URLs, each with what Google answered since the import. Refresh holds its counts and the number of URLs in the one before. Params counts the URLs that carry each query parameter.
+
+    Args:
+      drill: The drill-down reports of the reason, newest first.
+    """
     top, *older = drill
     got = answered_since(conn, top)
     urls = [u["url"] for u in store.report_urls(conn, top["id"])]
@@ -168,9 +178,13 @@ def drilldown_view(conn, drill):
 
 
 def report_group(conn, reason, chain, drill, rows):
-    """The group of kind "report" of one reason: `chain` are the reports that list it (the overviews, newest
-    first, else the drill-downs), `drill` the drill-downs of the reason (or None), rows {report id: its rows}. Its
-    `examples` are all the URLs of the drill-down."""
+    """The group of kind "report" of one reason. Its `examples` are all the URLs of the drill-down.
+
+    Args:
+      chain: The reports that list the reason, newest first: the overviews, else the drill-downs.
+      drill: The drill-downs of the reason, or None.
+      rows: The rows of each report, by report id.
+    """
     row = next(x for x in rows[chain[0]["id"]] if x["reason"] == reason)
     prior = chain[1] if len(chain) > 1 else None
     past = (
@@ -211,12 +225,10 @@ def report_group(conn, reason, chain, drill, rows):
 
 
 def report_groups(conn, props=None, members=False):
-    """The Search Console reports as groups of kind "report": one for each reason of the newest overview of a
-    property (and of a drill-down no overview has), with its validation, its pages, its severity (see
-    severity_of), `critical` and the change since the previous overview; with a drill-down of the reason its
-    `refresh` counts (since_import and the URLs of the drill-down before), how many of its URLs carry each query parameter,
-    the first three URLs as examples, all of them with members=True, each with what Google answered since the
-    import. `props` limits the properties. The caller sets the ids."""
+    """The Search Console reports as groups of kind "report", one for each reason of the newest overview of a property.
+
+    A reason that only a drill-down has gets a group too. A group carries its validation, pages, severity (see severity_of), `critical` and the change since the previous overview. A reason with a drill-down also gets its `refresh` counts, its query parameters and examples with what Google answered since the import. There are three examples, or all the URLs under `members` when members is True. `props` limits the properties. The caller sets the ids.
+    """
     found = [r for r in store.reports(conn) if props is None or r["property"] in props]
     rows = {r["id"]: store.report_rows(conn, r["id"]) for r in found}
 

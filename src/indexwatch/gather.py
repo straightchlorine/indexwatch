@@ -120,7 +120,7 @@ class Google:
     known_why: dict = field(default_factory=dict)
 
 
-# ---------------------------------------------------------------- 1. the sitemaps and the page audit
+# ---------------------------------------------------------------- the sitemaps and the page audit
 def read_sites(run):
     """Read the sitemaps and audit the pages of each site to read. The other sites, and those that cannot be
     read, are carried forward."""
@@ -232,7 +232,7 @@ def audit_pages(run, host, read):
             read.bad.append(u)
 
 
-# ---------------------------------------------------------------- 2. Bing: site numbers, findings and traffic
+# ---------------------------------------------------------------- Bing: site numbers, findings and traffic
 def read_bing(run, bsites, bing_on):
     host, other = bing_hosts(run, bsites)
     bing = Bing(bing_on, bsites, host, other, {}, [], {})
@@ -280,7 +280,7 @@ def read_bing_traffic(run, bing):
         run.conn.commit()
 
 
-# ---------------------------------------------------------------- 3. Google: properties, sitemaps and traffic
+# ---------------------------------------------------------------- Google: properties, sitemaps and traffic
 def read_google(run, google_on, dfail):
     """The property of each host read, then its sitemaps and traffic, once per property."""
     google = Google(google_on, dfail)
@@ -314,7 +314,7 @@ def google_client(google):
         try:
             google.props = google_api.gsc_props(svc)
         except Exception as e:
-            google.hosts_unknown = True  # the hosts are then treated as the host list failing: nothing changes for them
+            google.hosts_unknown = True  # the hosts are then treated like a failed host list, so nothing changes for them
             output.FAILS.append(f"Google sites.list: {output.msg(e)}")
 
     return svc
@@ -378,7 +378,7 @@ def note_search(run, google, p, seen):
         del google.untracked[p]
 
 
-# ---------------------------------------------------------------- 4. Google URL inspection
+# ---------------------------------------------------------------- Google URL inspection
 def inspect_google(run, google):
     """Inspect the pages oldest first, then the URLs Google knows outside the sitemaps, within the daily budget
     of each property, until Google says its quota is spent."""
@@ -646,7 +646,7 @@ def inspect_known(conn, prop, urls, limit):
     return got
 
 
-# ---------------------------------------------------------------- 5. Bing URL lookups
+# ---------------------------------------------------------------- Bing URL lookups
 def look_up_bing(run, bing):
     """Look the pages up oldest first, about one every 3 seconds."""
     bing.now = {

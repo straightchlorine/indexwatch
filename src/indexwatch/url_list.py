@@ -18,7 +18,10 @@ def read_list(path):
 
 
 def list_key(u):
-    """The identity of a URL in the list: lower-case scheme and host, upper-case percent escapes, and "/" for an empty path (RFC 3986)."""
+    """The identity of a URL in the list, after the normalisations of RFC 3986.
+
+    The scheme and the host are lower case (the host only when it has no user info), percent escapes are upper case, and an empty path becomes "/" unless there is a query.
+    """
     parts = urllib.parse.urlsplit(u)
     path = parts.path or ("" if parts.query else "/")
 
@@ -32,12 +35,12 @@ def list_key(u):
 
 
 def list_url(line):
-    """The URL of a list line is its first token, the rest is the author's note."""
+    """The URL of a list line, which is its first token. The rest of the line is the author's note."""
     return (line.split() or [""])[0]
 
 
 def plan_list(lines, sitemap):
-    """Plain-data plan for the Bing URL list. Blank and non-URL lines are kept as they are."""
+    """The changes that make the list match the sitemap: URLs to add, lines to remove, stale URLs and the new lines. Blank and non-URL lines are kept as they are."""
     sm = {list_key(u) for u in sitemap}
 
     sm_by_norm = {}

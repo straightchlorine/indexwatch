@@ -758,7 +758,7 @@ def test_sitemap_drops_non_http_locs(cfg, monkeypatch):
     ]
 
 
-# ---- 2. schemes
+# ---- schemes
 def test_fetch_full_refuses_other_schemes(cfg, monkeypatch):
     cfg("")
     monkeypatch.setattr(

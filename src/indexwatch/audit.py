@@ -1,4 +1,4 @@
-"""The page audit and the `check` command that runs it live."""
+"""The page audit rules and the `check` command that runs them."""
 
 import hashlib
 import json
@@ -17,7 +17,7 @@ W3C = re.compile(
 HTML_TYPES = ("text/html", "application/xhtml+xml")
 
 
-# Chinese, Japanese and Thai are written without spaces: each of these characters counts as a word
+# Chinese, Japanese and Thai are written without spaces, so each of these characters counts as one word.
 NO_SPACES = re.compile(
     "[\u0e00-\u0e7f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0002fa1f]"
 )
@@ -46,16 +46,16 @@ class PageFacts(HTMLParser):
             False,
             0,
             False,
-        )  # words of text outside head, title, script, style, template
+        )
         self.icons, self.icon_inline, self.url, self.base = [], False, url, None
-        self.hreflang = []  # (language code, absolute URL) of each <link rel=alternate hreflang>
+        self.hreflang = []
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if tag == "head":
             self._head = True
         elif tag == "body":
-            self._head = False  # </head> is optional
+            self._head = False  # the closing </head> tag is optional
         elif tag in ("script", "style", "template", "title"):
             self._skip += 1
 
@@ -96,7 +96,7 @@ class PageFacts(HTMLParser):
         ):
             href = urllib.parse.urljoin(self.url, a["href"])
             if a["href"].strip().lower().startswith("data:"):
-                self.icon_inline = True  # declared, nothing to fetch
+                self.icon_inline = True
             elif urltools.is_url(href) and href not in self.icons:
                 self.icons.append(href)
         elif tag == "h1":
@@ -105,7 +105,7 @@ class PageFacts(HTMLParser):
             self.imgs_no_alt += 1
         elif (
             tag == "title" and not self._titled
-        ):  # only the first one: an inline <svg><title> is not the page title
+        ):  # an inline <svg><title> must not replace the page title
             self._in, self._buf, self._titled = tag, "", True
         elif tag == "script" and a.get("type") == "application/ld+json":
             self._in, self._buf = tag, ""
@@ -130,7 +130,8 @@ class PageFacts(HTMLParser):
             self._in = None
 
 
-# one robots directive: noindex or none (= noindex, nofollow), bare or scoped to Googlebot or bingbot; other crawlers' directives and "max-image-preview:none" are not one
+# Matches one robots directive: noindex or none, bare or scoped to Googlebot or bingbot.
+# Directives for other crawlers and max-image-preview:none do not match.
 NOINDEX = re.compile(
     r"(?:(?:googlebot(?:-[\w-]+)?|bingbot)\s*:\s*)?(noindex|none)", re.I
 )
@@ -144,7 +145,9 @@ CRAWLERS = ("Googlebot", "bingbot", "*")
 
 
 def rule_status(w, u, st, final):
-    if 300 <= st < 400:  # urllib gives up on a redirect loop or a chain that is too long
+    if (
+        300 <= st < 400
+    ):  # urllib leaves a 3xx status when a redirect loop or chain is too long
         return [
             output.fnd(
                 "page-status",
@@ -233,9 +236,9 @@ def rule_shared_canonical(canons):
 
 
 def rule_robots(host, api, robots):
-    """robots = robots.txt text of the API's origin when an api is configured, else of the host."""
-    # known limit: urllib.robotparser takes the first matching rule (Google takes the longest match) and ignores * and $ wildcards,
-    # so a verdict can differ from Googlebot's: compare with the real robots.txt before trusting a surprising one
+    """Findings from robots.txt, which is the text of the API's origin when an api is configured, else of the host."""
+    # urllib.robotparser takes the first matching rule, while Google takes the longest match.
+    # It also ignores the * and $ wildcards, so its verdict can differ from Googlebot's.
     rp = urllib.robotparser.RobotFileParser()
     rp.parse(robots.splitlines())
 
@@ -307,10 +310,11 @@ def rule_api_header(api, st, headers):
 
 
 def rule_icons(host, declared, favicon=None):
-    """declared = {icon url: (status, content_type)} from the pages' <link rel=icon>; favicon = the same for /favicon.ico, fetched when none is declared.
-    A 200 text/html is an SPA shell answering for a missing file; status 0 (network failure) is already in FAILS."""
+    """Findings for icons: declared maps icon URL to (status, content type), and favicon is the same for /favicon.ico."""
 
-    def miss(a):  # 429 and 5xx are an incomplete fetch, not a missing icon
+    def miss(a):
+        # A 429 or 5xx is an incomplete fetch, not a missing icon.
+        # A 200 text/html is an app shell answering for a missing file.
         return (400 <= a[0] < 500 and a[0] != 429) or (
             a[0] == 200 and a[1].lower().startswith("text/html")
         )
@@ -343,8 +347,8 @@ def rule_icons(host, declared, favicon=None):
     return f
 
 
-# the codes of the per-host and cross-page rules (host_findings, og_findings, cross_findings): when the audit of a
-# site was incomplete, sync keeps the ones it had
+# Codes of the per-host and cross-page rules (host_findings, og_findings, cross_findings).
+# When the audit of a site was incomplete, sync keeps the findings it already had for these codes.
 HOST_CODES = {
     "title-duplicate",
     "description-duplicate",
@@ -360,8 +364,7 @@ HOST_CODES = {
 
 
 def host_findings(base, icons=(), inline_icon=False, guess_api=True):
-    """Per-host rules; base is https://host, icons the icon URLs its pages declare, inline_icon = a page declares a data: icon.
-    guess_api = also look for a Disallow: /api in robots.txt when the config has no api for the host."""
+    """Per-host findings for the origin base; guess_api also looks for a Disallow: /api rule when the config has no api."""
     host = urllib.parse.urlsplit(base).netloc
     api = config.CFG["sites"].get(host.lower(), {}).get("api")
     root = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(api)) if api else base
@@ -591,16 +594,14 @@ def header_alternates(url, value):
 
 
 def audit_page(u, sitemap_links=()):
-    """Fetch one page and apply the rules that need that page alone. `sitemap_links` are the hreflang pairs
-    [(language code, URL)] its <url> in a sitemap declares. Returns (facts, findings, p), or None when the
-    fetch was incomplete (timeout, 429, 5xx: already in FAILS). facts is what the history stores: status, title,
-    description, canonical (absolute), h1 and words, None where the page has no such thing. p is the parsed
-    PageFacts of an HTML page that answered 200, else None. For such a page the facts also have html_hash (a hash of
-    the raw HTML, to tell pages that serve the same HTML) and hreflang (JSON: its lang, its hreflang links in the head
-    and the Link header, and, when there are any, its `sitemap` pairs)."""
+    """Fetch one page and return (facts, findings, PageFacts or None), or None when the fetch was incomplete.
+    The facts are what the history stores. An HTML page that answered 200 adds html_hash and hreflang.
+    `sitemap_links` are the (language code, URL) hreflang pairs that the page's sitemap entry declares."""
     code, final, hd, text = web.fetch_full(u)
     p, w = PageFacts(u), urltools.bare(u)
-    if code == 0 or code == 429 or code >= 500:  # incomplete fetch: already in FAILS
+    if (
+        code == 0 or code == 429 or code >= 500
+    ):  # fetch_full already recorded it in FAILS
         return None
 
     f = rule_status(w, u, code, final)
@@ -613,14 +614,14 @@ def audit_page(u, sitemap_links=()):
         return facts, f, None
 
     ctype = hd.get("content-type", "").split(";")[0].strip().lower()
-    if ctype not in HTML_TYPES:  # a PDF or an image in the sitemap: no HTML rules
+    if ctype not in HTML_TYPES:  # a PDF or an image gets no HTML rules
         return facts, f + rule_xrobots(w, hd), None
 
     p.feed(text)
     if p.canonical:
         p.canonical = urllib.parse.urljoin(
             urllib.parse.urljoin(u, p.base or ""), p.canonical
-        )  # a relative canonical is relative to the page, or to its <base>
+        )  # a relative canonical is resolved against the page, or its <base>
 
     f += rule_thin(w, p.words, config.CFG["min_words"]) + rule_xrobots(w, hd)
     f += rule_title(w, p.title) + rule_description(w, p.desc) + rule_h1(w, p.h1)
@@ -655,7 +656,7 @@ def audit_page(u, sitemap_links=()):
 
 
 def new_extras():
-    """What the pages of a run leave for the per-host and per-site rules: icons, inline icons, pages without og:image."""
+    """The empty state that the pages of a run fill for the per-host and cross-page rules."""
     return {"icons": {}, "inline": set(), "no_og": {}}
 
 
@@ -683,10 +684,8 @@ def og_findings(extras):
 
 
 def rule_app_shell(pages):
-    """Several pages of a host serve the same HTML (output.SHELL_PAGES or more with one html_hash): a JavaScript app that
-    answers every route with one shell. One root-cause finding for each such group; its `members` are the places
-    of the pages, of the title and the description they share, and of the host when they share a canonical.
-    pages = {url: facts of audit_page}."""
+    """One finding for each group of output.SHELL_PAGES or more pages of a host that share one html_hash.
+    Such pages are a JavaScript app that answers every route with one shell. `pages` maps URL to the facts of audit_page."""
     groups = {}
     for u, x in pages.items():
         if x.get("html_hash"):
@@ -707,7 +706,7 @@ def rule_app_shell(pages):
             f"{host}: {first[k][:50]}" for k in ("title", "description") if first[k]
         ]
         if first["canonical"] and len({pages[u]["canonical"] for u in urls}) == 1:
-            members.append(host)  # the canonical they all declare is canonical-shared
+            members.append(host)
 
         f.append(
             output.fnd(
@@ -726,7 +725,7 @@ def rule_app_shell(pages):
 
 
 def cross_findings(pages):
-    """The rules across pages, from the stored facts: pages = {url: facts of audit_page}."""
+    """Findings across pages, from the stored facts; `pages` maps URL to the facts of audit_page."""
     canons, seen_t, seen_d = {}, {}, {}
     for u, x in pages.items():
         host, w = urllib.parse.urlparse(u).netloc, urltools.bare(u)
@@ -754,7 +753,7 @@ def cross_findings(pages):
 
 
 def audit_findings(urls, guess_api=True):
-    """Bing's SEO-report rules, checked on the live HTML (neither API exposes that report), plus the crawl rules."""
+    """Audit the live HTML of urls and return the page, host and cross-page findings."""
     f, extras, facts = [], new_extras(), {}
     with output.err.status("auditing pages") as st:
         for n, u in enumerate(urls, 1):
@@ -849,7 +848,7 @@ def sitemap_findings(sm, rows):
 
 
 def check_site(base, page, limit):
-    """Plain data for one site given to `check`: what was found on one page, or on the pages of its sitemaps."""
+    """The plain-data result of `check` for one site: one page, or the pages of its sitemaps."""
     doc = {
         "site": base,
         "reachable": True,
@@ -859,9 +858,7 @@ def check_site(base, page, limit):
     }
 
     first = len(output.FAILS)
-    if (
-        web.fetch_full(base + "/robots.txt")[0] == 0
-    ):  # no answer at all: say so once and stop
+    if web.fetch_full(base + "/robots.txt")[0] == 0:  # status 0 means no answer at all
         why = re.sub(
             r"^fetch \S+: ",
             "",
@@ -898,7 +895,7 @@ def cmd_check(a):
 
     targets = [
         web.split_site(x) for x in dict.fromkeys(a.sites)
-    ]  # every argument is checked before the first fetch
+    ]  # parse every argument before the first fetch
 
     d = {
         "sites": [check_site(base, page, a.limit) for base, page in targets],
@@ -964,7 +961,7 @@ def show_check(d):
 
 
 def lastmod_problem(lm):
-    """(code, why) when a lastmod value is missing, not a real W3C date or in the future; (None, None) when it is fine."""
+    """(code, why) when a lastmod value is missing, not a real W3C date or in the future, else (None, None)."""
     when = web.lastmod_date(lm) if W3C.match(lm) else None
     return (
         ("lastmod-missing", "no lastmod")

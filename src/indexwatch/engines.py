@@ -20,8 +20,10 @@ def listed_sites():
 
 
 def all_sites():
-    """Every host to look at: the hosts in the config, the verified Bing sites when Bing is connected, and the Search
-    Console sitemap hosts when Google is connected. With none of them, exit 2 and say what to do."""
+    """Every host to look at: the verified Bing sites, then the Search Console and config hosts.
+
+    Bing and Search Console count only when connected. Exits with code 2 and a hint when there is no host.
+    """
     bing, google, configured = listed_sites()
     sites = bing + [h for h in dict.fromkeys(google + configured) if h not in bing]
     if not sites:
@@ -106,7 +108,7 @@ def cmd_bing_status(a):
 
 
 def no_site_reason(url, sites):
-    """Why no Bing site covers the page: the host has none, or only one of the other scheme than the page's."""
+    """Why no Bing site covers the page: the host is not in Bing, or Bing has it only under the other scheme."""
     _, other = bing_api.sites_of_pages(sites, urltools.origin(url) + "/")
     return (
         NOT_IN_BING
@@ -358,7 +360,10 @@ def show_google_perf(d):
 
 
 def subtract_children(rows, children):
-    """A parent site's crawl-stats rows include its subdomains: rows minus the per-date sum of the children's rows, floored at 0."""
+    """The rows minus the per-date sum of the children's rows, never below 0.
+
+    A parent site's crawl-stats rows include its subdomains, so the children are subtracted.
+    """
     sub = {}
     for r in children:
         t = sub.setdefault(
@@ -380,7 +385,10 @@ def subtract_children(rows, children):
 
 
 def direct_children(site, sites):
-    """Sites one level below `site`. Rows nest: app.example.com's row already includes docs.app.example.com, so example.com subtracts app only."""
+    """The sites one level below `site`.
+
+    Bing rows nest. The row of app.example.com already includes docs.app.example.com, so example.com subtracts app only.
+    """
     host = {x: urllib.parse.urlsplit(x).netloc for x in sites}
 
     def under(a, b):
@@ -416,7 +424,7 @@ def bing_scheme_finding(host, bing_site, base, urls):
     )
 
 
-# (crawl stats key, finding code, what the count counts, severity, advice)
+# Each row is (crawl stats key, finding code, what the count counts, severity, advice).
 CRAWL_COUNTS = [
     (
         "Code4xx",
@@ -464,10 +472,14 @@ CRAWL_COUNTS = [
 
 
 def bing_findings(sites=None, only=None, data=None, ghosts=None):
-    """Findings from Bing's site reports. sites = the verified Bing sites (default: ask Bing), only = report just
-    the sites of these hosts (their direct child sites are read too, to subtract them), ghosts = the Search Console
-    host URLs to compare with the Bing sites (default: ask Google when it is connected). `data`, when given, is
-    filled with what was read: {site: {"stats": rows, "feeds": rows, "failed": [methods that failed]}}."""
+    """The findings from Bing's site reports.
+
+    Args:
+      sites: The verified Bing sites. Defaults to asking Bing.
+      only: Hosts to report on. Their direct child sites are read too, so they can be subtracted.
+      data: When given, filled with what was read: {site: {"stats": rows, "feeds": rows, "failed": [methods]}}.
+      ghosts: Search Console host URLs that Bing may lack. Defaults to asking Google when it is connected.
+    """
     f, data = [], {} if data is None else data
     sites = bing_api.bing_sites() if sites is None else sites
 
@@ -486,7 +498,7 @@ def bing_findings(sites=None, only=None, data=None, ghosts=None):
 
 
 def read_report(data, site, method):
-    """The rows of a Bing report of a site; a report that failed is noted in data[site]["failed"]."""
+    """The rows of a Bing report of a site. A report that failed is noted in data[site]["failed"]."""
     rows, ok = bing_api.bing_ok(method, siteUrl=site)
     if not ok:
         data.setdefault(site, {}).setdefault("failed", []).append(method)
@@ -509,7 +521,7 @@ def missing_host_findings(ghosts, sites):
 
 
 def read_crawl_stats(data, report, kids):
-    """{site: crawl stats rows by date} for the sites to report and their child sites; also kept in data."""
+    """{site: crawl stats rows by date} for the sites to report and their child sites, stored in data too."""
     stats = {
         site: sorted(
             read_report(data, site, "GetCrawlStats"),
@@ -581,7 +593,11 @@ def crawl_issue_findings(host, issues):
 
 
 def crawl_stats_findings(host, rows, own):
-    """Findings from the newest of the crawl stats rows; own says if child sites were subtracted."""
+    """The findings from the newest crawl stats row, plus the crawl errors of the last 14 days of data.
+
+    Args:
+      own: Text appended to each finding when child sites were subtracted from the rows.
+    """
     if not rows:
         return []
 
@@ -686,8 +702,11 @@ def google_sitemap_findings(sitemaps):
 
 
 def untracked_findings(untracked):
-    """One finding for each host that has Google impressions and is not tracked, stored under the host "" (no
-    site): untracked = [{host, property, urls}]. `property` and `count` (the URLs) are kept with it."""
+    """One finding for each host that has Google impressions and is not tracked.
+
+    Args:
+      untracked: Entries of {host, property, urls}. The property and the URL count are stored with the finding.
+    """
     return [
         output.fnd(
             "google-host-untracked",
@@ -705,8 +724,10 @@ def untracked_findings(untracked):
 
 
 def discover():
-    """([{host, base, engines}], Bing site URLs): every site the config and the connected engines know.
-    engines says which of "bing" and "google" know the host."""
+    """([{host, base, engines}], Bing site URLs) for every site the config and the connected engines know.
+
+    The engines entry lists which of "bing" and "google" know the host.
+    """
     found = {}
 
     def add(url, engine=None):

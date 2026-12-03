@@ -817,10 +817,10 @@ def test_other_commands_do_not_import_textual(db, tmp_path):
     assert done.stdout.strip().endswith("False")
 
 
-# ---------------------------------------------------------------- the reviewed defects
+# ---------------------------------------------------------------- failures and odd data
 @pytest.mark.asyncio
 async def test_a_sync_that_cannot_start_is_said_in_the_footer(db, monkeypatch):
-    """Item 9."""
+    """A sync that cannot start is reported in the footer and does not crash the UI."""
 
     def refuse(*a, **k):
         raise FileNotFoundError(2, "No such file or directory")
@@ -846,7 +846,7 @@ def test_run_returns_the_return_code_of_the_app(db, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_childs_last_line_is_cleaned_and_cut_to_the_width(db, procs):
-    """Item 12: no escape sequences, no line longer than the screen."""
+    """No escape sequences, no line longer than the screen."""
     app, kw = app_of((100, 30))
     async with app.run_test(**kw) as pilot:
         await press(pilot, "r")
@@ -862,7 +862,7 @@ async def test_the_childs_last_line_is_cleaned_and_cut_to_the_width(db, procs):
 
 @pytest.mark.asyncio
 async def test_o_on_a_row_of_no_site_opens_nothing(cfg, tmp_path, web):
-    """Item 13: a finding that belongs to no site has an empty host."""
+    """A finding that belongs to no site has an empty host."""
     folder = tmp_path / "data"
     cfg(f'data_dir = "{folder}"\n')
 
@@ -887,7 +887,7 @@ async def test_o_on_a_row_of_no_site_opens_nothing(cfg, tmp_path, web):
 
 
 def test_the_ui_data_loads_without_creating_or_writing(cfg, tmp_path):
-    """Item 4 for the UI: its loading and the page history."""
+    """Loading the UI and the page history does not require the directory, file or schema to exist."""
     cfg(f'data_dir = "{tmp_path / "data"}"\n')
     assert tui_data.load() is None and tui_data.history("https://a.dev/") == []
     assert not (tmp_path / "data").exists()

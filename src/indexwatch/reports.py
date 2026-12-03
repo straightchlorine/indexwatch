@@ -1,5 +1,4 @@
-"""`indexwatch import`: the Search Console Page indexing exports (the overview and the drill-down of one reason)
-into the history, and --refresh, which asks Google again about the URLs of the drill-downs."""
+"""The `indexwatch import` command: reads Search Console Page indexing exports into the history."""
 
 import csv
 import datetime
@@ -25,20 +24,18 @@ from indexwatch import (
     urltools,
 )
 
-MAX_BYTES = (
-    5 * 1024 * 1024
-)  # the most one export may hold, in all its files (a real overview is under 1 KB)
-MAX_ROWS = (
-    20000  # the most rows one of its files may have (a drill-down lists 1000 URLs)
-)
-ROLES = (  # (the part of a file name, the role), in the order they are tried: "non-critical" holds "critical"
+MAX_BYTES = 5 * 1024 * 1024  # the most bytes one export may hold, in all its files
+MAX_ROWS = 20000  # the most rows one file of an export may have
+# Pairs of a file name part and a role. "non-critical issues" must come before "critical issues" because
+# the first name contains the second.
+ROLES = (
     ("non-critical issues", "non-critical"),
     ("critical issues", "critical"),
     ("chart", "chart"),
     ("metadata", "metadata"),
     ("table", "table"),
 )
-HEADERS = {  # the names a column goes by, as plain(header).lower(), -> its key
+HEADERS = {  # maps a lowercase column header to the key of its column
     "reason": "reason",
     "issue": "reason",
     "source": "source",
@@ -53,7 +50,7 @@ HEADERS = {  # the names a column goes by, as plain(header).lower(), -> its key
     "last crawl": "last_crawled",
     "date": "date",
 }
-DAY_FORMATS = ("%b %d, %Y", "%d %b %Y")  # besides ISO dates
+DAY_FORMATS = ("%b %d, %Y", "%d %b %Y")  # the date formats tried after ISO
 NO_EXPORT = (
     "no Search Console export found in {dirs}. Download one in Search Console "
     "(Indexing > Pages > Export > Download CSV), or give its path: indexwatch import PATH"
@@ -62,13 +59,13 @@ NO_EXPORT = (
 
 # ---------------------------------------------------------------- reading an export
 def role_of(name):
-    """The role of a file of an export by its name, or None."""
+    """Return the role of an export file from its name, or None."""
     key = output.plain(name).lower()
     return next((role for part, role in ROLES if part in key), None)
 
 
 def read_limited(stream, left):
-    """The bytes of a file, dying when they are more than `left`."""
+    """Read the bytes of a file and exit when there are more than `left`."""
     data = stream.read(left + 1)
     if len(data) > left:
         output.die(f"the export is larger than {MAX_BYTES // 1024 // 1024} MB")
@@ -76,10 +73,7 @@ def read_limited(stream, left):
 
 
 def read_export(path):
-    """({role: the text of its file}, [the names of the files that have no role]) of an export: a ZIP, a folder
-    of CSV files, or one CSV file (the files next to it). The files are read as UTF-8 with a BOM allowed and bad
-    bytes replaced, MAX_BYTES in all; a hidden file (._Critical issues.csv) and anything in __MACOSX/ is no part
-    of the export."""
+    """Read an export (a ZIP, a folder or one CSV) as ({role: text}, [names of files left out])."""
     path, got = Path(path), {}
     if not path.exists():
         output.die(f"{path} does not exist")
@@ -133,13 +127,13 @@ def read_export(path):
 
 
 def number(text):
-    """A whole number from a cell, "1,234" and spaces included; None for an empty or other cell."""
+    """Return the whole number in a cell, ignoring commas and spaces, or None."""
     t = (text or "").replace(",", "").replace(" ", "")
     return int(t) if re.fullmatch(r"[0-9]+", t) else None
 
 
 def day(text):
-    """The ISO date of a cell: ISO dates, `Nov 21, 2026` and `21 Nov 2026` are read. Anything else is None."""
+    """Return the ISO date of a cell, or None when it is not a date."""
     t = output.plain(text)
     for fmt in (None, *DAY_FORMATS):
         try:
@@ -155,12 +149,12 @@ def day(text):
 
 
 def cell(text):
-    """A cell as text for the person: plain() and without terminal control characters. "" when it is empty."""
+    """Return a cell as plain text without terminal control characters."""
     return output.printable(output.plain(text))
 
 
 def read_table(text):
-    """The rows of a CSV text, each a list of cells. Dies with exit 2 when there are more than MAX_ROWS."""
+    """Return the rows of a CSV text, exiting when there are more than MAX_ROWS."""
     rows = list(
         itertools.islice(csv.reader(io.StringIO(text, newline="")), MAX_ROWS + 1)
     )
@@ -170,9 +164,7 @@ def read_table(text):
 
 
 def read_rows(text):
-    """The rows of a CSV text as dicts: [{key: cell}]. A column Google names in one of the ways of HEADERS has its
-    key (reason, source, validation, pages, url, last_crawled, date); any other has its header, as
-    plain(header).lower(). A cell is cell() text, None when it is empty."""
+    """Return the rows of a CSV text as dicts keyed by HEADERS, or by the lowercase header."""
     rows = read_table(text)
     if not rows:
         return []
@@ -186,8 +178,7 @@ def read_rows(text):
 
 
 def read_chart(text):
-    """({"columns": [header, ...], "rows": [[day, number, ...]]}, the newest day with a value in the first column
-    after the date or None). A row whose first cell is no day is left out."""
+    """Return the chart as {"columns", "rows"} and the newest day that has a value, or None."""
     table = read_table(text)
     columns = [cell(h) for h in table[0]] if table else []
     rows = [
@@ -199,7 +190,7 @@ def read_chart(text):
 
 
 def read_overview(texts):
-    """[{reason, source, validation, pages, critical}] of the issue files of an overview, the critical ones first."""
+    """Return the reason rows of an overview, the critical ones first."""
     return [
         {
             "reason": diagnosis.state_label(r.get("reason")),
@@ -215,7 +206,7 @@ def read_overview(texts):
 
 
 def read_drilldown(texts):
-    """(the reason from the metadata, the validation it names or None, [(url, last crawled)])."""
+    """Return the reason, the validation and the (url, last crawled) pairs of a drill-down."""
     meta = {
         output.plain(r.get("property")).lower(): r.get("value")
         for r in read_rows(texts.get("metadata", ""))
@@ -238,11 +229,12 @@ def read_drilldown(texts):
 
 # ---------------------------------------------------------------- what an export is about
 def export_property(name, known, override):
-    """The Search Console property of an export, from `name` (what the file name has before "-Coverage"), the
-    properties `known` and the property the user names (`override`, which wins). A domain property of that name,
-    then a URL-prefix property with that host, then the name read as a URL (https___example.com_ is
-    https://example.com/) are tried among `known`; a name that looks like a domain is taken as a domain property
-    when none matches. None when the property cannot be told."""
+    """Return the property of an export from its folder `name`, or None when it cannot be told.
+
+    The `override` wins. Otherwise a domain property, a URL-prefix property with that host, and the name
+    read as a URL (https___example.com_ is https://example.com/) are looked up in `known`.
+    A name that looks like a domain is taken as a domain property when none matches.
+    """
     if override:
         return override
     if not name:
@@ -270,7 +262,7 @@ def export_property(name, known, override):
 
 
 def known_properties(conn):
-    """The properties the latest snapshot and the config name."""
+    """Return the properties named by the latest snapshot and the config."""
     snap = snapshots.latest_snapshot(conn)[0]
     props = {
         (s.get("google") or {}).get("property")
@@ -280,19 +272,19 @@ def known_properties(conn):
 
 
 def exported_on(path):
-    """The date of an export: in its file name, else when the file or folder last changed."""
+    """Return the date in the name of an export, else the date it last changed."""
     m = re.search(r"\d{4}-\d{2}-\d{2}", Path(path).name)
     if m and day(m[0]):
         return m[0]
     return datetime.date.fromtimestamp(Path(path).stat().st_mtime).isoformat()
 
 
-PROPERTY = re.compile(r"sc-domain:[A-Za-z0-9.-]+|https?://\S+")  # what --property may be
+# The accepted forms of --property.
+PROPERTY = re.compile(r"sc-domain:[A-Za-z0-9.-]+|https?://\S+")
 
 
 def digest_of(prop, texts):
-    """The identity of an export: its property and the text of each file, without line endings and the blank
-    lines around it, so that the same export saved again is the same report."""
+    """Return a hash of the property and the files, ignoring line endings and surrounding blank lines."""
     same = sorted(
         (role, "\n".join(x.rstrip() for x in text.strip().splitlines()))
         for role, text in texts.items()
@@ -304,10 +296,7 @@ def digest_of(prop, texts):
 
 
 def parse_export(path, known, override=None):
-    """What an export says, read without touching the history: {path, ignored, digest, prop, kind, reason,
-    validation, rows (the overview's reasons, [] for a drill-down), urls ([(url, last crawled)] of the property),
-    chart, through}. `known` are the properties the history and the config name. Dies with exit 2 when `path`
-    is no export, cannot be read, names no property or no reason, or has no rows."""
+    """Read an export into a dict without touching the history, exiting when it is not a valid export."""
     path = Path(path)
     if override and not PROPERTY.fullmatch(override):
         output.die(
@@ -345,7 +334,7 @@ def parse_export(path, known, override=None):
                 output.die(
                     f"{path} names no issue in its Metadata.csv (a row Issue,<reason>)"
                 )
-    except (csv.Error, ValueError) as e:  # a field csv cannot hold
+    except (csv.Error, ValueError) as e:  # csv raises this for a field it cannot read
         output.die(f"cannot read {path}: {e}")
 
     inside = [x for x in urls if google_api.property_for(x[0], [prop]) == prop]
@@ -370,8 +359,7 @@ def parse_export(path, known, override=None):
 
 
 def drilldown_row(conn, x):
-    """The one reason row of a drill-down: its source and critical flag from the newest overview of the
-    property, its validation, its pages from its chart (else its URLs)."""
+    """Return the single reason row of a drill-down, taking source and critical from the newest overview."""
     wanted = next(
         (
             r
@@ -394,8 +382,10 @@ def drilldown_row(conn, x):
 
 
 def import_one(conn, x):
-    """Write one parsed export (parse_export) into the history. Returns {"imported": {...}} (the JSON item of the
-    import), or {"already": {...}} when the same files were imported before. The caller commits."""
+    """Write one parsed export into the history and return {"imported": ...} or {"already": ...}.
+
+    The caller commits.
+    """
     path = x["path"]
     if report := store.report_by_digest(conn, x["digest"]):
         return {
@@ -456,9 +446,7 @@ def import_one(conn, x):
 
 # ---------------------------------------------------------------- finding exports
 def looks_like_export(path):
-    """A folder or ZIP in a scanned folder that is a Search Console Page indexing export: its name has -Coverage
-    and it holds a Critical issues, Non-critical issues or Table CSV file. A code coverage report, or a Performance
-    export, is none."""
+    """Return True for a folder or ZIP named -Coverage that holds an issues or Table CSV file."""
     if not re.search(r"(?i)-coverage", path.name):
         return False
 
@@ -483,9 +471,7 @@ def looks_like_export(path):
 
 
 def find_exports(dirs):
-    """The exports in the top level of the folders `dirs`, the oldest first: ZIP files and folders that
-    look_like_export. A folder that does not exist, and an entry that cannot be examined (a link to nothing), is
-    skipped."""
+    """Return the exports directly inside the folders `dirs`, oldest first, skipping unreadable entries."""
     found = {}
     for d in dirs:
         try:
@@ -511,14 +497,12 @@ def with_tilde(path):
 
 # ---------------------------------------------------------------- --refresh
 def refresh(conn):
-    """Ask Google again about the URLs of the newest drill-down of each property and reason: the person's own
-    "Validate fix". A URL is asked when its reason has not been seen as fixed (no answer since the import says
-    it is indexed now) and its last inspection is older than max_age_days or there is none, so a URL that is
-    still bad is asked about again every max_age_days (every day by default). In the order of
-    gather.known_order, so that a URL that keeps failing goes last and cannot starve the rest: the ones whose
-    last call failed last, never inspected first, then the oldest inspection, the reasons in turns among equals;
-    as many as the day's budget of the property has left.
-    Returns {"properties": {property: {inspected, failed, left, stopped}}, "reports": [...]}."""
+    """Inspect again the URLs of the newest drill-down of each property and reason.
+
+    A URL is skipped when an inspection since the import found it fixed, or when gather.stale says its
+    last check is recent. The URLs go in gather.known_order, so a URL that keeps failing goes last.
+    The reasons take turns, and each property stops at the day's budget that is left.
+    """
     newest = {}
     for r in store.reports(conn, kind="drilldown"):
         newest.setdefault((r["property"], r["reason"]), r)
@@ -594,7 +578,8 @@ def cmd_import(a):
             )
         )
 
-    parsed = parse_scan(a, scan)  # an exit 2 above this line has created nothing
+    # Parsing ends before the history is opened for writing, so a refused export changes nothing.
+    parsed = parse_scan(a, scan)
     lock = config.lock_sync()
     try:
         conn = config.open_store()
@@ -610,9 +595,7 @@ def cmd_import(a):
 
 
 def parse_scan(a, scan):
-    """The parsed exports (parse_export) of the paths in `scan`, read before the history is opened for writing. An
-    export of a scan that is refused is said on stderr and the scan goes on with the next one; with a PATH, or
-    when nothing else was read and there is no --refresh, it ends the command."""
+    """Parse the exports in `scan`, skipping a refused one unless a PATH was given or nothing else parsed."""
     conn = config.open_store_ro()
     try:
         known = known_properties(conn)
@@ -623,7 +606,7 @@ def parse_scan(a, scan):
     for path in scan:
         try:
             parsed.append(parse_export(path, known, a.property))
-        except output.Die as e:  # said on stderr already
+        except output.Die as e:  # parse_export has printed the reason already
             if a.path:
                 raise
             refused = e
@@ -635,8 +618,7 @@ def parse_scan(a, scan):
 
 
 def run_import(a, conn, parsed):
-    """(the document of `import`, its exit code): the parsed exports written into the history, then, with
-    --refresh, the URLs of the drill-downs inspected again."""
+    """Import the parsed exports, run --refresh if asked, and return (document, exit code)."""
     d = {"imported": [], "already": [], "ignored": [], "refresh": None}
     for x in parsed:
         got = import_one(conn, x)

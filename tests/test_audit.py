@@ -523,7 +523,7 @@ def test_noindex_directive(content, hit):
     ) is hit
 
 
-# ---- 4. non-HTML pages, size, charset
+# ---- non-HTML pages, size, charset
 def audit_one(cfg, monkeypatch, headers, body, url="https://a.dev/p"):
     cfg("")
     serve(
@@ -562,7 +562,7 @@ def test_pdf_in_sitemap_gets_no_html_findings(cfg, monkeypatch):
     }
 
 
-# ---- 5. data: icons
+# ---- data: icons
 def test_data_icon_counts_as_declared(cfg, monkeypatch):
     cfg("")
     page = '<html><head><link rel="icon" href="data:image/png;base64,AAA"></head><body>x</body></html>'
@@ -581,7 +581,7 @@ def test_data_icon_counts_as_declared(cfg, monkeypatch):
     assert not [u for u in seen if "favicon" in u or u.startswith("data:")]
 
 
-# ---- 6. empty description
+# ---- empty description
 @pytest.mark.parametrize("desc", ["", "   "])
 def test_blank_description_is_missing(cfg, monkeypatch, desc):
     f = audit_page(cfg, monkeypatch, desc)
@@ -591,7 +591,7 @@ def test_blank_description_is_missing(cfg, monkeypatch, desc):
     )
 
 
-# ---- 7. words without spaces
+# ---- words without spaces
 def test_cjk_and_thai_words():
     assert audit.count_words("hello world") == 2
     assert audit.count_words("\u3053\u3093\u306b\u3061\u306f") == 5
@@ -603,7 +603,7 @@ def test_cjk_and_thai_words():
     assert p.words == 60 and audit.rule_thin("w", p.words, 50) == []
 
 
-# ---- 8. 429 and 5xx pages
+# ---- 429 and 5xx pages
 @pytest.mark.parametrize("status", [429, 500, 503])
 def test_page_that_stays_429_or_5xx_is_incomplete_not_a_finding(
     cfg, monkeypatch, status
@@ -631,7 +631,7 @@ def test_icon_miss_is_only_4xx_or_html_200():
     assert len(audit.rule_icons("h", {}, (200, "text/html"))) == 1
 
 
-# ---- 13. small ones
+# ---- meta and canonical case
 def test_googlebot_meta_and_canonical_case():
     p = audit.PageFacts()
     p.feed('<meta name="googlebot" content="noindex"><link rel="Canonical" href="/x">')
@@ -645,7 +645,7 @@ def test_googlebot_meta_and_canonical_case():
 # ---- hreflang, the hash of the HTML, and several pages that serve one shell
 SHELL = fx(
     "gsc/wiki-shell.html"
-)  # a 3.4 KB single-page app shell that every /t/<title> route serves
+)  # a single-page app shell that every /t/<title> route serves
 
 
 def test_the_hreflang_links_of_a_page_are_absolute_and_listed_once():
@@ -800,7 +800,7 @@ def test_rule_app_shell_reads_the_stored_rows_and_skips_rows_with_no_hash():
         "https://a.dev/1": row("T", "h1"),
         "https://a.dev/2": row("T", "h1"),
         "https://a.dev/3": row("T", "h1"),
-        "https://a.dev/4": row("T", None),  # a row of an older version
+        "https://a.dev/4": row("T", None),  # a row stored without an HTML hash
         "https://b.dev/1": row(
             "T", "h1"
         ),  # the same HTML on another host is another count

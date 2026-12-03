@@ -117,7 +117,7 @@ def check_google(doc):
     try:
         svc = output.quietly(
             google_api.gsc
-        )  # die() would print what the line below says
+        )  # quiet, because die() would print the same message as the line below
     except output.Die as e:
         g.update(state="problem", problem=e.text.split("\n")[0])
         return

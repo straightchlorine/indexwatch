@@ -136,6 +136,7 @@ def sites_view(hosts, columns):
 def test_the_site_column_takes_the_width_of_the_longest_host_when_there_is_room():
     hosts = ["docs.http-collector.example.dev", "docs.watchdog-service.example.dev"]
 
-    assert sites_view(hosts, 150)[:2] == hosts  # 30 cells were the cap before
+    # Both hosts are longer than 30 cells and still show whole.
+    assert sites_view(hosts, 150)[:2] == hosts
     assert sites_view(hosts, 80)[0] != hosts[0]  # on a narrow terminal it is cut
     assert all(cell_len(x) <= 80 for x in sites_view(hosts, 80))

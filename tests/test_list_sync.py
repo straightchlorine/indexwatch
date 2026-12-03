@@ -369,7 +369,7 @@ def test_read_list_reads_lines_like_list_sync_does(cfg, tmp_path):
     assert url_list.read_list(f) == ["https://a.dev/1", "https://a.dev/2"]
 
 
-# ---- 12. encodings
+# ---- encodings
 def test_bom_in_list_and_env_file(cfg, tmp_path, monkeypatch):
     f = tmp_path / "l.txt"
     f.write_bytes(b"\xef\xbb\xbfhttps://a.dev/1\nhttps://a.dev/2\n")

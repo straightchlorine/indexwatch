@@ -627,7 +627,6 @@ def test_changes_with_one_snapshot_or_none_has_nothing_to_compare(
 
 
 def test_findings_are_matched_with_multiplicity_and_severity():
-    """Item 1."""
     a, b = (
         finding("icon-broken", "a.dev", text="1 of 2"),
         finding("icon-broken", "a.dev"),
@@ -652,7 +651,7 @@ def test_findings_are_matched_with_multiplicity_and_severity():
 def test_a_removed_canonical_or_title_is_a_change_when_both_were_audited(
     cfg, monkeypatch, capsys, tmp_path
 ):
-    """Item 5: no canonical tag is a value; a page never audited is still not compared."""
+    """No canonical tag is a value; a page never audited is still not compared."""
     conf(cfg, tmp_path)
     old = {
         "status": 200,
@@ -696,7 +695,7 @@ def test_a_removed_canonical_or_title_is_a_change_when_both_were_audited(
 def test_changes_prints_a_site_traffic_line_exactly_when_traffic_differs(
     cfg, monkeypatch, capsys, tmp_path
 ):
-    """Items 10: all four kinds of site, and the human text."""
+    """All four kinds of site, and the human text."""
     conf(cfg, tmp_path)
     ix = {"g_indexed": 1, "g_state": "ok"}
     put_snapshot(
@@ -756,7 +755,6 @@ def test_changes_header_when_only_traffic_moved(cfg, monkeypatch, capsys, tmp_pa
 
 
 def test_since_is_checked_before_the_history_is(cfg, monkeypatch, capsys, tmp_path):
-    """Item 11."""
     conf(cfg, tmp_path)
 
     for argv in (("--since", "garbage"), ("--since", "2026-13-45"), ("--since", "-3")):

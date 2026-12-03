@@ -1,4 +1,4 @@
-"""Reading the history database: the `changes`, `status` and `issues` commands."""
+"""The `changes`, `status` and `issues` commands, which read the history database."""
 
 import datetime
 import urllib.parse
@@ -9,7 +9,7 @@ from indexwatch import config, google_api, output, report_view, store, urltools,
 
 
 def not_connected_findings(names):
-    """One info finding for each engine in `names` that was not connected: never an error."""
+    """Return one info finding for each engine in `names` that was not connected."""
     f = []
     if "bing" in names:
         f.append(
@@ -38,7 +38,7 @@ def not_connected_findings(names):
     return f
 
 
-# the kinds of change, worst news first: key, label, style name
+# The kinds of change as (key, label, style name), worst news first.
 KINDS = (
     ("google_lost", "Google lost", "bad"),
     ("bing_lost", "Bing lost", "bad"),
@@ -53,13 +53,15 @@ KINDS = (
     ("bing_gained", "Bing gained", "good"),
     ("findings_resolved", "resolved", "good"),
 )
-TRAFFIC = (  # engine, measure, page column
+TRAFFIC = (  # (engine, measure, page column)
     ("google", "impressions", "g_impressions"),
     ("google", "clicks", "g_clicks"),
     ("bing", "impressions", "b_impressions"),
     ("bing", "clicks", "b_clicks"),
 )
-CONDENSE = 3  # findings of one code and pattern that changed: more than this are shown as one line
+CONDENSE = (
+    3  # findings of one code and URL pattern: more than this many are shown as one line
+)
 NO_SNAPSHOT = (
     "no snapshot yet. Run: indexwatch sync\n"
     "Nothing connected yet? indexwatch doctor says what to do (indexwatch check SITE needs no account)"
@@ -67,9 +69,11 @@ NO_SNAPSHOT = (
 
 
 def moved(o, n, col):
-    """A value changed only when both rows have it. The page audit columns are the exception: no value
-    (no canonical tag) is a real answer there, so they are compared whenever both snapshots audited the page.
-    Only a page that answers 200 has a title and a canonical: the status change covers a page that stopped."""
+    """Return True when column `col` changed between rows `o` and `n`.
+
+    Most columns count only when both rows have a value. The audit columns count when both snapshots audited the page,
+    because no value (no canonical tag) is a real answer. Title and canonical are skipped for a page that did not answer 200.
+    """
     if col in AUDIT_COLUMNS:
         if col != "status" and not (not_failing(o) and not_failing(n)):
             return False
@@ -81,12 +85,12 @@ AUDIT_COLUMNS = ("status", "title", "canonical")
 
 
 def not_failing(row):
-    """True when the page answered 200, or its status is not known."""
+    """Return True when the page answered 200 or its status is unknown."""
     return row["status"] in (None, 200)
 
 
 def diff_pages(old, new):
-    """The page changes between two {url: row} dicts. A value changed only when both sides have it."""
+    """Return the page changes between two {url: row} dicts, grouped by kind."""
     d = {k: [] for k, _, _ in KINDS}
     for url in sorted(old.keys() - new.keys()):
         d["pages_removed"].append({"url": url})
@@ -128,7 +132,7 @@ def diff_pages(old, new):
 
 
 def unpaired(fs, others):
-    """The findings of fs that have no partner of the same text in others (each partner is used once)."""
+    """Return the findings of `fs` without a partner of the same text in `others`, using each partner once."""
     free, rest = [x["finding"] for x in others], []
     for x in fs:
         if x["finding"] in free:
@@ -140,9 +144,11 @@ def unpaired(fs, others):
 
 
 def diff_findings(old, new):
-    """Findings that appeared and that went away, matched by code and place. Within one code and place,
-    findings with the same text are paired first, so the entry reported is the one that went away or arrived;
-    what is left is paired by position, so a text that changes (a counter) is no difference."""
+    """Return the findings that appeared and that were resolved.
+
+    Findings are grouped by code, place and severity. Within a group, findings with the same text are paired first,
+    and the rest are paired by position, so a changing text (a counter) is no difference.
+    """
 
     def keyed(fs):
         found = {}
@@ -164,7 +170,7 @@ def diff_findings(old, new):
 
 
 def traffic_totals(old, new):
-    """{engine: {measure: {old, new, diff}}}: the sum over a site's pages; None when a side has no numbers."""
+    """Return {engine: {measure: {old, new, diff}}} summed over a site's pages, with None for a side without numbers."""
 
     def total(rows, col):
         v = [r[col] for r in rows if r[col] is not None]
@@ -183,7 +189,7 @@ def traffic_totals(old, new):
 
 
 def is_worse(site):
-    """Something got worse: indexed or known lost, a page that answered 200 does not any more, a new error or warning."""
+    """Return True when a site lost indexing, a page stopped answering 200, or a new error or warning appeared."""
     return bool(
         site["google_lost"]
         or site["bing_lost"]
@@ -193,8 +199,10 @@ def is_worse(site):
 
 
 def changes_doc(conn, old, new, note=None):
-    """Plain data: what changed between two finished snapshots (dicts with id and finished). old is None when
-    there is nothing to compare with, new is None when there is no snapshot at all."""
+    """Return what changed between two finished snapshots as plain data.
+
+    `old` is None when there is nothing to compare with, and `new` is None when there is no snapshot.
+    """
 
     def ref(s):
         return s and {"id": s["id"], "finished": s["finished"]}
@@ -227,13 +235,13 @@ def changes_doc(conn, old, new, note=None):
     n = {p["url"]: p for p in store.pages(conn, new["id"], both)}
 
     def owner(e):
-        """The host of a changed page: the one that has it now, for a removed page the one that had it."""
+        """Return the host that has the page now, or the one that had it for a removed page."""
         return (n.get(e["url"]) or o[e["url"]])["host"]
 
-    # over all sites, so a page that changed owner is still one page
+    # Pages are diffed across all sites, so a page that changed host is still one page.
     moves = diff_pages(o, n)
     sites = []
-    for host in sorted(both) + [""]:  # "" = findings of no site
+    for host in sorted(both) + [""]:  # "" stands for findings that belong to no site
         oh = {u: p for u, p in o.items() if p["host"] == host}
         nh = {u: p for u, p in n.items() if p["host"] == host}
 
@@ -253,7 +261,7 @@ def changes_doc(conn, old, new, note=None):
 
         sites.append(site)
 
-    # A site new to the comparison has nothing to compare with, but its errors are news: they count as appeared.
+    # A site new to the comparison has nothing to compare with, but its errors count as appeared findings.
     for host in d["new_sites"]:
         errors = [
             x
@@ -283,7 +291,7 @@ def changes_doc(conn, old, new, note=None):
 
 
 def reason(state):
-    """Google's state text of a page, or what is missing when it gave none."""
+    """Return the Google state text of a page, or a note that none was given."""
     return state or "no reason given"
 
 
@@ -293,7 +301,7 @@ def clip(text, n=40):
 
 
 def change_text(kind, e):
-    """The part of a change line after the label."""
+    """Return the part of a change line after the label."""
     if kind.startswith("findings_"):
         return f"{e['severity']} {escape(e['code'])}  {escape(e['where'])}"
 
@@ -317,8 +325,7 @@ def change_text(kind, e):
 
 
 def change_lines(kind, entries):
-    """The text of each change line of a kind. The findings of one code and severity that are more than
-    CONDENSE and have one URL pattern are one line with their number."""
+    """Return the text of each change line of a kind, condensing many findings of one code into one line."""
     if not kind.startswith("findings_"):
         return [change_text(kind, e) for e in entries]
 
@@ -365,7 +372,7 @@ def traffic_text(t):
 
 
 def traffic_differs(t):
-    """At least one traffic number differs between the two snapshots."""
+    """Return True when at least one traffic number differs between the two snapshots."""
     return any(v["diff"] for engine in t.values() for v in engine.values())
 
 
@@ -434,7 +441,7 @@ def show_changes(d):
 
 
 def since_cutoff(text, newest):
-    """The newest `finished` stamp a snapshot may have to match --since: N days before `newest`, or the end of a date."""
+    """Return the newest `finished` stamp that matches --since: N days before `newest`, or the end of a date."""
     try:
         if text.isascii() and text.isdigit():
             return (
@@ -478,7 +485,7 @@ def cmd_changes(a):
 
 
 def latest_snapshot(conn):
-    """(the latest finished snapshot or None, the id of a newer unfinished one or None)."""
+    """Return the latest finished snapshot and the id of a newer unfinished one, each possibly None."""
     snaps = store.snapshots(conn)
     done = next((x for x in snaps if x["finished"]), None)
     newer = snaps[0] if snaps and not snaps[0]["finished"] else None
@@ -499,8 +506,10 @@ def ago(stamp):
 
 
 def status_row(host, pages, findings, outside=()):
-    """The status numbers of a host's pages. outside = the engines that do not know the host: the pages they
-    were not asked about are `not_in` the engine, not unchecked."""
+    """Return the status numbers of a host's pages.
+
+    The engines in `outside` do not know the host, so their unasked pages count as "not in" that engine.
+    """
 
     def known(col):
         v = [p[col] for p in pages if p[col] is not None]
@@ -575,7 +584,7 @@ def status_doc(conn, snap, newer):
 
 
 def through(sites, *path):
-    """The newest date the site data gives at `path` (how far an engine's data runs), or None."""
+    """Return the newest date found at `path` in the site data, or None."""
     found = []
     for data in sites.values():
         for k in path:
@@ -596,7 +605,7 @@ def show_status(d):
 
 
 def show_status_header(d):
-    """The notice about an unfinished snapshot, the line about the one shown, and the engines not connected."""
+    """Print the unfinished-snapshot notice, the line about the shown snapshot, and the engines not connected."""
     if d["unfinished"]:
         output.out.print(
             f"[unsure]snapshot {d['unfinished']} is being taken by a running sync; showing the latest finished one.[/]"
@@ -619,9 +628,7 @@ def show_status_header(d):
 
 
 def coverage(r, e):
-    """The markup of how many pages of a status row an engine answered about: "3/4+1?" (1 not looked up yet), then
-    "(2 not in Bing)" for pages of hosts the engine does not know; "" when it answered about none and the row has
-    no such page."""
+    """Return the markup of how many pages engine `e` answered about, such as "3/4+1? (2 not in Bing)"."""
     asked, absent = r[f"{e}_looked_up"], r[f"{e}_not_in"]
     name = e.capitalize()
     if not asked:
@@ -634,7 +641,7 @@ def coverage(r, e):
 
 
 def status_table(d):
-    """One row per site, and the total."""
+    """Return the status table with one row per site and a total."""
     tb = output.table(
         "site",
         "pages",
@@ -684,7 +691,7 @@ def status_table(d):
 
 
 def show_status_footer(d):
-    """The findings that belong to no site, then the pages Google has not indexed and Bing does not know."""
+    """Print the count of findings with no site, the Search Console reports, and pages Google or Bing lack."""
     if d["general_findings"]:
         output.out.print(
             f"[muted]{d['general_findings']} more findings belong to no site: indexwatch issues[/]"
@@ -742,7 +749,7 @@ def cmd_status(a):
 
 
 def issue_findings(conn, snap, sites, host):
-    """The findings stored with a snapshot (of one host, or all), and one for each engine it was not connected to."""
+    """Return the stored findings of a snapshot, plus one for each engine that was not connected."""
     names = {
         n
         for h, s in sites.items()
@@ -753,10 +760,10 @@ def issue_findings(conn, snap, sites, host):
 
 
 def issues_doc(conn, snap, old, sites, host=None, members=False):
-    """The findings document of a snapshot, as `issues` shows it: the findings of the snapshot (of one host, or
-    all), their groups with the trend against `old` (the snapshot before, or None), the Google property and
-    Search Console link of each Google group, and the Search Console report groups of the properties
-    (those of the host) after them. members=True adds every member to each group."""
+    """Return the document `issues` shows: finding groups with their trend against `old`, then the report groups.
+
+    With `members` set, every group lists its members.
+    """
     findings = issue_findings(conn, snap["id"], sites, host)
     before = (
         issue_findings(conn, old["id"], store.sites(conn, old["id"]), host)
@@ -782,7 +789,7 @@ def issues_doc(conn, snap, old, sites, host=None, members=False):
 
 
 def site_properties(sites, host):
-    """The Search Console properties of the host, as a set ({None} for a host with none), or None for all hosts."""
+    """Return the Search Console properties of `host` as a set, or None for all hosts."""
     return {(sites[host].get("google") or {}).get("property")} if host else None
 
 
@@ -844,7 +851,7 @@ def cmd_issues(a):
 
 
 def show_issues(d, full=False):
-    """The text of `issues`: the snapshot, the groups, the count and the Search Console reports."""
+    """Print `issues`: the snapshot, the groups, the count and the Search Console reports."""
     if d["snapshot"] is None:
         output.out.print(NO_SNAPSHOT)
         return
@@ -866,16 +873,17 @@ VALIDATION_STYLES = {
 
 
 def validation_cell(validation):
-    """The validation of a report row, in the style of its state."""
+    """Return the validation of a report row, styled by its state."""
     text = escape(output.printable(validation or "-"))
     style = VALIDATION_STYLES.get(validation)
     return f"[{style}]{text}[/]" if style else text
 
 
 def show_reports(d, full=False):
-    """For each property with a report: where it comes from, a table of its reasons (validation, pages, the
-    change since the previous overview, how the URLs of a drill-down answered since its import), the lines of its
-    chart, and with all the URLs of each drill-down."""
+    """Print the Search Console report of each property: a table of reasons, then its chart lines.
+
+    With `full`, the members of each reason are listed too.
+    """
     groups = [g for g in d["groups"] if g["kind"] == "report"]
     for prop in dict.fromkeys(g["property"] for g in groups):
         mine = [i for i in d["imports"] if i["property"] == prop]

@@ -1,4 +1,4 @@
-"""Reading the sites over HTTP: fetching with retries, robots.txt sitemaps, sitemap XML, and turning a SITE argument into a URL."""
+"""Fetching pages over HTTP with retries, reading robots.txt and sitemaps, and parsing a SITE argument."""
 
 import datetime
 import http.client
@@ -19,18 +19,18 @@ SITEMAP_DEPTH = 2  # levels of sitemap index followed
 SITEMAP_ROOT = re.compile(r"<(?:[\w.-]+:)?(?:urlset|sitemapindex)\b")
 
 
-DEAD: dict[str, int] = {}  # host -> network-level failures in this run, see fetch_full
+DEAD: dict[str, int] = {}  # host -> network failures in this run
 SKIPPED: dict[str, int] = {}  # host -> requests skipped because the host is dead
 
 
 def transient(e):
-    """Worth another try: timeouts, connection errors, HTTP 429 and 5xx, Bing's throttle replies."""
+    """True for an error worth another try: network errors, HTTP 429 and 5xx, and Bing throttle replies."""
     if isinstance(e, urllib.error.HTTPError):
         return e.code == 429 or e.code >= 500 or "Throttle" in getattr(e, "body", "")
 
     status = getattr(
         getattr(e, "resp", None), "status", None
-    )  # googleapiclient.errors.HttpError
+    )  # the shape of googleapiclient.errors.HttpError
     if status:
         return status == 429 or status >= 500
 
@@ -41,7 +41,7 @@ def transient(e):
 
 
 def retry(fn, tries=4, base=2.0, cap=60.0, retriable=transient):
-    """Call fn(); on a retriable exception sleep base, 2*base, ... (up to cap) and try again, re-raising the last one."""
+    """Call fn(), retrying a retriable exception with a doubling sleep (base, up to cap) and re-raising the last one."""
     for n in range(tries):
         try:
             return fn()
@@ -52,7 +52,7 @@ def retry(fn, tries=4, base=2.0, cap=60.0, retriable=transient):
 
 
 def user_agent():
-    """What page, robots and sitemap fetches send; the Bing API calls send their own."""
+    """The User-Agent header for page, robots.txt and sitemap fetches."""
     return (
         config.CFG.get("user_agent")
         or f"Mozilla/5.0 (compatible; indexwatch/{__version__}; +https://pypi.org/project/indexwatch/)"
@@ -63,7 +63,7 @@ CHARSET = r"charset\s*=\s*[\"']?([\w.:-]+)"
 
 
 def text_of(body, content_type):
-    """Body as text: the charset of the Content-Type header, else the one a <meta> in the first 2 KB declares, else UTF-8; bad bytes become U+FFFD."""
+    """Decode body with the charset of the header, else of a <meta> in the first 2 KB, else UTF-8."""
     head = body[:2048].decode("ascii", "replace")
     m = re.search(CHARSET, content_type, re.I) or re.search(
         r"<meta[^>]*?" + CHARSET, head, re.I
@@ -71,23 +71,23 @@ def text_of(body, content_type):
 
     try:
         return body.decode(m.group(1) if m else "utf-8", "replace")
-    except LookupError:  # a charset Python does not know
+    except LookupError:  # Python does not know this charset
         return body.decode("utf-8", "replace")
 
 
 class WebRedirects(urllib.request.HTTPRedirectHandler):
-    """Follow redirects to http and https only; urllib would also follow ftp."""
+    """Follow redirects to http and https only, where urllib would also follow ftp."""
 
     def redirect_request(self, req, fp, code, reason, headers, newurl):
         if urllib.parse.urlsplit(newurl).scheme.lower() not in ("http", "https"):
-            return None  # the 3xx answer is returned as it is
+            return None  # the caller gets the 3xx response itself
         return super().redirect_request(req, fp, code, reason, headers, newurl)
 
 
 def fetch_full(url, limit=PAGE_MAX, whole=False):
-    """(status, final_url, headers, text); headers have lower-case names, status 0 = network failure.
-    At most `limit` bytes are read, and a longer body is cut, or a failure when `whole` is set. A gzip body (by its first bytes,
-    not by the URL) is decompressed, up to SITEMAP_MAX."""
+    """Return (status, final_url, headers, text), where status 0 is a failure and headers have lower-case names.
+    A body over `limit` bytes is cut, or is a failure when `whole` is set.
+    A gzip body, found by its first bytes, is decompressed up to SITEMAP_MAX."""
     host = urllib.parse.urlsplit(url).netloc
     if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
         output.FAILS.append(
@@ -97,7 +97,7 @@ def fetch_full(url, limit=PAGE_MAX, whole=False):
 
     if (
         DEAD.get(host, 0) >= 3
-    ):  # known limit: no per-host deadline, a host with 3 network-level failures (after the retries) is written off for the run
+    ):  # a host with 3 network failures (after retries) is skipped for the rest of the run
         old = f"{host}: {SKIPPED.get(host, 0)} requests skipped after repeated network failures"
         SKIPPED[host] = SKIPPED.get(host, 0) + 1
         if old in output.FAILS:
@@ -108,14 +108,14 @@ def fetch_full(url, limit=PAGE_MAX, whole=False):
         return 0, url, {}, ""
 
     try:
-        head = urltools.origin(url)  # the host is not percent-encoded
+        head = urltools.origin(url)  # only the part after the origin is percent-encoded
         enc = (
             head + urllib.parse.quote(url[len(head) :], safe="%:/?#[]@!$&'()*+,;=~")
             if url.startswith(head)
             else url
         )
         req = urllib.request.Request(enc, headers={"User-Agent": user_agent()})
-    except ValueError as e:  # no scheme (UnicodeError is a ValueError too)
+    except ValueError as e:  # includes UnicodeError
         output.FAILS.append(f"fetch {urltools.bare(url)}: {output.msg(e)}")
         return 0, url, {}, ""
 
@@ -140,7 +140,9 @@ def fetch_full(url, limit=PAGE_MAX, whole=False):
         for (
             k,
             v,
-        ) in hd.items():  # repeated headers (X-Robots-Tag) are joined, not overwritten
+        ) in (
+            hd.items()
+        ):  # a repeated header such as X-Robots-Tag is joined, not overwritten
             heads[k.lower()] = f"{heads[k.lower()]}, {v}" if k.lower() in heads else v
 
         if whole and len(body) > limit:
@@ -153,7 +155,7 @@ def fetch_full(url, limit=PAGE_MAX, whole=False):
                 raise ValueError("decompressed size is over 50 MB")
 
         return st, final, heads, text_of(body, heads.get("content-type", ""))
-    except urllib.error.HTTPError as e:  # still 429/5xx after the retries
+    except urllib.error.HTTPError as e:  # still 429 or 5xx after the retries
         output.FAILS.append(f"fetch {urltools.bare(url)}: {output.msg(e)}")
         return e.code, url, {}, ""
     except (OSError, http.client.HTTPException) as e:
@@ -167,14 +169,14 @@ def fetch_full(url, limit=PAGE_MAX, whole=False):
 
 
 def fetch(url):
-    """Body text of a 2xx answer, else an empty string."""
+    """The body text of a 2xx answer, else an empty string."""
     st, _, _, text = fetch_full(url)
     return text if 200 <= st < 300 else ""
 
 
 def sitemaps_of(site):
-    """Sitemap URLs a site declares in robots.txt (or in the config, which then wins). robots.txt is read at the origin root;
-    a relative Sitemap: value is read against it, a value that is no http(s) address is recorded and left out."""
+    """The sitemap URLs a site declares in the config, which wins, else in the robots.txt at its origin.
+    A relative Sitemap: value is resolved against the robots.txt URL. A value that is not an http(s) address is recorded and left out."""
     cfg = config.CFG["sites"].get(urltools.host(site), {})
     if cfg.get("sitemaps"):
         return cfg["sitemaps"]
@@ -184,7 +186,7 @@ def sitemaps_of(site):
     if st and not (200 <= st < 300 or st in (404, 410, 429) or st >= 500):
         output.FAILS.append(
             f"fetch {urltools.bare(url)}: HTTP {st}"
-        )  # 0, 429 and 5xx fetch_full recorded
+        )  # fetch_full already recorded status 0, 429 and 5xx
 
     found = []
     for value in (
@@ -194,7 +196,7 @@ def sitemaps_of(site):
     ):
         try:
             sm = urllib.parse.urljoin(url, value)
-        except ValueError:  # an address urllib cannot read, such as a broken IPv6 host
+        except ValueError:  # urljoin cannot read it, for example a broken IPv6 host
             sm = value
 
         if sitemap_loc_ok(sm):
@@ -215,11 +217,10 @@ def sitemap_loc_ok(loc):
 
 
 def parse_sitemap(xml, tag="url", skipped=None, alternates=None):
-    """[(loc, lastmod)] of the <url> (or, with tag="sitemap", the <sitemap>) elements of sitemap XML; lastmod may be empty.
-    Elements are matched by local name, so a namespace prefix does not matter. A loc that fails sitemap_loc_ok is left out and
-    appended to `skipped`. `alternates`, when given, gets {loc: [(language code, URL)]} from the <xhtml:link
-    rel="alternate" hreflang href> children of each <url>. Raises ValueError for text that is not XML, or that declares a
-    DOCTYPE or an entity."""
+    """Return [(loc, lastmod)] for the <url> elements of sitemap XML, or the <sitemap> elements with tag="sitemap".
+    A loc that fails sitemap_loc_ok is left out and appended to `skipped`.
+    `alternates` gets {loc: [(language code, URL)]} from the xhtml:link hreflang children.
+    Raises ValueError for text that is not XML or that declares a DOCTYPE or an entity."""
     xml = xml.lstrip("\ufeff").strip()
     if not xml:
         return []
@@ -240,7 +241,7 @@ def parse_sitemap(xml, tag="url", skipped=None, alternates=None):
             continue
 
         child, links = {}, []
-        for c in el:  # the first loc and lastmod among the direct children
+        for c in el:  # the first child of each name wins
             name = str(c.tag).rsplit("}", 1)[-1]
             child.setdefault(name, (c.text or "").strip())
             if (
@@ -270,8 +271,8 @@ def parse_sitemap(xml, tag="url", skipped=None, alternates=None):
 
 
 def sitemap_fail(sm, st, why=None, failed=None):
-    """Record a sitemap that failed, once, and append it to `failed`; a request skipped on a dead host is already counted in FAILS.
-    `st` is the HTTP status, 0 for a network failure, None when nothing was fetched."""
+    """Record a failed sitemap in FAILS once and append it to `failed`.
+    A request skipped on a dead host is already counted in FAILS. `st` is the HTTP status, 0 for a network failure, None if nothing was fetched."""
     e = f"sitemap {sm}: {why or f'HTTP {st}'}"
     if e not in output.FAILS and not (
         st == 0 and urllib.parse.urlsplit(sm).netloc in SKIPPED
@@ -283,11 +284,10 @@ def sitemap_fail(sm, st, why=None, failed=None):
 
 
 def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternates=None):
-    """[(loc, lastmod)] of a sitemap. The one place that reads sitemaps: follows a sitemap index (SITEMAP_DEPTH levels,
-    SITEMAP_CHILDREN children in all, each sitemap once), reads gzip, drops locs that are no clean http(s) address. A sitemap
-    that fails, is cut at SITEMAP_MAX, has no URL and no child, or has locs dropped is recorded in FAILS and appended to
-    `failed`. optional = a guessed /sitemap.xml: 404, 410 or an answer that is no sitemap (a page) returns None, no record.
-    `alternates`, when given, gets the hreflang pairs the <url> elements declare (see parse_sitemap)."""
+    """Return [(loc, lastmod)] of a sitemap, following a sitemap index up to SITEMAP_DEPTH and SITEMAP_CHILDREN.
+    A sitemap that fails, is too big, is empty, or has locs left out is recorded in FAILS and appended to `failed`.
+    With `optional`, a 404, a 410 or an answer that is not a sitemap returns None without a record.
+    `alternates` is filled as in parse_sitemap."""
     seen = set() if _seen is None else _seen
     st, _, _, text = fetch_full(sm, limit=SITEMAP_MAX, whole=True)
     if optional and (st in (404, 410) or st == 200 and not SITEMAP_ROOT.search(text)):
@@ -331,7 +331,7 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternat
     todo = [k for k in wanted if k not in path and k not in seen]
     cut = 0
     for k in todo:
-        if k in seen:  # a sibling's index read it meanwhile
+        if k in seen:  # a sibling index read it in the meantime
             continue
         if len(seen) >= SITEMAP_CHILDREN:
             cut += 1
@@ -339,7 +339,7 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternat
         seen.add(k)
         rows += sitemap_urls(k, failed, False, path, seen, alternates) or []
 
-    # not read: the run is incomplete, and so is whatever is compared with these URLs
+    # Unread child sitemaps leave the URL list incomplete, so the failure is recorded.
     if cut > 0:
         sitemap_fail(
             sm,
@@ -352,8 +352,8 @@ def sitemap_urls(sm, failed=None, optional=False, _path=(), _seen=None, alternat
 
 
 def site_sitemaps(site, failed=None, alternates=None):
-    """[(sitemap url, rows)] for the sitemaps a site declares, else its /sitemap.xml; rows is None when the site has no sitemap at all.
-    `alternates` gets the hreflang pairs of the <url> elements, as for sitemap_urls."""
+    """Return [(sitemap url, rows)] for the sitemaps a site declares, else its /sitemap.xml.
+    The rows are None when the site has no sitemap at all. `alternates` is filled as in sitemap_urls."""
     declared = sitemaps_of(site)
     got = []
     for sm in declared or [urltools.origin(site) + "/sitemap.xml"]:
@@ -368,7 +368,7 @@ def site_sitemaps(site, failed=None, alternates=None):
 
 
 def lastmod_date(lm):
-    """The date of a lastmod value; None when it is not a real date (2024-02-30)."""
+    """The date in a lastmod value, or None when it is not a real date such as 2024-02-30."""
     try:
         return datetime.date.fromisoformat(lm[:10])
     except ValueError:
@@ -376,7 +376,7 @@ def lastmod_date(lm):
 
 
 def split_site(arg):
-    """(origin, page) of a command-line site. page is the URL when it has a path other than /, else None."""
+    """Return (origin, page) for a command-line site, where page is the URL if it has a path or a query, else None."""
     t = urllib.parse.urldefrag(arg.strip())[0]
     t = t if "://" in t else "https://" + t
     try:

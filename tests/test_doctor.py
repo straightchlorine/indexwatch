@@ -199,7 +199,7 @@ def test_doctor_network_failure_exits_3(monkeypatch, capsys):
 
 
 def test_doctor_finishes_when_the_google_check_raises(monkeypatch, capsys):
-    """Item 3: a malformed key, a bad token or no network is one line, not an aborted report."""
+    """A malformed key, a bad token or no network is one line, not an aborted report."""
     monkeypatch.setenv("BING_API_KEY", BING_KEY)
     fake_bing(monkeypatch)
     fake_google(monkeypatch, Svc([]))
@@ -245,7 +245,7 @@ def test_doctor_finishes_when_the_bing_check_raises(monkeypatch, capsys):
 
 
 def test_doctor_names_the_browser_login_not_a_service_account(monkeypatch, capsys):
-    """Item 15: the next line says what is in use."""
+    """The next line says what is in use."""
     fake_google(monkeypatch, Svc([]))
     conf_dir().mkdir(parents=True)
     (conf_dir() / "google-token.json").write_text(

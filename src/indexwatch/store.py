@@ -18,7 +18,7 @@ RESUME_HOURS = 24  # an unfinished snapshot older than this is not continued
 
 VERSION = 3  # PRAGMA user_version; when the tables change, bump it, add a line to MIGRATIONS and edit SCHEMA
 
-# the page columns after the key: what a new page row copies from the URL's latest earlier row
+# The page columns after the key. A new page row copies them from the URL's latest earlier row.
 VALUES = (
     "g_indexed",
     "g_state",
@@ -85,7 +85,7 @@ FINDING_KEYS = (
     "action",
 )  # what fnd() always makes
 
-# the Google URL inspections made per day and Search Console property, whatever snapshot they were for
+# Counts the Google URL inspections per day and Search Console property, across all snapshots.
 INSPECT_CALLS = """
 CREATE TABLE IF NOT EXISTS inspect_calls(
     day      TEXT NOT NULL,   -- YYYY-MM-DD
@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS inspect_calls(
 ) WITHOUT ROWID;
 """
 
-# version 3: the Google answers, the URLs Google knows outside the sitemaps, and the imported Search Console reports
+# The tables added in version 3: Google answers, known URLs outside the sitemaps, and imported reports.
 V3 = """
 CREATE TABLE IF NOT EXISTS inspection(
     url      TEXT NOT NULL,
@@ -212,7 +212,7 @@ COMMIT;
 """
 )
 
-# what takes a database at the given user_version one version up
+# The script that takes a database from the given version to the next one.
 MIGRATIONS = {
     1: """
 BEGIN;
@@ -239,16 +239,16 @@ COMMIT;
 
 
 class StoreError(Exception):
-    """The database cannot be used: a file problem, or written by a newer version."""
+    """The database cannot be used: a file problem, or a newer schema version."""
 
 
 def minute(stamp):
-    """A time of the history as it is shown: to the minute, `2026-11-14 09:30`."""
+    """A stored time cut to the minute, as in `2026-11-14 09:30`."""
     return stamp[:16].replace("T", " ")
 
 
 def private_dir(folder):
-    """Make folder, and any parent that is missing, with mode 0700 (the umask may remove bits, so chmod)."""
+    """Make the folder and its missing parents with mode 0700."""
     folder, missing = Path(folder), []
     while not folder.exists():
         missing.append(folder)
@@ -260,7 +260,7 @@ def private_dir(folder):
 
 
 def open_db(folder):
-    """Open (and on first use create) <folder>/history.db. The folder is made with mode 0700."""
+    """Open <folder>/history.db for writing, creating or migrating it when needed."""
     folder = Path(folder)
     try:
         private_dir(folder)
@@ -288,8 +288,10 @@ def open_db(folder):
 
 
 def checked_version(conn, path):
-    """The PRAGMA user_version of an open history.db, once the file is known to fit it: not written by a newer
-    version, no tables at version 0 (a new file), every table of its version. Else StoreError."""
+    """Return the schema version of an open history.db, or raise StoreError when the file does not fit it.
+
+    A file does not fit when its version is newer than VERSION, when version 0 has tables, or when a table is missing.
+    """
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version > VERSION:
         raise StoreError(
@@ -316,16 +318,18 @@ def checked_version(conn, path):
 
 
 def has_wal(path):
-    """The history.db at `path` has a write-ahead log with commits in it (an immutable read would miss them)."""
+    """Whether the history.db at `path` has a write-ahead log with data in it."""
     wal = path.with_name(f"{path.name}-wal")
     return wal.exists() and wal.stat().st_size > 0
 
 
 def open_ro(folder):
-    """Open <folder>/history.db for reading only: nothing is created or changed. A missing (or empty) database
-    reads as one with no snapshot, held in memory. A folder that cannot be written to is read as it is
-    (immutable) when SQLite cannot open the WAL files there. A file of an older version is copied into memory
-    and the copy is migrated, so the file stays as it is and the readers still see the current tables."""
+    """Open <folder>/history.db for reading only, without creating or changing anything.
+
+    A missing database, or one at version 0, reads as an empty database held in memory.
+    If a plain read-only open fails, it retries as immutable, unless the write-ahead log holds data.
+    A file of an older version is migrated in a memory copy, so the file itself stays as it is.
+    """
     path = Path(folder) / "history.db"
 
     def empty():
@@ -385,9 +389,11 @@ def open_ro(folder):
 
 # ---------------------------------------------------------------- one sync at a time
 def lock_sync(folder, shared=False):
-    """Take the sync lock of <folder>: a SQLite file held open with a lock the system drops when the process
-    ends, however it ends. Returns the connection (close it to release the lock), or None when another process
-    holds the lock. `shared` only asks whether a sync holds it, and does not keep out another one."""
+    """Take the sync lock of <folder>, or return None when another process holds it.
+
+    The lock is a SQLite file lock, so the system drops it when the process ends. Close the returned connection to release it.
+    With `shared`, the call only asks whether a sync holds the lock and does not keep out another sync.
+    """
     folder = Path(folder)
     try:
         private_dir(folder)
@@ -396,7 +402,7 @@ def lock_sync(folder, shared=False):
         try:
             path.chmod(0o600)
             conn.execute("BEGIN" if shared else "BEGIN EXCLUSIVE")
-            # a deferred BEGIN (the shared lock) takes its lock only at the first read
+            # A deferred BEGIN takes its lock only at the first read, so read once.
             conn.execute("SELECT count(*) FROM sqlite_master").fetchall()
         except sqlite3.OperationalError as e:
             conn.close()
@@ -413,7 +419,7 @@ def lock_sync(folder, shared=False):
 
 
 def sync_running(folder):
-    """Another process is syncing into <folder> right now. False when it cannot be told (nothing is created)."""
+    """Whether another process is syncing into <folder>; False when that cannot be told."""
     if not (Path(folder) / LOCK_FILE).exists():
         return False
 
@@ -435,7 +441,7 @@ def tracked(conn):
 
 
 def set_tracked(conn, hosts):
-    """Replace the choice; no hosts = every discovered site is tracked. Commits."""
+    """Replace the tracked hosts with `hosts`. An empty list means no choice was made: every discovered site is tracked. Commits."""
     conn.execute("DELETE FROM tracked")
     conn.executemany("INSERT OR IGNORE INTO tracked VALUES (?)", [(h,) for h in hosts])
     conn.commit()
@@ -443,9 +449,11 @@ def set_tracked(conn, hosts):
 
 # ---------------------------------------------------------------- snapshots
 def open_snapshot(conn, now):
-    """(id, resumed): the unfinished snapshot if there is one that started less than RESUME_HOURS ago, else a new
-    one; older unfinished snapshots are deleted with their rows. The check and the insert are one write
-    transaction, so two processes starting together do not both insert. Commits."""
+    """Return (id, resumed): the unfinished snapshot started within RESUME_HOURS, else a new one. Commits.
+
+    Older unfinished snapshots are deleted with their rows.
+    The check and the insert are one write transaction, so two processes starting together do not both insert.
+    """
     conn.commit()
 
     cutoff = conn.execute(
@@ -478,8 +486,10 @@ def open_snapshot(conn, now):
 
 
 def keep_hosts(conn, snap, hosts):
-    """Drop the pages, site rows and findings of every host not in `hosts` from a snapshot (the host "" of the
-    cross-site findings stays). Commits."""
+    """Drop the pages, site rows and findings of every host not in `hosts` from a snapshot. Commits.
+
+    Findings with the host "" belong to no site and stay.
+    """
     keep = ", ".join("?" for _ in hosts)
     for table in ("page", "site", "finding"):
         conn.execute(
@@ -490,7 +500,7 @@ def keep_hosts(conn, snap, hosts):
 
 
 def last_hosts(conn):
-    """The hosts that have a site row in the latest finished snapshot; empty when there is none."""
+    """The hosts with a site row in the latest finished snapshot."""
     return [
         r[0]
         for r in conn.execute(
@@ -501,8 +511,7 @@ def last_hosts(conn):
 
 
 def inspect_calls(conn, day, prop):
-    """How many Google URL inspections the property had on `day`, answered or failed, in any snapshot (the Search
-    Console daily limit is per property, and a property covers hosts)."""
+    """How many Google URL inspections the property had on `day`, answered or failed, in any snapshot."""
     row = conn.execute(
         "SELECT calls FROM inspect_calls WHERE day=? AND property=?", (day, prop)
     ).fetchone()
@@ -510,7 +519,7 @@ def inspect_calls(conn, day, prop):
 
 
 def count_inspect_call(conn, day, prop):
-    """Count one more inspection call of the property on `day`. The caller commits it with the page row."""
+    """Count one more inspection call of the property on `day`. The caller commits."""
     conn.execute(
         "INSERT INTO inspect_calls VALUES (?, ?, 1) "
         "ON CONFLICT(day, property) DO UPDATE SET calls=calls+1",
@@ -519,7 +528,7 @@ def count_inspect_call(conn, day, prop):
 
 
 def calls_left(conn, day, prop, budget):
-    """The inspection calls the budget still allows the property on `day` (never below 0)."""
+    """The inspection calls left of `budget` for the property on `day`, never below 0."""
     return max(budget - inspect_calls(conn, day, prop), 0)
 
 
@@ -529,7 +538,7 @@ def finish_snapshot(conn, snap, now):
 
 
 def site_snapshot(conn, host, before):
-    """Id of the latest snapshot older than `before` that has a site row for the host, else None."""
+    """The id of the latest snapshot before `before` that has a site row for the host, else None."""
     return conn.execute(
         "SELECT max(snapshot_id) FROM site WHERE host=? AND snapshot_id<?",
         (host, before),
@@ -538,11 +547,11 @@ def site_snapshot(conn, host, before):
 
 # ---------------------------------------------------------------- pages
 def set_pages(conn, snap, host, urls):
-    """The pages of a site in a snapshot, from its sitemaps: {url: lastmod}. A new page starts as a copy of the
-    URL's latest earlier row (values and checked dates); a page already in the snapshot keeps its values; a page
-    no longer listed is dropped from this snapshot. A URL that another host already has in the snapshot stays
-    with that host. The findings are not copied: sync works them out when it writes the site. Returns the pages
-    this host owns, {url: lastmod}."""
+    """Set the pages of a host in a snapshot from `urls`, {url: lastmod}, and return the ones the host owns.
+
+    A new page copies the values of the URL's latest earlier row. A page already in the snapshot keeps its values.
+    A page no longer in `urls` is dropped, and a URL that another host already has stays with that host.
+    """
     taken = {
         r[0]
         for r in conn.execute(
@@ -579,7 +588,7 @@ def set_pages(conn, snap, host, urls):
 
 
 def update_page(conn, snap, url, **values):
-    """Set value columns of one page row (names from VALUES, plus lastmod)."""
+    """Set columns of one page row; the names must be in VALUES or be lastmod."""
     bad = set(values) - set(VALUES) - {"lastmod"}
     if bad:
         raise ValueError(f"not page columns: {', '.join(sorted(bad))}")
@@ -591,7 +600,7 @@ def update_page(conn, snap, url, **values):
 
 
 def snapshots(conn):
-    """Every snapshot as {id, started, finished}, newest first."""
+    """Every snapshot as a dict with id, started and finished, newest first."""
     return [
         dict(r)
         for r in conn.execute(
@@ -601,14 +610,16 @@ def snapshots(conn):
 
 
 def pages(conn, snap, hosts=None):
-    """The page rows of a snapshot (of the given hosts), as dicts, by URL."""
+    """The page rows of a snapshot as dicts ordered by URL, limited to `hosts` when given."""
     rows = conn.execute("SELECT * FROM page WHERE snapshot_id=? ORDER BY url", (snap,))
     return [dict(r) for r in rows if hosts is None or r["host"] in hosts]
 
 
 def page_history(conn, url):
-    """(the page rows of the URL by snapshot id, its findings by snapshot id), every snapshot that has any. The
-    findings are those whose place is the URL, with the actions in their current spelling."""
+    """Return the page rows and the findings of a URL, each as a dict by snapshot id.
+
+    The findings are those whose place is the URL, with their actions in the current spelling.
+    """
     rows = {
         r["snapshot_id"]: dict(r)
         for r in conn.execute("SELECT * FROM page WHERE url=?", (url,))
@@ -628,7 +639,7 @@ def page_history(conn, url):
 
 
 def page_counts(conn):
-    """{host: pages} of the latest finished snapshot; empty when there is none."""
+    """The page count of each host in the latest finished snapshot."""
     (snap,) = conn.execute(
         "SELECT max(id) FROM snapshot WHERE finished IS NOT NULL"
     ).fetchone()
@@ -648,7 +659,7 @@ def put_site(conn, snap, host, data):
 
 
 def sites(conn, snap):
-    """{host: data} of the site rows of a snapshot."""
+    """The data of each site row of a snapshot, by host."""
     return {
         r[0]: json.loads(r[1])
         for r in conn.execute(
@@ -665,20 +676,18 @@ def get_site(conn, snap, host):
 
 
 def has_site(conn, snap, host):
-    """The snapshot has a site row for the host. Page rows alone do not count: they are what an interrupted run
-    leaves before the site is finished."""
+    """Whether the snapshot has a site row for the host; page rows alone do not count."""
     return get_site(conn, snap, host) is not None
 
 
-# How stored actions named a command that has been renamed or removed: (old, current), whole words, applied in
-# this order whenever findings are read. When a command or flag changes, add a line here; tests/test_cli.py checks
-# that each current form is in the parser and each old indexwatch command is not.
+# Renamed commands as (old, current) pairs. Stored actions are rewritten from old to current, as whole words
+# and in this order, whenever findings are read. Add a pair when a command is renamed; tests/test_cli.py checks the pairs.
 OLD_COMMANDS = (
-    ("searchvis", "indexwatch"),  # the tool's first name
+    ("searchvis", "indexwatch"),
     (
         "indexwatch google index",
         "indexwatch sync",
-    ),  # the commands of the old script
+    ),
     ("indexwatch visibility", "indexwatch status"),
     ("indexwatch report", "indexwatch issues"),
     ("indexwatch audit", "indexwatch check"),
@@ -687,16 +696,17 @@ OLD_COMMANDS = (
 
 
 def current_action(text):
-    """An action with the commands it names in their current spelling."""
+    """The action text with renamed commands in their current spelling."""
     for old, current in OLD_COMMANDS:
         text = re.sub(rf"\b{re.escape(old)}\b", current, text)
     return text
 
 
 def get_findings(conn, snap, host=None, source=None):
-    """Findings of a snapshot as dicts with the keys fnd() makes (code, severity, source, where, finding, action),
-    and after them any extra keys the finding was stored with (detail, link, count, examples, under).
-    The action names its commands in their current spelling, also in a snapshot taken under an older one."""
+    """The findings of a snapshot as dicts: the keys of FINDING_KEYS plus any extra keys stored with the finding.
+
+    The action text is returned with renamed commands in their current spelling.
+    """
     rows = conn.execute(
         "SELECT code, severity, source, place AS 'where', finding, action, data FROM finding "
         "WHERE snapshot_id=? AND host=coalesce(?, host) AND source=coalesce(?, source) ORDER BY rowid",
@@ -712,13 +722,13 @@ def get_findings(conn, snap, host=None, source=None):
 
 
 def replace_findings(conn, snap, host, findings):
-    """The findings of one host in a snapshot (host "" = not tied to a site), replacing what was there."""
+    """Replace the findings of one host in a snapshot; the host "" holds findings tied to no site."""
     conn.execute("DELETE FROM finding WHERE snapshot_id=? AND host=?", (snap, host))
     add_findings(conn, snap, host, findings)
 
 
 def add_findings(conn, snap, host, findings):
-    """Store findings. The keys beyond the six of fnd() (but not the transient `members`) go into `data` as JSON."""
+    """Store findings. Keys beyond FINDING_KEYS, except `members`, are stored in `data` as JSON."""
     conn.executemany(
         f"INSERT INTO finding({FINDING_COLS}, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
@@ -746,9 +756,11 @@ def add_findings(conn, snap, host, findings):
 
 
 def carry_site(conn, snap, host, note):
-    """Copy a site unchanged from the latest earlier snapshot that has it: its pages, its data (with `note`
-    added under "carried"; "pages" is what the host owns now) and its findings. Pages the snapshot already had for
-    the host are replaced. Returns that snapshot's id, or None when there is none. Commits."""
+    """Copy a site from the latest earlier snapshot that has it, and return that snapshot's id or None. Commits.
+
+    The copy holds its pages, its data and its findings. The data gets `note` under "carried" and a fresh "pages" count.
+    Pages the snapshot already had for the host are replaced.
+    """
     conn.execute("DELETE FROM page WHERE snapshot_id=? AND host=?", (snap, host))
 
     src = site_snapshot(conn, host, snap)
@@ -779,9 +791,10 @@ def carry_site(conn, snap, host, note):
 
 # ---------------------------------------------------------------- Google answers
 def save_answer(conn, url, day, prop, answer):
-    """Keep what Google answered for the URL on `day`: {indexStatusResult, richResultsResult,
-    inspectionResultLink}, as the API gave it. A second answer on the same day replaces the first. The caller
-    commits it with the page row."""
+    """Keep the answer Google gave for the URL on `day`. A second answer on the same day replaces the first.
+
+    The caller commits.
+    """
     conn.execute(
         "INSERT OR REPLACE INTO inspection VALUES (?, ?, ?, ?)",
         (url, day, prop, json.dumps(answer, default=str)),
@@ -789,8 +802,10 @@ def save_answer(conn, url, day, prop, answer):
 
 
 def answers(conn, keys):
-    """{url: answer} for the keys [(url, day)] that have an answer; a key with no answer is left out. Of two keys
-    with one URL the later one wins. One query for each ANSWER_BATCH keys."""
+    """The stored answers for the (url, day) keys, by URL; keys with no answer are left out.
+
+    When two keys share a URL, the later one wins.
+    """
     keys, found = list(keys), {}
     for i in range(0, len(keys), ANSWER_BATCH):
         chunk = keys[i : i + ANSWER_BATCH]
@@ -811,11 +826,12 @@ def answers(conn, keys):
 
 # ---------------------------------------------------------------- URLs Google knows outside the sitemaps
 def note_urls(conn, prop, rows, day):
-    """Remember URLs of the property: rows = [(url, host, source, impressions)] with the source one of SOURCES.
-    A URL already known has its last_seen set to `day`, keeps its first_seen and the most trusted source it was
-    seen from, and takes the impressions when the row has them. A new URL is ignored once the property has
-    DISCOVER_MAX of them, unless it comes from an import: the person's own export is bounded by its size, and a
-    URL that is not kept could never be marked as asked. The caller commits."""
+    """Remember URLs of the property from `rows`, (url, host, source, impressions) tuples. The caller commits.
+
+    A known URL gets last_seen set to `day`, keeps the most trusted source, and takes the impressions when the row has them.
+    A new URL is ignored once the property has DISCOVER_MAX of them, unless its source is an import.
+    Import rows are exempt: a person's own export is bounded by its size, and a URL not kept could never be marked as asked.
+    """
     (n,) = conn.execute(
         "SELECT count(*) FROM known_url WHERE property=?", (prop,)
     ).fetchone()
@@ -840,7 +856,7 @@ def note_urls(conn, prop, rows, day):
 
 
 def known_urls(conn, prop=None, hosts=None):
-    """The known URLs (of the property, of the hosts) as dicts, by property and URL."""
+    """The known URLs as dicts ordered by property and URL, limited to `prop` and `hosts` when given."""
     rows = conn.execute(
         "SELECT * FROM known_url WHERE property=coalesce(?, property) ORDER BY property, url",
         (prop,),
@@ -849,7 +865,7 @@ def known_urls(conn, prop=None, hosts=None):
 
 
 def url_checked(conn, prop, url, day):
-    """Google answered for the known URL on `day`. The caller commits."""
+    """Mark the known URL as answered by Google on `day`. The caller commits."""
     conn.execute(
         "UPDATE known_url SET checked=?, tried=? WHERE property=? AND url=?",
         (day, day, prop, url),
@@ -857,7 +873,7 @@ def url_checked(conn, prop, url, day):
 
 
 def url_tried(conn, prop, url, day):
-    """A call for the known URL failed on `day` (it used quota, and there is no new answer). The caller commits."""
+    """Mark the known URL as tried, without an answer, on `day`. The caller commits."""
     conn.execute(
         "UPDATE known_url SET tried=? WHERE property=? AND url=?", (day, prop, url)
     )
@@ -871,9 +887,10 @@ def report_dict(row):
 
 
 def add_report(conn, meta, rows, urls):
-    """Store an imported report: meta = {property, kind, reason, digest, file, exported, through, imported,
-    chart}, rows = [{reason, source, validation, pages, critical}], urls = [(url, last_crawled)]. Returns its id,
-    or None when a report with the same digest is stored already (nothing is written then). The caller commits."""
+    """Store an imported report and return its id, or None when a report with the same digest exists. The caller commits.
+
+    `meta` has the columns of the report table, `rows` are dicts for report_row, and `urls` are (url, last_crawled) pairs.
+    """
     if report_by_digest(conn, meta["digest"]):
         return None
 
@@ -917,13 +934,13 @@ def add_report(conn, meta, rows, urls):
 
 
 def report_by_digest(conn, digest):
-    """The stored report with this digest as a dict (chart parsed), or None."""
+    """The stored report with this digest as a dict, or None."""
     row = conn.execute("SELECT * FROM report WHERE digest=?", (digest,)).fetchone()
     return report_dict(row) if row else None
 
 
 def reports(conn, prop=None, kind=None):
-    """The stored reports (of the property, of the kind) as dicts, the newest export first."""
+    """The stored reports as dicts, newest export first, limited to `prop` and `kind` when given."""
     rows = conn.execute(
         "SELECT * FROM report WHERE property=coalesce(?, property) AND kind=coalesce(?, kind) "
         "ORDER BY exported DESC, id DESC",
@@ -933,7 +950,7 @@ def reports(conn, prop=None, kind=None):
 
 
 def report_rows(conn, rid):
-    """The reason rows of a report, in the order of the file."""
+    """The reason rows of a report, in file order."""
     return [
         dict(r)
         for r in conn.execute(
@@ -945,7 +962,7 @@ def report_rows(conn, rid):
 
 
 def report_urls(conn, rid):
-    """The example URLs of a drill-down report, by URL: [{url, last_crawled}]."""
+    """The example URLs of a report as dicts with url and last_crawled, ordered by URL."""
     return [
         dict(r)
         for r in conn.execute(

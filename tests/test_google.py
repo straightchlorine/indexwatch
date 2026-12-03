@@ -717,7 +717,7 @@ def test_inspect_other_errors_are_not_quota(cfg, monkeypatch):
 def test_sync_goes_on_when_the_google_client_cannot_be_used(
     cfg, monkeypatch, capsys, tmp_path, today
 ):
-    """Item 14: a revoked login is a failure of this run, not the end of it."""
+    """A revoked login is a failure of this run, not the end of it."""
     conf(cfg, tmp_path)
     w = World(monkeypatch)
     assert sync_json(monkeypatch, capsys)[0] == 0
@@ -774,7 +774,7 @@ def test_inspect_rows_carry_the_answer_without_what_the_history_does_not_keep(
     assert rows[0]["answer"]["indexStatusResult"]["referringUrls"] == [
         "https://blog.example.dev/sitemap.xml"
     ]
-    assert rows[0]["link"] == kept["inspectionResultLink"]  # the flat keys are as before
+    assert rows[0]["link"] == kept["inspectionResultLink"]  # the flat keys stay
     assert rows[0]["coverageState"] == "Crawled - currently not indexed"
     assert rows[1]["verdict"] == "ERROR" and "answer" not in rows[1]
 
@@ -816,7 +816,7 @@ def test_traffic_tells_which_urls_google_saw_as_it_wrote_them(today, monkeypatch
     assert sorted(traffic) == [
         "https://a.dev/a",
         "https://a.dev/t/X?size=8000",
-    ]  # the merge is as before
+    ]  # "/a/" and "/a" are one page after norm()
 
     assert (
         google_api.google_page_traffic(gather.TRAFFIC_DAYS, "sc-domain:a.dev") == traffic

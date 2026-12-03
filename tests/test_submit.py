@@ -59,7 +59,7 @@ def test_bing_submit_failed_quota_does_not_crash(cfg, monkeypatch):
     ] * 2
     assert not [c for c in fb.submits() if c[0] == "SubmitUrlBatch"]
     assert any(x.startswith("Bing GetUrlSubmissionQuota") for x in output.FAILS)
-    submit.show_bing_submit(d)  # renders the reason
+    submit.show_bing_submit(d)
 
 
 def test_submit_google_config_problem_fails_before_any_bing_write(cfg, monkeypatch):
@@ -139,5 +139,5 @@ def test_submit_exit_2_when_the_asked_for_or_every_engine_is_missing(
     monkeypatch.setattr(config, "google_connected", lambda: True)
     monkeypatch.setattr(config, "bing_key", lambda: output.die("Bing is not connected"))
     with pytest.raises(SystemExit) as e:
-        submit.cmd_submit(sub_args())  # bing_only
+        submit.cmd_submit(sub_args())  # Bing only, and Bing is not connected
     assert e.value.code == 2

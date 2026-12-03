@@ -32,7 +32,7 @@ from indexwatch import (
 D0 = datetime.date(2026, 11, 16)
 
 
-# The schemas older versions wrote, kept as text for the migration tests: the code no longer holds them.
+# Schemas written by earlier releases, kept as text for the migration tests because the code does not hold them.
 V2_INSPECT_CALLS = """
 CREATE TABLE IF NOT EXISTS inspect_calls(
     day      TEXT NOT NULL,   -- YYYY-MM-DD
@@ -289,7 +289,7 @@ def serve(monkeypatch, table):
     return seen
 
 
-# ---- 1. sitemaps
+# ---- sitemaps
 def idx(*locs):
     return (
         "<sitemapindex>"
@@ -302,7 +302,7 @@ def urlset(*locs):
     return "<urlset>" + "".join(f"<url><loc>{x}</loc></url>" for x in locs) + "</urlset>"
 
 
-# ---- 9. Google quota
+# ---- Google quota
 class GErr(Exception):
     def __init__(self, status, content=b""):
         super().__init__(f"HttpError {status} {content!r}")
@@ -333,7 +333,7 @@ def fake_gsc(monkeypatch, script):
     return calls
 
 
-# ---------------------------------------------------------------- stage 2b: one engine, or none
+# ---------------------------------------------------------------- one engine, or none
 def run_cli(monkeypatch, capsys, *argv):
     monkeypatch.setattr(sys, "argv", ["indexwatch", *argv])
     with pytest.raises(SystemExit) as e:
@@ -353,7 +353,7 @@ def fake_google_libs(monkeypatch):
         monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
 
 
-# ---------------------------------------------------------------- stage 2b: check
+# ---------------------------------------------------------------- check
 HTMLH = {"Content-Type": "text/html; charset=utf-8"}
 
 
@@ -400,7 +400,7 @@ def world(paths, robots="Sitemap: https://a.dev/s.xml\n", lastmods=None, sitemap
     return t
 
 
-# ---------------------------------------------------------------- stage 3a: history database and sync
+# ---------------------------------------------------------------- history database and sync
 def ms(d):
     return int(
         datetime.datetime(d.year, d.month, d.day, tzinfo=datetime.UTC).timestamp() * 1000
@@ -652,7 +652,7 @@ def finding_keys(tmp_path, snap, source):
     )
 
 
-# ---- stage 3a review: defects found by an independent reviewer
+# ---- findings read back from the database
 def codes_of(tmp_path, snap, source=None):
     q, args = "SELECT source, code, place FROM finding WHERE snapshot_id=?", [snap]
     if source:
@@ -664,7 +664,7 @@ def no_description(url):
     return good_page(url).replace(b'<meta name="description"', b'<meta name="x"')
 
 
-# ---------------------------------------------------------------- stage 3b: changes, status, issues
+# ---------------------------------------------------------------- changes, status, issues
 def put_snapshot(tmp_path, finished, pages, findings=None, data=None):
     """Write a finished snapshot straight into the history. pages: {host: {path: {column: value}}};
     findings: {host: [(code, severity, where)]} (source Page); data: {host: site data}. Returns its id."""
@@ -792,7 +792,7 @@ def not_indexed(tmp_path, snap):
     }
 
 
-# ---------------------------------------------------------------- the reviewed defects
+# ---------------------------------------------------------------- finding and traffic helpers
 def finding(code, where, severity="warning", text="text"):
     return {"code": code, "where": where, "severity": severity, "finding": text}
 

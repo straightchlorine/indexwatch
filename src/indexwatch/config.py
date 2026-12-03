@@ -1,4 +1,4 @@
-"""How a run is set up: the config file, the run's date, where the Bing key and the Google credentials are, and whether each engine is connected."""
+"""The config file, the run date, and the Bing and Google credentials."""
 
 import contextlib
 import datetime
@@ -10,7 +10,7 @@ from typing import Any
 
 from indexwatch import output, store, urltools
 
-TODAY = datetime.date.today()  # sync sets it from today() at its start
+TODAY = datetime.date.today()  # commands that start a run reset it with today()
 
 
 TOP_KEYS = {
@@ -48,7 +48,7 @@ def is_http(v):
     return isinstance(v, str) and urltools.is_url(v)
 
 
-CONFIG_RULES = {  # key -> (does the value fit, what to write instead)
+CONFIG_RULES = {  # key -> (test for a valid value, what to write instead)
     "property": (is_text, "a Search Console property, like sc-domain:example.com"),
     **dict.fromkeys(
         ("url_list", "env_file", "credentials", "data_dir"),
@@ -82,7 +82,7 @@ SITE_RULES = {
 
 
 def config_sites(path, sites):
-    """The [sites] tables with host keys in lower case. Exits 2 naming the key that is wrong."""
+    """The [sites] tables with lower-case host keys; exits 2 naming the key that is wrong."""
     if not isinstance(sites, dict):
         output.die(f'{path}: sites must be a table, like [sites."example.com"]')
 
@@ -164,21 +164,21 @@ ENV_KEY_LINE = re.compile(r"\s*(?:export\s+)?BING_API_KEY\s*=\s*(.*)")
 
 
 def env_key_value(line):
-    """The key on an env file line (BING_API_KEY=key, with export and spaces allowed); None for any other line."""
+    """The key on a BING_API_KEY=key line of an env file, where export is allowed; None for any other line."""
     m = ENV_KEY_LINE.match(line)
     if not m:
         return None
 
     val = m.group(1).strip()
     if val[:1] in ('"', "'") and val.count(val[0]) >= 2:
-        return val[1:].split(val[0], 1)[0]  # quoted: a # inside is part of it
+        return val[1:].split(val[0], 1)[0]  # inside quotes, a # is part of the key
 
     return re.split(r"\s+#", val)[0].strip().strip("\"'")
 
 
 def env_lines(path):
-    """The lines of the env file, [] when there is none. An OSError is the caller's to handle; text that is not UTF-8
-    ends the command with exit 2 and names the file."""
+    """The lines of the env file, or [] when it is missing; exits 2 when it is not UTF-8 text."""
+    # An OSError is left for the caller to handle.
     path = Path(path)
     try:
         return path.read_text(encoding="utf-8-sig").splitlines() if path.exists() else []
@@ -189,8 +189,7 @@ def env_lines(path):
 
 
 def find_bing_key():
-    """The Bing key from the environment, else the env file; "" when there is none. An env file that is not UTF-8 text
-    ends the command with exit 2, so every command that asks whether Bing is connected can stop there."""
+    """The Bing key from the environment, else the env file, else ""; exits 2 when the env file is not UTF-8 text."""
     key = os.environ.get("BING_API_KEY", "")
     if key:
         return key
@@ -198,9 +197,9 @@ def find_bing_key():
     try:
         for line in env_lines(CFG["env_file"]):
             val = env_key_value(line)
-            if val is not None:  # the last line wins
+            if val is not None:  # the last matching line wins
                 key = val
-    except OSError:  # an unreadable env file is no key
+    except OSError:  # an unreadable env file holds no usable key
         return ""
 
     return key
@@ -239,8 +238,8 @@ def token_path():
 
 
 def google_source():
-    """(kind, path) of the Google credentials in use, in this order: the GOOGLE_APPLICATION_CREDENTIALS
-    variable, the service account file, the stored user token. None when there are none."""
+    """(kind, path) of the first Google credentials found, or None.
+    The order is the GOOGLE_APPLICATION_CREDENTIALS variable, the service account file, then the stored user token."""
     env = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
     for kind, p in (
         ("environment", env),
@@ -258,7 +257,7 @@ def google_source():
 
 
 def google_env_problem():
-    """What is wrong with GOOGLE_APPLICATION_CREDENTIALS when it is set and is not a readable file, else None."""
+    """The problem with GOOGLE_APPLICATION_CREDENTIALS when it is set to something that is not a readable file, else None."""
     env = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
     if not env:
         return None
@@ -274,12 +273,12 @@ def google_env_problem():
 
 
 def unreadable_key(path):
-    """The sentence for a credentials file that is neither a service account key nor a stored login."""
+    """The message for a credentials file that is neither a service account key nor a stored login."""
     return f"{path} cannot be read as a service account key or login."
 
 
 def bing_source():
-    """Where the Bing key in use comes from: "environment" (BING_API_KEY), "file" (the env file) or None."""
+    """Where the Bing key comes from: "environment", "file" (the env file) or None."""
     return (
         "environment"
         if os.environ.get("BING_API_KEY")
@@ -290,7 +289,7 @@ def bing_source():
 
 
 def google_connected():
-    """Google counts as connected when credentials are available (see google_source) and the Google libraries import."""
+    """True when Google credentials are available (see google_source) and the Google libraries import."""
     try:
         if google_source() is None and not google_env_problem():
             return False
@@ -311,8 +310,8 @@ def in_data_dir(store_fn, *args):
 
 
 def lock_sync():
-    """Take the one-at-a-time lock of sync and import (close the returned connection to release it); die when
-    another has it."""
+    """Take the lock that lets one sync or import run at a time, and exit 2 if another run holds it.
+    Closing the returned connection releases the lock."""
     lock = in_data_dir(store.lock_sync)
     if lock is None:
         output.die(
@@ -328,12 +327,12 @@ def open_store():
 
 
 def open_store_ro():
-    """The history for a command that only reads: nothing is created, a missing database is "no snapshot yet"."""
+    """Open the history read-only, without creating anything."""
     return in_data_dir(store.open_ro)
 
 
 def need_google():
-    """Exit 2 with a clear message when Google is not connected."""
+    """Exit 2 when Google is not connected."""
     if not google_connected():
         output.die(f"Google is not connected.\n{google_how()}")
 
@@ -351,13 +350,13 @@ def utc_now():
 
 
 def today():
-    """The date of this run; sync reads it once, at its start."""
+    """Today's date."""
     return datetime.date.today()
 
 
 def write_private(path, data):
-    """Write bytes to path. A new directory (and any new parent) gets mode 0700; the file is created with mode 0600 and
-    replaces the old one atomically. A symlink is written through: the file it points to is replaced."""
+    """Atomically write bytes to path with mode 0600, creating new directories with mode 0700.
+    A symlink is written through, so the file it points to is replaced."""
     path = Path(path).resolve()
     tmp = path.with_name(path.name + ".tmp")
     try:

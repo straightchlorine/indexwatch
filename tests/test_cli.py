@@ -212,7 +212,7 @@ def test_the_old_commands_are_gone(monkeypatch, capsys, argv):
 
 
 def test_read_commands_create_nothing(bare_env, cfg, monkeypatch, capsys, tmp_path):
-    """Item 4: no directory, file or schema; a missing database is no snapshot yet."""
+    """No directory, file or schema; a missing database is no snapshot yet."""
     conf(cfg, tmp_path)
     monkeypatch.setattr(cli, "has_terminal", lambda: False)
 

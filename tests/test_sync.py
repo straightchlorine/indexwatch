@@ -1765,7 +1765,7 @@ def test_an_inspection_without_a_verdict_is_a_failed_lookup_for_that_url(
     assert code == 3
     assert sorted(w.inspected) == [
         f"https://a.dev{p}" for p in ("/", "/a", "/b")
-    ]  # went on
+    ]  # the failed page does not stop the others
 
     p, d1 = pages_of(tmp_path, 2), str(D0 + datetime.timedelta(days=1))
     assert (p["/a"]["g_checked"], p["/a"]["g_indexed"]) == (str(D0), 1)  # the old value
@@ -1802,7 +1802,8 @@ def test_a_bing_date_too_large_for_a_timestamp_is_a_failed_lookup_for_that_url(
 
     p, d1 = pages_of(tmp_path, 2), str(D0 + datetime.timedelta(days=1))
     assert (p["/a"]["b_checked"], p["/a"]["b_seen"]) == (str(D0), "2026-01-01")
-    assert p["/b"]["b_checked"] == p["/"]["b_checked"] == d1  # the loop went on
+    # The failed page does not stop the others.
+    assert p["/b"]["b_checked"] == p["/"]["b_checked"] == d1
     assert any(e.startswith("Bing GetUrlInfo: 1 of 3") for e in doc["errors"])
 
 

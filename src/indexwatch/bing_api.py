@@ -186,7 +186,7 @@ def bing_state(key=None):
     if st == 200 and isinstance(d, list):
         return "ok", d
     if st == 0:
-        # bing() records only the transient failures; for those this is the same text, so one entry
+        # bing() records the transient failures with this same text, and equal entries are shown once.
         output.FAILS.append(f"Bing GetUserSites: {d}")
         return "network", st
     if st == 429 or st >= 500:
@@ -230,7 +230,7 @@ def window(rows, key, days):
 
 
 def throttled(body):
-    """True for Bing's throttle answer: {"ErrorCode":4,"Message":"ERROR!!! ThrottleUser"}, in either of its words."""
+    """True when body is Bing's throttle answer, e.g. {"ErrorCode":4,"Message":"ERROR!!! ThrottleUser"}. Either the code or the word is enough."""
     return bool(re.search(r"\"ErrorCode\"\s*:\s*4\b|Throttle", str(body)))
 
 
@@ -301,7 +301,8 @@ def bing_numbers(site, d, traffic_through):
 
 
 def bing_page_traffic(days, sites=None, info=None):
-    """{page: [clicks, impressions]} over the last `days`, from every site (a parent site rolls up its subdomains: dedupe by page+day).
+    """{page: [clicks, impressions]} over the last `days`, from every site.
+    A parent site rolls up its subdomains, so rows are deduplicated by page and day, keeping the larger impressions.
     info, when given, gets "through" (the newest date in the series) and "failed" (a site's call failed)."""
     seen = {}
     for site in bing_sites() if sites is None else sites:

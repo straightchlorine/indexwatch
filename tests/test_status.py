@@ -244,7 +244,7 @@ def test_issues_shows_an_engine_that_was_not_connected_as_one_info_line(
 
     monkeypatch.setattr(
         config, "bing_connected", lambda: True
-    )  # now both are, the snapshot still says
+    )  # both are connected now, but the stored snapshot keeps its own finding
     monkeypatch.setattr(config, "google_connected", lambda: True)
 
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")

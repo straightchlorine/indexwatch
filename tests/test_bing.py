@@ -676,7 +676,7 @@ def test_direct_children():
     assert engines.direct_children("https://b.dev/", sites) == []
 
 
-# ---- 10. unverified Bing sites
+# ---- unverified Bing sites
 def test_bing_sites_leaves_out_unverified(cfg, monkeypatch):
     cfg("")
     monkeypatch.setattr(

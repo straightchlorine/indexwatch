@@ -1,4 +1,4 @@
-"""The Google diagnosis: what Search Console says about a URL (the coverage states and their fixes), the evidence rules that explain it from what the history knows, and the findings and root causes made from the answers."""
+"""Google diagnosis: coverage states and fixes, evidence rules that explain them, and the findings built from the answers."""
 
 import collections
 import json
@@ -7,11 +7,12 @@ import urllib.parse
 
 from indexwatch import config, output, urltools, web
 
-THIN_WORDS = 300  # a page with fewer words of text than this is thin
-QUERY_MIN = 5  # URLs that differ only by a query parameter before it is a root cause
+THIN_WORDS = 300  # pages with fewer words of text than this count as thin
+QUERY_MIN = 5  # number of URLs carrying one query parameter before it is reported as a root cause
 
-# label (as the API spells it, in ASCII) -> (severity of a page of the sitemap, severity of another URL, cause,
-# fix for a page, fix for another URL). A severity of None means indexed with nothing to report.
+# Coverage state label, as the API spells it in ASCII, mapped to a tuple of: severity for a sitemap page,
+# severity for another URL, cause, fix for a sitemap page, fix for another URL.
+# A severity of None means the URL is indexed and there is nothing to report.
 GOOGLE_STATES = {
     "Submitted and indexed": (None, None, "", "", ""),
     "Indexed, not submitted in sitemap": (
@@ -169,7 +170,7 @@ GOOGLE_STATES = {
         "test the live URL in Search Console",
     ),
 }
-# a text Google gives that the table does not know
+# Used for a state text that GOOGLE_STATES does not list.
 UNKNOWN_STATE = (
     "warning",
     "info",
@@ -177,8 +178,10 @@ UNKNOWN_STATE = (
     "see the URL in Search Console",
     "see the URL in Search Console",
 )
-QUIET_STATE = (None, None, "", "", "")  # indexed, with a label the table does not know
-INDEXED = tuple(list(GOOGLE_STATES)[:4])  # the labels of an indexed page
+# An indexed page whose label GOOGLE_STATES does not list.
+QUIET_STATE = (None, None, "", "", "")
+# The first four labels of GOOGLE_STATES are the indexed ones.
+INDEXED = tuple(list(GOOGLE_STATES)[:4])
 UNKNOWN, DISCOVERED, CRAWLED = (
     "URL is unknown to Google",
     "Discovered - currently not indexed",
@@ -193,13 +196,13 @@ TWIN_STATES = (
     DISCOVERED,
     CRAWLED,
     *DUPLICATES,
-)  # where the same page in another language can be the reason
-# where too little text, or a crawl older than the page, can be the reason: Google read the page and judged it
+)  # states where the same page in another language can be the reason
+# States where Google read the page and judged it, so thin text or a crawl older than the page can be the reason.
 CONTENT_STATES = (CRAWLED, *DUPLICATES, "Soft 404")
-# where the links that lead to the page can be the reason: Google has not read it, or read it and passed
+# States where Google has not read the page or passed on it, so too few links to it can be the reason.
 LINK_STATES = (UNKNOWN, DISCOVERED, CRAWLED)
-# The states with no choice in them: the page is blocked, gone, redirected or failing, or removed. The fix of the
-# state always stays in the action; the rules may add to it, never replace it.
+# States where the page is blocked, gone, redirected, failing or removed, so the state's own fix always applies.
+# The rules may add fixes after it. Only a fixed-since-crawl result drops it (see explain).
 FIXED_STATES = (
     "Indexed, though blocked by robots.txt",
     "Server error (5xx)",
@@ -216,8 +219,8 @@ FIXED_STATES = (
     "Crawl anomaly",
 )
 
-# how Search Console spells a state in its web pages and exports, as the key plain(text).lower() makes (and
-# "alternative" made "alternate"), -> the label above. The label itself is a key too.
+# Search Console's own spelling of a state, lowercased and ASCII (see state_label), mapped to its GOOGLE_STATES
+# label. Each label is also a key.
 STATE_ALIASES = {
     **{label.lower(): label for label in GOOGLE_STATES},
     "indexed though blocked by robots.txt": "Indexed, though blocked by robots.txt",
@@ -236,9 +239,7 @@ STATE_ALIASES = {
     "submitted url has crawl issue": "Crawl anomaly",
 }
 
-# the states of an indexed page that are problems of their own: (answer key, finding code, the value that is fine,
-# {value: (what Google found, fix)}, the finding text). The "*" value is any other that is not UNSPECIFIED.
-FETCH_TEXT = {  # pageFetchState -> what Google did
+FETCH_TEXT = {  # pageFetchState value -> what Google did
     "SOFT_404": "judged it a soft 404",
     "BLOCKED_ROBOTS_TXT": "was blocked by robots.txt",
     "NOT_FOUND": "got 404",
@@ -251,6 +252,9 @@ FETCH_TEXT = {  # pageFetchState -> what Google did
     "INVALID_URL": "could not read the URL",
     "*": "had a problem fetching it",
 }
+# Problems of an indexed page that are findings of their own. Each entry is: answer key, finding code,
+# the value that is fine, {value: (what Google found, fix)}, and the finding text.
+# The "*" value covers any other value that does not contain UNSPECIFIED.
 STATE_CHECKS = (
     (
         "pageFetchState",
@@ -300,12 +304,13 @@ STATE_CHECKS = (
         "{text}; Google will drop it",
     ),
 )
-# the fetch states that the answer 200 of the page today can show to be over (not a soft 404, not robots.txt)
+# Fetch states that a page answering 200 today shows to be over. A soft 404 or robots.txt block is not.
 FETCH_CHANGED = tuple(
     k for k in FETCH_TEXT if k not in ("SOFT_404", "BLOCKED_ROBOTS_TXT", "*")
 )
 NOINDEX_STATES = ("BLOCKED_BY_META_TAG", "BLOCKED_BY_HTTP_HEADER")
-LANGUAGE = re.compile(r"^[a-z]{2}(-[a-z]{2})?$")  # a path segment that names a language
+# A path segment that is a language code.
+LANGUAGE = re.compile(r"^[a-z]{2}(-[a-z]{2})?$")
 RECRAWL = "request indexing in Search Console"
 LINKS_FIX = (
     "link to it from other pages of the site, such as the home page and the navigation"
@@ -315,18 +320,20 @@ ONE_URL_FIX = "make the canonical, the links and the sitemap name one URL"
 
 
 def state_label(text):
-    """The label of a coverage state in ASCII, as the API spells it: Search Console's web pages and exports use
-    curly quotes, en dashes and sometimes other words ("Alternative page"). A text the table does not know comes
-    back as plain ASCII."""
+    """Return the GOOGLE_STATES label for a state text, or the text in plain ASCII when it is not listed.
+
+    Search Console's web pages and exports use curly quotes, en dashes and sometimes other words.
+    """
     key = output.plain(text).lower().replace("alternative page", "alternate page")
     return STATE_ALIASES.get(key, output.plain(text))
 
 
 def stored_answer(page):
-    """An answer made from what a page row keeps (g_state, g_indexed, g_crawled, g_canonical, g_link), for a page
-    checked before the history kept answers. None when the page was never inspected. The answer has no referring
-    URLs and says so with None (Google's own answer has no key when it knows none): nothing in it shows that no
-    page links to this one."""
+    """Build an inspection answer from the g_* columns of a page row, or None when the page was never inspected.
+
+    The stored row keeps no referring URLs, so referringUrls is None. Google's own answer omits the key when it
+    knows of none, and rule_no_referrers tells the two apart.
+    """
     if not page.get("g_checked") or page.get("g_indexed") is None:
         return None
 
@@ -347,11 +354,16 @@ def stored_answer(page):
 
 
 def site_facts(host, pages, answers, listed, gsc, audit_codes):
-    """What the evidence rules know about the site: its pages by path, the language folders it uses, the sitemap
-    each page is listed in (listed: {url: sitemap}), what Search Console says about each sitemap it has
-    (gsc: {sitemap: {downloaded, submitted}}), every sitemap named so far, and the audit codes of each page
-    (audit_codes: {url: set of codes}), and the html_hash of each app shell (`shells`): HTML that output.SHELL_PAGES
-    pages serve."""
+    """Return the facts about a site that the evidence rules read.
+
+    Args:
+      listed: {url: sitemap that lists it}.
+      gsc: {sitemap: {downloaded, submitted}} for the sitemaps Search Console has.
+      audit_codes: {url: set of audit finding codes}.
+
+    Returns:
+      A dict. Its `shells` entry holds the html_hash values that output.SHELL_PAGES or more pages share.
+    """
     by_path = {}
     for p in pages:
         by_path.setdefault(urllib.parse.urlsplit(p["url"]).path, p)
@@ -384,9 +396,10 @@ def site_facts(host, pages, answers, listed, gsc, audit_codes):
     }
 
 
-# ---- the evidence rules: (url, idx, page, site) -> (sentence, topic, fix) or None. idx is the indexStatusResult, page the
-# stored page row (None for a URL outside the sitemaps: only R10, R11 and R15 say anything then), site what
-# site_facts made. Of the fixes of one topic only the first is used.
+# Evidence rules take (url, idx, page, site) and return (sentence, topic, fix) or None. idx is the
+# indexStatusResult, page is the stored page row, and site is the result of site_facts. A URL outside the
+# sitemaps has no page row, and only rule_canonical_query_only, rule_canonical_elsewhere and
+# rule_redirect_target can answer for it. Only the first fix of each topic is used.
 def state_of(idx):
     return state_label(idx.get("coverageState"))
 
@@ -410,8 +423,7 @@ def noindex_unseen(url, idx, site):
 
 
 def script_page(page, site):
-    """The raw HTML of the page says little of what Google renders: it is one of several pages that serve the same HTML
-    (an app shell, `site["shells"]`), or it has fewer words of text than min_words."""
+    """Whether the raw HTML says little of what Google renders: an app shell, or fewer words than min_words."""
     words = page.get("words")
     return page.get("html_hash") in site["shells"] or (
         words is not None and words < config.CFG["min_words"]
@@ -419,8 +431,10 @@ def script_page(page, site):
 
 
 def rule_fixed_since_crawl(url, idx, page, site):
-    """R1: Google could not fetch the page, or saw noindex, and the page answers 200 without noindex now. Not for a
-    page of script_page: its noindex may come from JavaScript (R1b)."""
+    """Google could not fetch the page or saw noindex, and the page answers 200 without noindex now.
+
+    A noindex on a script_page does not count, because JavaScript may add it (see rule_noindex_by_script).
+    """
     if not page or page.get("status") != 200 or not crawled(idx):
         return None
 
@@ -436,8 +450,10 @@ def rule_fixed_since_crawl(url, idx, page, site):
 
 
 def rule_noindex_by_script(url, idx, page, site):
-    """R1b: Google saw noindex on a page whose raw HTML has none and that JavaScript builds: the page may add it
-    itself. Nothing is claimed to be fixed, and the fix of the state stays."""
+    """Google saw noindex on a script_page whose server HTML has none, so JavaScript may add it.
+
+    The rule claims nothing is fixed, so the fix of the state stays.
+    """
     if (
         page
         and page.get("status") == 200
@@ -454,7 +470,7 @@ def rule_noindex_by_script(url, idx, page, site):
 
 
 def rule_unsubmitted_sitemap(url, idx, page, site):
-    """R2: the page is listed in a sitemap that Search Console does not have."""
+    """The page is listed in a sitemap that Search Console does not have."""
     sm = site["listed"].get(url)
     if page and sm and sm not in site["gsc"] and state_of(idx) in (UNKNOWN, DISCOVERED):
         return (
@@ -467,7 +483,7 @@ def rule_unsubmitted_sitemap(url, idx, page, site):
 
 
 def rule_sitemap_read(url, idx, page, site):
-    """R3: Google does not know the page, and the sitemap that lists it was read on some day."""
+    """Google does not know the page, and its sitemap is in Search Console: say when it was read."""
     sm = site["listed"].get(url)
     if not page or not sm or sm not in site["gsc"] or state_of(idx) != UNKNOWN:
         return None
@@ -497,8 +513,10 @@ def rule_sitemap_read(url, idx, page, site):
 
 
 def rule_crawled_before_change(url, idx, page, site):
-    """R4: Google crawled the page before its last change, and read it and judged it (CONTENT_STATES): for any other
-    state a new crawl is no fix, or R1 says it."""
+    """Google crawled the page before its last change and judged it (CONTENT_STATES).
+
+    For any other state a new crawl is no fix, or rule_fixed_since_crawl says so.
+    """
     last = changed(page)
     if (
         last
@@ -516,14 +534,14 @@ def rule_crawled_before_change(url, idx, page, site):
 
 
 def rule_never_crawled(url, idx, page, site):
-    """R5: Google knows the URL and never crawled it."""
+    """Google knows the URL but has never crawled it."""
     if page and state_of(idx) == DISCOVERED and not crawled(idx):
         return "Google has not crawled it yet", None, None
     return None
 
 
 def twin_of(url, page, site):
-    """The indexed page that is the same page in another language: (its path, its row) or None."""
+    """Return (path, row) of the indexed page that is this page in another language, or None."""
     segs = urllib.parse.urlsplit(url).path.split("/")
     own = segs[1] if len(segs) > 2 and LANGUAGE.match(segs[1]) else None
     rest = segs[1:] if own is None else segs[2:]  # the path without its language folder
@@ -539,14 +557,18 @@ def twin_of(url, page, site):
 
 
 def hreflang_of(page):
-    """The stored hreflang of a page row as {lang, links, sitemap?}, or None when the page was not audited. links
-    are the pairs in the page head and the Link header, sitemap those its <url> in a sitemap declares."""
+    """Return the stored hreflang of a page row as {lang, links, sitemap?}, or None when it has none.
+
+    The links come from the page head and the Link header. The sitemap entry holds those the page's own <url> declares.
+    """
     return json.loads(page["hreflang"]) if page.get("hreflang") else None
 
 
 def declared_to(h, url):
-    """How the stored hreflang `h` of a page declares the page at `url`: "page" (its head or Link header),
-    "sitemap", or None. The page head wins when both do."""
+    """Return how the hreflang `h` of a page declares the page at `url`: "page", "sitemap" or None.
+
+    "page" means the head or the Link header, and it wins when both declare it.
+    """
     for where, links in (("page", h["links"]), ("sitemap", h.get("sitemap", []))):
         if any(urltools.same_page(u, url) for _, u in links):
             return where
@@ -554,8 +576,10 @@ def declared_to(h, url):
 
 
 def rule_twin_no_hreflang(url, idx, page, site):
-    """R6: the same page in another language is indexed; are the two linked with hreflang? Google reads the pair
-    from the page head, the Link header or the sitemap alike, so each counts."""
+    """The same page in another language is indexed: say whether the two are linked with hreflang.
+
+    Google reads the pair from the head, the Link header or the sitemap alike, so each counts.
+    """
     if not page or state_of(idx) not in TWIN_STATES:
         return None
 
@@ -593,7 +617,7 @@ def rule_twin_no_hreflang(url, idx, page, site):
 
 
 def rule_shell(url, idx, page, site):
-    """R7: almost no text before JavaScript runs."""
+    """The page has almost no text before JavaScript runs."""
     if page and page.get("status") == 200 and state_of(idx) in CONTENT_STATES:
         w = page.get("words")
         if w is not None and w < config.CFG["min_words"]:
@@ -607,7 +631,7 @@ def rule_shell(url, idx, page, site):
 
 
 def rule_thin(url, idx, page, site):
-    """R8: a page with little text."""
+    """The page has little text."""
     if page and page.get("status") == 200 and state_of(idx) in CONTENT_STATES:
         w = page.get("words")
         if w is not None and config.CFG["min_words"] <= w < THIN_WORDS:
@@ -616,7 +640,7 @@ def rule_thin(url, idx, page, site):
 
 
 def rule_canonical_js_only(url, idx, page, site):
-    """R9: Google has a canonical that the server HTML does not name."""
+    """Google has a user canonical for the page, but the server HTML names none."""
     uc = idx.get("userCanonical")
     if (
         uc
@@ -635,7 +659,7 @@ def rule_canonical_js_only(url, idx, page, site):
 
 
 def query_only(gc, base):
-    """The two URLs have the scheme, host and path in common, and not the query."""
+    """Whether the two URLs share scheme, host and path but differ in the query."""
     a, b = urllib.parse.urlsplit(gc), urllib.parse.urlsplit(base)
     return (a.scheme.lower(), a.netloc.lower(), urltools.norm(a.path)) == (
         b.scheme.lower(),
@@ -650,7 +674,7 @@ def path_query(url):
 
 
 def rule_canonical_query_only(url, idx, page, site):
-    """R10 (also another URL): Google chose a URL that differs from the canonical only by its query."""
+    """Google chose a URL that differs from the canonical only by its query. Also runs for URLs outside the sitemaps."""
     gc, base = idx.get("googleCanonical"), idx.get("userCanonical") or url
     if not gc or not query_only(gc, base):
         return None
@@ -670,11 +694,12 @@ def rule_canonical_query_only(url, idx, page, site):
 
 
 def rule_canonical_elsewhere(url, idx, page, site):
-    """R11 (also another URL): Google indexes another URL than this one."""
+    """Google indexes another URL than this one. Also runs for URLs outside the sitemaps."""
     gc = idx.get("googleCanonical")
     if (
         gc
-        and state_of(idx) != "Page with redirect"  # R15 says where it goes
+        and state_of(idx)
+        != "Page with redirect"  # rule_redirect_target says where it goes
         and not urltools.same_page(gc, url)
         and not query_only(gc, idx.get("userCanonical") or url)
     ):
@@ -692,7 +717,7 @@ def is_sitemap(ref, idx, site):
 
 
 def rule_only_sitemap_links(url, idx, page, site):
-    """R12: the only thing that links to the page is a sitemap."""
+    """The only referrer of the page is a sitemap."""
     refs = idx.get("referringUrls") or []
     if (
         page
@@ -706,7 +731,7 @@ def rule_only_sitemap_links(url, idx, page, site):
 
 
 def rule_one_referrer(url, idx, page, site):
-    """R13: one page links to it."""
+    """Exactly one page links to it."""
     refs = idx.get("referringUrls") or []
     if (
         page
@@ -725,11 +750,11 @@ def rule_one_referrer(url, idx, page, site):
 
 
 def rule_no_referrers(url, idx, page, site):
-    """R14: Google names nothing that links to the page."""
+    """Google names nothing that links to the page."""
     if (
         page
         and state_of(idx) in (DISCOVERED, CRAWLED)
-        and idx.get("referringUrls", []) == []  # None is "not known", see stored_answer
+        and idx.get("referringUrls", []) == []  # None means not known, see stored_answer
         and not idx.get("sitemap")
     ):
         return "Google names no page or sitemap that links here", "links", LINKS_FIX
@@ -738,7 +763,7 @@ def rule_no_referrers(url, idx, page, site):
 
 
 def rule_redirect_target(url, idx, page, site):
-    """R15 (also another URL): where the redirect goes."""
+    """Where the redirect goes. Also runs for URLs outside the sitemaps."""
     if state_of(idx) == "Page with redirect" and idx.get("googleCanonical"):
         return f"redirects to {urltools.bare(idx['googleCanonical'])}", None, None
     return None
@@ -765,7 +790,7 @@ RULES = (
 
 
 def evidence(url, idx, page, site):
-    """[(rule, (sentence, topic, fix))] of the rules that say something about this URL."""
+    """Return [(rule, (sentence, topic, fix))] for the rules that say something about this URL."""
     found = []
     for rule in RULES:
         if got := rule(url, idx, page, site):
@@ -774,11 +799,12 @@ def evidence(url, idx, page, site):
 
 
 def explain(results, cause, fix, state=None):
-    """(detail, action) from what the rules said: the sentences joined, and the first fix of each topic. When no
-    rule has a sentence the detail is `cause`, when none has a fix the action is `fix`. For a state of
-    FIXED_STATES the fix of the state comes first and the fixes of the rules after it, unless R1 says the trouble
-    is over. An action holds nothing that belongs to one URL, so that findings with the same action can be
-    grouped."""
+    """Return (detail, action) from the rule results: the sentences joined, and the first fix of each topic.
+
+    The detail falls back to `cause` and the action to `fix` when no rule supplies one. For a state in
+    FIXED_STATES the fix of the state comes first, unless rule_fixed_since_crawl says the trouble is over.
+    The action never names one URL, so findings with the same action can be grouped.
+    """
     fixes = {}
     if state in FIXED_STATES and not any(
         r is rule_fixed_since_crawl for r, _ in results
@@ -795,8 +821,7 @@ def explain(results, cause, fix, state=None):
 
 
 def state_findings(where, state, idx, link, results):
-    """The google-not-indexed or google-indexed-problem finding of the coverage state of a page, from the evidence
-    of the rules, or [] when the state has nothing to report (an indexed page with no problem)."""
+    """Return the google-not-indexed or google-indexed-problem finding for a coverage state, or [] when nothing is wrong."""
     indexed = idx.get("verdict") == "PASS" or state in INDEXED
     sev, _, cause, fix, _ = GOOGLE_STATES.get(state) or (
         QUIET_STATE if indexed else UNKNOWN_STATE
@@ -804,9 +829,8 @@ def state_findings(where, state, idx, link, results):
     if not sev:
         return []
 
-    fixed = dict(results).get(
-        rule_fixed_since_crawl
-    )  # Google's trouble is over, as far as the page shows
+    # Set when the page shows the trouble is over.
+    fixed = dict(results).get(rule_fixed_since_crawl)
 
     detail, action = explain(results, cause, fix, state)
     f = []
@@ -832,8 +856,10 @@ def state_findings(where, state, idx, link, results):
 
 
 def check_findings(where, idx, link, results):
-    """The findings of an indexed page that Google could not fetch, or that robots.txt or noindex now blocks
-    (STATE_CHECKS). Where the page answers 200 now, a fetch or noindex problem is a warning and R1 says why."""
+    """Return findings for an indexed page that Google could not fetch or that robots.txt or noindex now blocks.
+
+    A fetch or noindex problem is only a warning when the page answers 200 now (rule_fixed_since_crawl).
+    """
     fixed = dict(results).get(rule_fixed_since_crawl)
     f = []
     for key, code, ok, values, template in STATE_CHECKS:
@@ -861,7 +887,7 @@ def check_findings(where, idx, link, results):
 
 
 def canonical_findings(where, idx, link, results):
-    """The google-canonical-differs finding of an indexed page whose canonical Google did not take, or []."""
+    """Return the google-canonical-differs finding when Google did not take the page's canonical, else []."""
     gc, uc = idx.get("googleCanonical"), idx.get("userCanonical")
     if not (gc and uc and not urltools.same_page(gc, uc)):
         return []
@@ -897,12 +923,12 @@ def canonical_findings(where, idx, link, results):
 
 
 def url_findings(url, answer, page, site):
-    """The Google findings of one page of the sitemap, from the answer Google gave for it (the inspection
-    result: indexStatusResult, richResultsResult, inspectionResultLink), the page row and site_facts():
-    - the coverage state, as google-not-indexed or google-indexed-problem, with the evidence in detail;
-    - an indexed page that Google could not fetch, or that robots.txt or noindex now blocks;
-    - an indexed page whose canonical Google did not take (google-canonical-differs);
-    - rich results problems."""
+    """Return the Google findings for one sitemap page.
+
+    They come from the inspection answer (indexStatusResult, richResultsResult, inspectionResultLink), the page
+    row and site_facts(). They cover the coverage state, fetch and noindex problems, a canonical Google did not
+    take, and rich results problems.
+    """
     idx, link = answer.get("indexStatusResult") or {}, answer.get("inspectionResultLink")
     where, state = urltools.bare(url), state_of(idx)
     indexed = idx.get("verdict") == "PASS" or state in INDEXED
@@ -917,9 +943,11 @@ def url_findings(url, answer, page, site):
 
 
 def rich_findings(w, answer, link):
-    """One google-rich-results finding for each (type, message) among the issues of the answer's rich results:
-    an error when Google says ERROR, else a warning, with `{n} items` as the detail when several items have it.
-    A FAIL or PARTIAL verdict with no issue listed is one finding that says so."""
+    """Return one google-rich-results finding for each (type, message) among the answer's rich results issues.
+
+    It is an error when Google says ERROR, else a warning. The detail is `{n} items` when several items have it.
+    A failing verdict with no issue listed gives one finding that says so.
+    """
     rich, found = answer.get("richResultsResult") or {}, {}
     for kind in rich.get("detectedItems") or []:
         for item in kind.get("items") or []:
@@ -967,8 +995,7 @@ def rich_findings(w, answer, link):
 
 
 def google_url_findings(pages, answers, site):
-    """The Google findings of the pages of a site: url_findings() for each page that has an answer in `answers`
-    ({url: answer}), or else one made from what its row keeps (stored_answer). A page never inspected has none."""
+    """Return url_findings() for each page, using its answer in `answers` or else stored_answer(). Uninspected pages have none."""
     f = []
     for p in pages:
         if answer := answers.get(p["url"]) or stored_answer(p):
@@ -977,10 +1004,15 @@ def google_url_findings(pages, answers, site):
 
 
 def known_url_findings(host, known, kanswers, site):
-    """The findings for the URLs Google knows outside the sitemaps (known: their known_url rows, kanswers:
-    {url: answer}): one finding for each state, URL pattern and action, with `count`, three `examples` and
-    the number of URLs as the detail. Only the rules that make sense for a URL that is no page of the site speak
-    (R10, R11, R15); an indexed URL without a problem has none."""
+    """Return findings for the URLs Google knows outside the sitemaps, one per state, URL pattern and action.
+
+    Args:
+      known: the known_url rows.
+      kanswers: {url: answer} for them.
+
+    Each finding has a `count`, three `examples` and the number of URLs as the detail. Only the rules that work
+    without a page row apply. An indexed URL without a problem gets no finding.
+    """
     patterns = urltools.url_patterns([k["url"] for k in known])
     groups = {}
     for k in known:
@@ -1032,10 +1064,13 @@ def known_url_findings(host, known, kanswers, site):
 
 
 def sitemap_unsubmitted(listed, gsc, findings):
-    """One root finding for each sitemap the site lists that Search Console does not have, when Google does not
-    know some of its pages (a google-not-indexed finding in the state "URL is unknown to Google" or "Discovered -
-    currently not indexed"). listed: {page url: the sitemap that lists it}, gsc: {sitemap: ...} of the sitemaps
-    Search Console has, findings: the findings made for the pages. Its members are those findings' places."""
+    """Return one root finding for each listed sitemap that Search Console lacks and whose pages Google does not know.
+
+    Args:
+      listed: {page url: sitemap that lists it}.
+      gsc: {sitemap: ...} for the sitemaps Search Console has.
+      findings: the findings made for the pages. Those in the state UNKNOWN or DISCOVERED become the members.
+    """
     places = {}
     for url, sitemap in listed.items():
         places.setdefault(sitemap, []).append(urltools.bare(url))
@@ -1067,7 +1102,7 @@ def sitemap_unsubmitted(listed, gsc, findings):
 
 
 def query_values(urls, name):
-    """The values the URLs give the query parameter `name`, each once, numbers in order."""
+    """Return the distinct values the URLs give the query parameter `name`, numbers first in numeric order."""
     return sorted(
         {
             v
@@ -1082,10 +1117,12 @@ def query_values(urls, name):
 
 
 def query_carriers(pages, answers, known, kanswers):
-    """({parameter: {URL: its answer or None}}, {parameter: set of places}): the URLs that carry each query
-    parameter. A URL carries it when Google knows it so (a known URL, or the canonical Google chose for a page,
-    which differs from the page's own only by that parameter), or when every page that links to a page of the site
-    carries it. The places are those of the pages with such a canonical or links."""
+    """Return ({parameter: {URL: its answer or None}}, {parameter: set of places}) for the URLs carrying each query parameter.
+
+    A URL carries a parameter when it is a known URL with it, when it is the canonical Google chose for a page
+    and differs from the page's own only by it, or when it is a referrer of a page whose referrers all have it.
+    The places are those pages.
+    """
     carriers, members = {}, {}
 
     def carry(url, name, answer=None):
@@ -1116,8 +1153,7 @@ def query_carriers(pages, answers, known, kanswers):
 
 
 def canonical_drops(name, carried):
-    """(the answers of the carriers that name a canonical of their own, how many of them have one that drops the
-    parameter and Google kept the parameter anyway)."""
+    """Return (carriers with a canonical of their own, those whose canonical drops the parameter that Google kept)."""
     named = [
         idx
         for a in carried.values()
@@ -1135,9 +1171,11 @@ def canonical_drops(name, carried):
 
 
 def query_root(host, name, carried, members, bases):
-    """The google-query-duplicates finding of one parameter, or None when it is no root cause: from QUERY_MIN
-    URLs on that carry it, and one of them has a version without it among `bases` (the normalised pages and known
-    URLs) or a canonical drops it and Google keeps it anyway."""
+    """Return the google-query-duplicates finding for one parameter, or None when it is no root cause.
+
+    It needs QUERY_MIN carrying URLs. One must also have a version without the parameter in `bases` (the normalised
+    pages and known URLs), or a canonical must drop the parameter while Google keeps it.
+    """
     named, drops = canonical_drops(name, carried)
     if len(carried) < QUERY_MIN or not (
         drops
@@ -1166,10 +1204,13 @@ def query_root(host, name, carried, members, bases):
 
 
 def query_duplicates(host, pages, answers, known, kanswers, findings):
-    """One root finding for each query parameter that gives the same page many URLs (see query_carriers and
-    query_root). pages: the page rows, answers: {url: answer} for them, known and kanswers: the same for the URLs
-    outside the sitemaps, findings: the findings made so far. The members are the places of the pages with such a
-    canonical or links, and of the groups of known URLs with the parameter."""
+    """Return one root finding for each query parameter that gives the same page many URLs.
+
+    Args:
+      pages: the page rows, with answers as {url: answer}.
+      known: the rows of URLs outside the sitemaps, with kanswers as their answers.
+      findings: the findings made so far. The members are the places of the pages and known URL groups with the parameter.
+    """
     carriers, members = query_carriers(pages, answers, known, kanswers)
 
     bases = {urltools.norm(p["url"]) for p in pages} | {

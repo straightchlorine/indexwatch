@@ -45,7 +45,7 @@ def query_names(url):
 
 
 def without_query(url, names=None):
-    """The URL without its query, or without the parameters called `names` (the rest of the query stays as written)."""
+    """The URL without its query, or without the parameters called `names`. The rest of the query stays as written."""
     x = urllib.parse.urlsplit(url)
     if names is None:
         return urllib.parse.urlunsplit(x._replace(query=""))
@@ -60,11 +60,13 @@ def without_query(url, names=None):
 
 
 def url_patterns(urls):
-    """{url: pattern} for URLs or places (host/path) of one site: the path and query as a template, so that
-    `/en/02-eda/` and `/en/03-regression/` are both `/en/{slug}/`. A path segment of digits is `{n}`; the query
-    is its parameter names with `{n}` or `{v}` for the values. From the last segment to the first, a segment that
-    takes several values among URLs that are alike everywhere else is `{slug}`; one that takes a single value stays
-    as written, so `/blog/a` next to `/work/b` is not one pattern."""
+    """{url: pattern} for URLs or places (host/path) of one site, with the path and query as a template.
+
+    A path segment of digits is `{n}`. The query keeps its parameter names, with `{n}` or `{v}` for the values.
+    A segment that takes several values among URLs that are alike everywhere else is `{slug}`, so `/en/02-eda/`
+    and `/en/03-regression/` are both `/en/{slug}/`. A segment with a single value stays as written, so `/blog/a`
+    next to `/work/b` is not one pattern.
+    """
     parts = {}
     for u in urls:
         x = urllib.parse.urlsplit(u if "://" in u else f"//{u}")
@@ -100,7 +102,7 @@ def url_patterns(urls):
 
 
 def same_page(a, b):
-    """True when two URLs name the same page: scheme and host in any case, default port and trailing slash do not matter."""
+    """True when two URLs name the same page. The case of scheme and host, a default port and a trailing slash do not matter."""
 
     def key(u):
         x = urllib.parse.urlsplit(u)
@@ -117,7 +119,7 @@ def same_page(a, b):
 
 
 def same_site(site, url):
-    """url is on site: same scheme and host (parsed, not a string prefix), and below the site's path."""
+    """True when `url` is on `site`: same scheme and host, and a path below the site's path. A string prefix would match `/blog` against `/blogger`."""
     a, b = urllib.parse.urlsplit(site), urllib.parse.urlsplit(url)
     return (a.scheme.lower(), a.netloc.lower()) == (
         b.scheme.lower(),
@@ -126,6 +128,6 @@ def same_site(site, url):
 
 
 def page_base(base, urls):
-    """base with the scheme of the pages (the first one decides): the root the pages are served from."""
+    """The root of `base` with the scheme of the first page, or of `base` when there are no pages."""
     scheme = urllib.parse.urlsplit(urls[0] if urls else base).scheme
     return f"{scheme}://{urllib.parse.urlsplit(base).netloc}/"

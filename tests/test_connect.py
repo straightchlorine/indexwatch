@@ -867,9 +867,9 @@ def test_perf_needs_a_site_when_the_account_has_several(monkeypatch, capsys):
     assert code == 2 and "not in Search Console" in err
 
 
-# ---------------------------------------------------------------- the reviewed defects
+# ---------------------------------------------------------------- connect: stored files and output on failure
 def test_a_key_that_cannot_be_loaded_is_not_stored(monkeypatch, capsys, tmp_path):
-    """Item 2: the working credentials file stays as it was."""
+    """The working credentials file stays as it was."""
     fake_google(monkeypatch, Svc([]))
 
     def bad(info, scopes):
@@ -913,7 +913,7 @@ def test_a_library_error_that_quotes_the_private_key_is_redacted(
 
 
 def test_a_stale_bing_variable_is_named_by_connect_and_doctor(monkeypatch, capsys):
-    """Item 6: the variable wins over the env file, so both commands say so."""
+    """The variable wins over the env file, so both commands say so."""
     monkeypatch.setenv("BING_API_KEY", "stale")
 
     def bing(method, body=None, tries=4, base=2.0, key=None, **params):
@@ -944,7 +944,7 @@ def test_a_stale_bing_variable_is_named_by_connect_and_doctor(monkeypatch, capsy
 
 
 def test_oauth_url_goes_to_stderr_with_json(monkeypatch, capsys, tmp_path):
-    """Item 7: stdout holds the one JSON document."""
+    """Stdout holds the one JSON document."""
     rec = fake_google(
         monkeypatch, Svc(entries(("sc-domain:a.dev", "siteOwner"))), FlowCreds([READ])
     )
@@ -963,7 +963,7 @@ def test_oauth_url_goes_to_stderr_with_json(monkeypatch, capsys, tmp_path):
 def test_an_unreadable_credentials_variable_is_a_setup_error(
     monkeypatch, capsys, tmp_path
 ):
-    """Item 8: no silent fall back to another identity; the stored file is not touched."""
+    """No silent fall back to another identity; the stored file is not touched."""
     rec = fake_google(monkeypatch, Svc([]))
     conf_dir().mkdir(parents=True)
     stored = conf_dir() / "credentials.json"

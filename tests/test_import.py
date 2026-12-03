@@ -1660,7 +1660,7 @@ def test_issues_text_has_the_report_section_after_the_findings(
     cells = next(x for x in lines[head:] if "Blocked by robots.txt" in x).split("|")
     assert [c.strip() for c in cells[1:-1]][:6] == [
         "Blocked by robots.txt",
-        "INFO",  # the severity column, new
+        "INFO",  # the severity column
         "Website",
         "Not Started",
         "4",
