@@ -289,7 +289,9 @@ def bing_source():
 
 
 def google_connected():
-    """True when Google credentials are available (see google_source) and the Google libraries import."""
+    """True when Google credentials are available (see google_source) and the Google libraries import.
+    An unreadable GOOGLE_APPLICATION_CREDENTIALS counts as connected too, so that the command stops with a clear
+    error about it instead of silently using another identity."""
     try:
         if google_source() is None and not google_env_problem():
             return False

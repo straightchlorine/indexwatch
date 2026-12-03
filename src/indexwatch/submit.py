@@ -46,12 +46,12 @@ def plan_bing_submit(a, urls, reserve):
         "sitemaps": [],
         "urls": [],
     }
+    stop = bing_api.LookupStop()
     with output.err.status("planning"):
         for site in sites:
             d["sitemaps"] += plan_sitemaps(a, name, site)
             if urls:
-                look = not any(u["throttled"] for u in d["urls"])
-                d["urls"].append(plan_urls(a, name, site, reserve, look))
+                d["urls"].append(plan_urls(a, name, site, reserve, stop))
 
     d["throttled"] = any(u["throttled"] for u in d["urls"])
     return d
@@ -102,9 +102,9 @@ def sitemap_reason(a, feed):
     return f"last crawled {n} days ago" if n > a.stale_days else None
 
 
-def plan_urls(a, name, site, reserve, look=True):
+def plan_urls(a, name, site, reserve, stop):
     """The URL submission for a site: the sitemap URLs Bing should look at again, as many as the quota leaves room for.
-    look=False once Bing has throttled a lookup: the site's URLs are then counted as not checked."""
+    `stop` is the run's LookupStop: once it has stopped, the site's URLs are counted as not checked."""
     q = bing_api.bing_quota(site)
     if q is None:
         return {
@@ -118,7 +118,7 @@ def plan_urls(a, name, site, reserve, look=True):
         }
 
     quota = q["DailyQuota"]
-    cands, unchecked, looked_up = url_candidates(a, site, look)
+    cands, unchecked, looked_up = url_candidates(a, site, stop)
     if unchecked:
         output.FAILS.append(
             f"Bing GetUrlInfo: {len(unchecked)} URLs of {urltools.bare(site)} not checked ({unchecked[0]})"
@@ -147,15 +147,15 @@ def plan_urls(a, name, site, reserve, look=True):
     }
 
 
-def url_candidates(a, site, look=True):
+def url_candidates(a, site, stop):
     """([{url, reason}] of the sitemap URLs to submit, why each URL that Bing could not be asked about was not
-    checked, how many URLs Bing answered about). The first throttle answer ends the lookups: every URL after it,
-    here and in the sites after this one (look=False), is not checked."""
+    checked, how many URLs Bing answered about). Once `stop` (the run's LookupStop) has stopped, every URL after
+    it, here and in the sites after this one, is not checked."""
     urls = [u for sm in web.sitemaps_of(site) for u in web.sitemap_urls(sm)]
     cands, unchecked, host = [], [], urltools.bare(site)
     for n, (loc, lm) in enumerate(urls, 1):
-        if not look or "throttled" in unchecked:
-            unchecked.append("throttled")
+        if stop.why:
+            unchecked.append(stop.why)
             continue
 
         if n % 10 == 1:
@@ -164,6 +164,7 @@ def url_candidates(a, site, look=True):
             )
 
         cols, why = bing_api.bing_lookup_values(*bing_api.url_info(site, loc))
+        stop.record(why)
         if cols is None:
             unchecked.append(why)
         elif reason := url_reason(cols, lm, a.stale_days):
@@ -204,11 +205,7 @@ def show_bing_submit(d):
             continue
 
         left = u["unchecked"]
-        note = (
-            "Bing throttled the lookups"
-            if u["throttled"]
-            else f"the lookups failed ({u['unchecked_why']})"
-        )
+        note = bing_api.stop_note("throttled" if u["throttled"] else u["unchecked_why"])
         if left and not u["looked_up"]:
             output.out.print(
                 f"\n{output.short(u['site'])}: [bad]not checked: {escape(note)} ({left} URLs left)[/]"

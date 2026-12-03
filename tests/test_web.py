@@ -940,6 +940,41 @@ def test_the_pairs_of_a_prefixed_xhtml_namespace_and_of_a_dropped_loc():
     assert alternates == {"https://a.dev/x": [("de", "https://a.dev/de/x")]}
 
 
+def test_a_blank_hreflang_in_a_sitemap_is_no_pair():
+    xml = (
+        "<urlset xmlns='http://www.sitemaps.org/schemas/sitemap/0.9' xmlns:xhtml='http://www.w3.org/1999/xhtml'>"
+        "<url><loc>https://a.dev/x</loc>"
+        "<xhtml:link rel='alternate' hreflang=' ' href='https://a.dev/de/x'/>"
+        "<xhtml:link rel='alternate' hreflang='' href='https://a.dev/fr/x'/>"
+        "<xhtml:link rel='alternate' hreflang='it' href='https://a.dev/it/x'/></url>"
+        "<url><loc>https://a.dev/y</loc>"
+        "<xhtml:link rel='alternate' hreflang=' ' href='https://a.dev/de/y'/></url></urlset>"
+    )
+
+    alternates = {}
+    assert web.parse_sitemap(xml, alternates=alternates) == [
+        ("https://a.dev/x", ""),
+        ("https://a.dev/y", ""),
+    ]
+    assert alternates == {"https://a.dev/x": [("it", "https://a.dev/it/x")]}
+
+
+@pytest.mark.parametrize(
+    "rel, lang, href, link",
+    [
+        ("alternate", " de ", "https://a.dev/de/", ("de", "https://a.dev/de/")),
+        ("Nofollow ALTERNATE", "de", "https://a.dev/de/", ("de", "https://a.dev/de/")),
+        ("alternate", " ", "https://a.dev/de/", None),
+        ("alternate", None, "https://a.dev/de/", None),
+        ("alternate", "de", "mailto:x@a.dev", None),
+        ("stylesheet", "de", "https://a.dev/de/", None),
+        (None, "de", "https://a.dev/de/", None),
+    ],
+)
+def test_alternate_link_needs_rel_alternate_a_language_and_a_url(rel, lang, href, link):
+    assert web.alternate_link(rel, lang, href) == link
+
+
 def test_site_sitemaps_collects_the_pairs_through_an_index(cfg, monkeypatch):
     cfg("")
     fake_net(

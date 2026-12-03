@@ -216,6 +216,15 @@ def sitemap_loc_ok(loc):
     )
 
 
+def alternate_link(rel, lang, href):
+    """(language code, URL) of a rel="alternate" link that names a language, for an absolute `href`. Else None."""
+    link = (output.printable(lang or "").strip(), output.printable(href))
+    if "alternate" in (rel or "").lower().split() and link[0] and urltools.is_url(href):
+        return link
+
+    return None
+
+
 def parse_sitemap(xml, tag="url", skipped=None, alternates=None):
     """Return [(loc, lastmod)] for the <url> elements of sitemap XML, or the <sitemap> elements with tag="sitemap".
     A loc that fails sitemap_loc_ok is left out and appended to `skipped`.
@@ -244,17 +253,11 @@ def parse_sitemap(xml, tag="url", skipped=None, alternates=None):
         for c in el:  # the first child of each name wins
             name = str(c.tag).rsplit("}", 1)[-1]
             child.setdefault(name, (c.text or "").strip())
-            if (
-                name == "link"
-                and "alternate" in (c.get("rel") or "").lower().split()
-                and c.get("hreflang")
-                and urltools.is_url((c.get("href") or "").strip())
-            ):
-                link = (
-                    output.printable(c.get("hreflang")).strip(),
-                    output.printable(c.get("href").strip()),
+            if name == "link":
+                link = alternate_link(
+                    c.get("rel"), c.get("hreflang"), (c.get("href") or "").strip()
                 )
-                if link not in links:
+                if link and link not in links:
                     links.append(link)
 
         loc = child.get("loc", "")

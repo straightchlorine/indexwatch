@@ -38,6 +38,11 @@ def test_stderr_console_does_not_wrap():
     assert output.err.soft_wrap is True
 
 
+# The codes that hold a digit, each a tag name rather than a number. Codes are stored and matched across runs, so
+# renaming one would cut the history of whoever has it.
+NUMBERED = {"h1-count"}
+
+
 def test_every_finding_has_a_code():
     used = {
         code
@@ -45,7 +50,12 @@ def test_every_finding_has_a_code():
         for code in re.findall(r'fnd\(\s*"([a-z-]+)"', path.read_text(encoding="utf-8"))
     }
     assert used and used <= set(output.CODES)
-    assert all(re.fullmatch(r"[a-z][a-z0-9]*(-[a-z0-9]+)*", c) for c in output.CODES)
+    assert all(
+        re.fullmatch(r"[a-z]+(-[a-z]+)*", c) for c in set(output.CODES) - NUMBERED
+    ), "a code is a kebab-case slug without numbers"
+    assert NUMBERED <= set(output.CODES), (
+        "drop a name from NUMBERED once its code is gone"
+    )
 
 
 def codes_named_in(tree):
@@ -122,7 +132,8 @@ def codes_named_in(tree):
 
 
 def test_every_code_the_source_names_is_registered():
-    """Also the codes that are built in a variable: a renamed one must fail here, not only when a test runs it."""
+    """Also the codes that are built in a variable: a renamed one must fail here, not only when a test runs it.
+    Because every code is a registered literal, no code can carry site data."""
     used, unread = set(), []
     for path in Path(output.__file__).parent.glob("*.py"):
         found, bad = codes_named_in(ast.parse(path.read_text(encoding="utf-8")))

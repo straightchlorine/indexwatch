@@ -180,6 +180,9 @@ def failing_urlopen(monkeypatch, kind):
 
 
 # ---------------------------------------------------------------- submit
+THROTTLE = '{"ErrorCode":4,"Message":"ERROR!!! ThrottleUser"}'  # Bing's throttle answer
+
+
 class FakeBing:
     def __init__(self, quota=(200, {"DailyQuota": 10, "MonthlyQuota": 100})):
         self.calls, self.quota = [], quota
@@ -462,6 +465,7 @@ class World:
         self.table = {}
         self.bing_calls, self.inspected, self.bodies = [], [], []
         self.lookup_fail = {}  # url -> HTTP status Bing answers with
+        self.lookup_body = f"boom {KEY}"  # the body of that answer
         self.on_lookup = None  # called with the url before a lookup answers
         self.answers = {}  # url -> Google inspection answer or exception
         self.g_traffic = {"https://a.dev/a": (2, 10)}
@@ -524,7 +528,7 @@ class World:
 
             if q["url"] in self.lookup_fail:
                 raise http_error(
-                    url, self.lookup_fail[q["url"]], body=f"boom {KEY}".encode()
+                    url, self.lookup_fail[q["url"]], body=self.lookup_body.encode()
                 )
 
             d = {

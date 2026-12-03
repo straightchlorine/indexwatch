@@ -248,6 +248,89 @@ def test_list_sync_apply(cfg, monkeypatch, tmp_path, capsys):
     assert not list(tmp_path.glob("*.tmp"))
 
 
+def list_sync_text(monkeypatch, capsys, f, sitemap, failed=(), apply=False):
+    monkeypatch.setattr(submit, "sitemap_scan", lambda: (sitemap, list(failed)))
+    a = argparse.Namespace(list=str(f), apply=apply, json=False, cmd="list", sub="sync")
+    code = submit.cmd_list_sync(a)
+    return code, capsys.readouterr().out
+
+
+def test_list_sync_text_dry_run_lists_every_change_and_the_failed_sitemap(
+    cfg, monkeypatch, tmp_path, capsys
+):
+    cfg("")
+    f = tmp_path / "list.txt"
+    f.write_text(
+        "https://a.dev/1\nhttps://b.dev/#x\nhttps://a.dev/keep\nhttps://a.dev/1\n"
+    )
+
+    code, out = list_sync_text(
+        monkeypatch,
+        capsys,
+        f,
+        ["https://a.dev/1", "https://a.dev/2"],
+        failed=["https://c.dev/s.xml"],
+    )
+
+    assert code == 3
+    assert out == (
+        f"DRY RUN nothing is written; add --apply - {f}\n"
+        "\n"
+        "ADD    https://a.dev/2\n"
+        "REMOVE https://b.dev/#x  (fragment)\n"
+        "REMOVE https://a.dev/1  (duplicate)\n"
+        "STALE  https://a.dev/keep  (not in any sitemap; kept)\n"
+        "\n"
+        "1 to add, 2 to remove, 1 stale (never removed)\n"
+        "could not fetch sitemap https://c.dev/s.xml: the add list may be incomplete\n"
+    )
+
+
+def test_list_sync_text_apply_says_where_the_old_list_went(
+    cfg, monkeypatch, tmp_path, capsys
+):
+    cfg("")
+    f = tmp_path / "list.txt"
+    f.write_text("https://a.dev/1\n")
+
+    code, out = list_sync_text(
+        monkeypatch, capsys, f, ["https://a.dev/1", "https://a.dev/2"], apply=True
+    )
+
+    assert code == 0
+    assert out == (
+        f"APPLY - {f}\n"
+        "\n"
+        "ADD    https://a.dev/2\n"
+        "\n"
+        "1 to add, 0 to remove, 0 stale (never removed)\n"
+        f"written, previous content in {f}.bak\n"
+    )
+
+
+def test_list_sync_text_apply_with_a_failed_sitemap_says_nothing_was_written(
+    cfg, monkeypatch, tmp_path, capsys
+):
+    cfg("")
+    f = tmp_path / "list.txt"
+    f.write_text("https://a.dev/1\n")
+
+    code, out = list_sync_text(
+        monkeypatch,
+        capsys,
+        f,
+        ["https://a.dev/2"],
+        failed=["https://c.dev/s.xml"],
+        apply=True,
+    )
+
+    assert code == 3
+    assert out.endswith(
+        "could not fetch sitemap https://c.dev/s.xml: the add list may be incomplete, nothing written\n"
+    )
+    assert "written, previous" not in out
+
+
 def test_list_sync_failed_sitemap_exits_3_and_writes_nothing(cfg, monkeypatch, tmp_path):
     cfg("")
     f = tmp_path / "list.txt"

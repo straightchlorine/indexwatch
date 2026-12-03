@@ -141,6 +141,133 @@ def test_robots_fallback_reads_crlf_files_and_trailing_comments(robots):
     assert f["code"] == "robots-disallows-api"
 
 
+@pytest.mark.parametrize(
+    "robots, path, is_blocked",
+    [
+        ("Disallow: /api\nAllow: /api/", "/api/stats", False),  # the longer Allow wins
+        ("Disallow: /api\nAllow: /api/public", "/api/public/x", False),
+        ("Disallow: /api\nAllow: /api/public", "/api/private", True),
+        ("Disallow: /api\nAllow: /api", "/api/x", False),  # a tie goes to Allow
+        ("Disallow: /*.json", "/api/x.json", True),
+        ("Disallow: /*.json", "/api/x.jsonp", True),
+        ("Disallow: /*/data", "/v1/data", True),
+        ("Disallow: /*/data", "/v1/other", False),
+        ("Disallow: /api$", "/api", True),
+        ("Disallow: /api$", "/api/x", False),
+        ("Disallow: /api/*/stats", "/api/v1/stats?x=1", True),
+        ("Disallow:", "/api", False),  # an empty Disallow allows everything
+    ],
+)
+def test_robots_blocks_api_as_google_reads_robots_txt(robots, path, is_blocked):
+    found = audit.rule_robots(
+        "h.dev", f"https://h.dev{path}", f"User-agent: *\n{robots}\n"
+    )
+    assert [x["code"] for x in found] == (["robots-blocks-api"] if is_blocked else [])
+
+
+def test_robots_merges_the_groups_of_one_crawler():
+    robots = (
+        "User-agent: Googlebot\nAllow: /x\n\nUser-agent: Googlebot\nDisallow: /api\n"
+    )
+    found = audit.rule_robots("h.dev", "https://h.dev/api", robots)
+    assert [x["code"] for x in found] == ["robots-blocks-api"]
+
+
+def test_robots_groups_split_on_the_first_rule_after_user_agents():
+    robots = (
+        "# a comment\r\nUser-agent: A\r\nUSER-AGENT: b # both\r\nDisallow: /x\r\n"
+        "Sitemap: https://h.dev/s.xml\r\nAllow: /x/y\r\n\r\n"
+        "User-agent: c\r\nDisallow:\r\nDisallow: /z$\r\n"
+    )
+    assert audit.robots_groups("Disallow: /orphan\n" + robots) == {
+        "a": [(False, "/x"), (True, "/x/y")],
+        "b": [(False, "/x"), (True, "/x/y")],
+        "c": [(False, "/z$")],
+    }
+
+
+def test_robots_allows_uses_the_crawlers_own_group_else_star():
+    groups = audit.robots_groups(
+        "User-agent: *\nDisallow: /\nUser-agent: Googlebot\nAllow: /\n"
+    )
+    assert audit.robots_allows(groups, "Googlebot", "/a")
+    assert not audit.robots_allows(groups, "bingbot", "/a")
+    assert not audit.robots_allows(groups, "*", "/a")
+    assert audit.robots_allows({}, "Googlebot", "/a")  # no rules, no block
+
+
+def finding_of(result, code):
+    """[(severity, where, finding, action)] of the findings of an audit_page result with this code."""
+    return [
+        (x["severity"], x["where"], x["finding"], x["action"])
+        for x in result[1]
+        if x["code"] == code
+    ]
+
+
+def test_images_without_alt_are_counted_and_an_empty_alt_is_fine(monkeypatch):
+    body = '<h1>Hi</h1><img src=a><img src=b alt=""><img src=c alt="C"><img src=d>'
+
+    result = audit_html(monkeypatch, html(body=body))
+
+    assert result[2].imgs_no_alt == 2
+    assert finding_of(result, "img-alt-missing") == [
+        (
+            "warning",
+            "example.com/a",
+            "2 images without alt",
+            'describe them or use alt=""',
+        )
+    ]
+
+    ok = audit_html(monkeypatch, html(body='<h1>Hi</h1><img src=a alt="">'))
+    assert finding_of(ok, "img-alt-missing") == []
+
+
+def test_json_ld_blocks_are_captured_and_valid_ones_make_no_finding(monkeypatch):
+    head = (
+        '<script type="application/ld+json">{"@type": "Article"}</script>'
+        '<script type="text/javascript">var x = {;</script>'
+        '<script type="application/ld+json">[{"@type": "Person"}]</script>'
+    )
+
+    result = audit_html(monkeypatch, html(head))
+
+    assert result[2].ld == ['{"@type": "Article"}', '[{"@type": "Person"}]']
+    assert finding_of(result, "jsonld-invalid") == []
+
+
+def test_each_json_ld_block_that_does_not_parse_is_a_finding(monkeypatch):
+    head = (
+        '<script type="application/ld+json">{"@type": "Article"}</script>'
+        '<script type="application/ld+json">{"@type": </script>'
+        '<script type="application/ld+json"></script>'
+    )
+
+    result = audit_html(monkeypatch, html(head))
+
+    assert (
+        finding_of(result, "jsonld-invalid")
+        == [
+            (
+                "error",
+                "example.com/a",
+                "JSON-LD does not parse",
+                "fix the structured data",
+            )
+        ]
+        * 2
+    )
+
+
+def test_an_svg_title_after_the_page_title_does_not_replace_it(monkeypatch):
+    body = "<h1>Hi</h1><svg><title>An icon</title></svg>"
+
+    facts, _, _ = audit_html(monkeypatch, html("<title>Real</title>", body))
+
+    assert facts["title"] == "Real"
+
+
 def test_words_shell_and_server_rendered():
     portal, hub = facts("shell.html"), facts("page.html")
     assert 5 <= portal.words < 50
@@ -276,6 +403,16 @@ def test_api_header():
         ("info", "API returned HTTP 503: header not checked")
     ]
     assert audit.rule_api_header(API, 0, {}) == []
+
+
+def test_icon_links_follow_base_href_like_hreflang_links():
+    p = audit.PageFacts("https://a.dev/blog/post")
+    p.feed(
+        '<base href="https://cdn.a.dev/assets/"><link rel="icon" href="fav.png">'
+        '<link rel="alternate" hreflang="de" href="de/">'
+    )
+    assert p.icons == ["https://cdn.a.dev/assets/fav.png"]
+    assert p.hreflang == [("de", "https://cdn.a.dev/assets/de/")]
 
 
 def test_page_facts_collects_icon_links():
@@ -860,6 +997,21 @@ def test_header_alternates_reads_rel_alternate_links_with_an_hreflang():
     ]
     assert audit.header_alternates(url, None) == []
     assert audit.header_alternates(url, "garbage") == []
+
+
+def test_a_blank_hreflang_is_no_alternate_in_the_html_or_the_link_header():
+    p = audit.PageFacts("https://a.dev/en/x/")
+    p.feed(
+        '<link rel="alternate" hreflang=" " href="/de/x/">'
+        '<link rel="alternate" hreflang="\t" href="/fr/x/">'
+        '<link rel="alternate" hreflang=" de " href="/de/x/">'
+    )
+    assert p.hreflang == [("de", "https://a.dev/de/x/")]
+
+    value = (
+        '</de/x/>; rel="alternate"; hreflang=" ", </fr/x/>; rel="alternate"; hreflang=""'
+    )
+    assert audit.header_alternates("https://a.dev/en/x/", value) == []
 
 
 def test_a_link_with_an_hreflang_that_is_not_rel_alternate_is_no_alternate():

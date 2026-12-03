@@ -7,7 +7,6 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-import urllib.robotparser
 from typing import NoReturn
 
 from rich_argparse import RawDescriptionRichHelpFormatter

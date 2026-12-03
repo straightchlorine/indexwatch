@@ -244,6 +244,33 @@ def skip_reason(code, body):
     )
 
 
+LOOKUP_FAILURES = 5
+
+
+class LookupStop:
+    """The one stop rule of the Bing URL lookups of a run (`bing submit --urls`, `sync`, `bing status --urls`).
+    A throttle answer stops them at once, any other failure after LOOKUP_FAILURES in a row. `why` is the reason
+    of the stop, None while they go on; the URLs left count as not checked."""
+
+    def __init__(self):
+        self.streak, self.why = 0, None
+
+    def record(self, why):
+        """Count one lookup: `why` is why it failed (see skip_reason), None when Bing answered."""
+        self.streak = self.streak + 1 if why else 0
+        if why == "throttled" or self.streak >= LOOKUP_FAILURES:
+            self.why = why
+
+
+def stop_note(why):
+    """The sentence that says why the lookups stopped, for the `why` of a LookupStop."""
+    return (
+        "Bing throttled the lookups"
+        if why == "throttled"
+        else f"the lookups failed ({why})"
+    )
+
+
 def bing_lookup_values(code, d):
     """({page columns}, None) from a GetUrlInfo answer, or (None, why there is none)."""
     if code != 200:

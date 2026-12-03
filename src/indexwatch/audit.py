@@ -4,7 +4,6 @@ import hashlib
 import json
 import re
 import urllib.parse
-import urllib.robotparser
 from html.parser import HTMLParser
 
 from rich.markup import escape
@@ -50,6 +49,12 @@ class PageFacts(HTMLParser):
         self.icons, self.icon_inline, self.url, self.base = [], False, url, None
         self.hreflang = []
 
+    def resolve(self, href):
+        """`href` made absolute against the page URL and its <base href>."""
+        return urllib.parse.urljoin(
+            urllib.parse.urljoin(self.url, self.base or ""), href
+        )
+
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if tag == "head":
@@ -83,18 +88,17 @@ class PageFacts(HTMLParser):
             and a.get("hreflang")
             and a.get("href")
         ):
-            href = urllib.parse.urljoin(
-                urllib.parse.urljoin(self.url, self.base or ""), a["href"].strip()
+            link = web.alternate_link(
+                a.get("rel"), a["hreflang"], self.resolve(a["href"].strip())
             )
-            link = (output.printable(a["hreflang"]).strip(), output.printable(href))
-            if urltools.is_url(href) and link not in self.hreflang:
+            if link and link not in self.hreflang:
                 self.hreflang.append(link)
         elif (
             tag == "link"
             and "icon" in (a.get("rel") or "").lower().split()
             and a.get("href")
         ):
-            href = urllib.parse.urljoin(self.url, a["href"])
+            href = self.resolve(a["href"])
             if a["href"].strip().lower().startswith("data:"):
                 self.icon_inline = True
             elif urltools.is_url(href) and href not in self.icons:
@@ -235,18 +239,52 @@ def rule_shared_canonical(canons):
     ]
 
 
+def robots_groups(robots):
+    """The rules of robots.txt as {crawler name in lower case: [(allow, pattern)]}, the groups of one crawler merged."""
+    groups, names, ruled = {}, [], False
+    for line in robots.splitlines():
+        field, _, value = line.partition("#")[0].partition(":")
+        field, value = field.strip().lower(), value.strip()
+
+        if field == "user-agent":
+            if ruled:
+                names, ruled = [], False
+
+            names.append(value.lower())
+            groups.setdefault(value.lower(), [])
+        elif field in ("allow", "disallow") and names:
+            ruled = True
+            if value:
+                for name in names:
+                    groups[name].append((field == "allow", value))
+
+    return groups
+
+
+def robots_allows(groups, agent, path):
+    """True when `agent` may fetch `path`. As Google reads robots.txt (RFC 9309): the group of the crawler, else
+    of *; the longest matching rule wins, Allow wins a tie, and * and $ are wildcards."""
+    name = agent.lower()
+    rules = groups[name] if name in groups else groups.get("*", [])
+    best = (-1, True)
+    for allow, pattern in rules:
+        regex = re.escape(pattern.rstrip("$")).replace(r"\*", ".*")
+        if re.match(regex + ("$" if pattern.endswith("$") else ""), path):
+            best = max(best, (len(pattern), allow))
+
+    return best[1]
+
+
 def rule_robots(host, api, robots):
     """Findings from robots.txt, which is the text of the API's origin when an api is configured, else of the host."""
-    # urllib.robotparser takes the first matching rule, while Google takes the longest match.
-    # It also ignores the * and $ wildcards, so its verdict can differ from Googlebot's.
-    rp = urllib.robotparser.RobotFileParser()
-    rp.parse(robots.splitlines())
+    groups = robots_groups(robots)
 
     def blocked(path):
-        return not all(rp.can_fetch(agent, path) for agent in CRAWLERS)
+        return not all(robots_allows(groups, agent, path) for agent in CRAWLERS)
 
     if api:
-        if blocked(api):
+        x = urllib.parse.urlsplit(api)
+        if blocked((x.path or "/") + (f"?{x.query}" if x.query else "")):
             return [
                 output.fnd(
                     "robots-blocks-api",
@@ -576,18 +614,12 @@ def header_alternates(url, value):
     found = []
     for target, params in LINK_VALUE.findall(value or ""):
         attrs = {k.lower(): a or b for k, a, b in LINK_PARAM.findall(params)}
-        href = urllib.parse.urljoin(url, target.strip())
-
-        link = (
-            output.printable(attrs.get("hreflang", "")).strip(),
-            output.printable(href),
+        link = web.alternate_link(
+            attrs.get("rel"),
+            attrs.get("hreflang"),
+            urllib.parse.urljoin(url, target.strip()),
         )
-        if (
-            "alternate" in attrs.get("rel", "").lower().split()
-            and link[0]
-            and urltools.is_url(href)
-            and link not in found
-        ):
+        if link and link not in found:
             found.append(link)
 
     return found

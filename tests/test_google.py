@@ -602,8 +602,9 @@ def test_a_rejected_google_sitemap_submit_exits_1_and_is_logged_redacted(
     assert "RuntimeError: HTTP 400" in log and KEY not in log
 
 
-def test_submit_finds_the_property_by_the_scheme_of_the_pages(cfg, monkeypatch, capsys):
-    cfg("")
+def google_of_a_only(monkeypatch):
+    """Sites http://a.dev/ and http://b.dev/ whose pages are https://, and a Search Console that has only
+    https://a.dev/ and no sitemap."""
     submit_setup(monkeypatch, FakeBing())
     monkeypatch.setattr(config, "bing_connected", lambda: False)
     monkeypatch.setattr(engines, "all_sites", lambda: ["http://a.dev/", "http://b.dev/"])
@@ -627,6 +628,12 @@ def test_submit_finds_the_property_by_the_scheme_of_the_pages(cfg, monkeypatch, 
     )
 
     monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
+
+
+def test_submit_finds_the_property_by_the_scheme_of_the_pages(cfg, monkeypatch, capsys):
+    cfg("")
+    google_of_a_only(monkeypatch)
+
     code = submit.cmd_submit(sub_args(bing_only=False))
     doc = json.loads(capsys.readouterr().out)
 
@@ -639,6 +646,26 @@ def test_submit_finds_the_property_by_the_scheme_of_the_pages(cfg, monkeypatch, 
         }
     ]
     assert doc["no_property"] == ["b.dev"]
+
+
+def test_submit_text_says_which_hosts_are_not_in_search_console(
+    cfg, monkeypatch, capsys
+):
+    cfg("")
+    google_of_a_only(monkeypatch)
+
+    assert submit.cmd_submit(sub_args(bing_only=False, json=False)) == 0
+
+    out = capsys.readouterr().out
+    assert out[out.index("GOOGLE") :] == (
+        "GOOGLE (writing needs Full permission for the service account in Search Console)\n"
+        "+------------+-----------------------+-------+\n"
+        "|sitemap     | reason                | result|\n"
+        "+------------+-----------------------+-------+\n"
+        "|a.dev/s.xml | not in Search Console | -     |\n"
+        "+------------+-----------------------+-------+\n"
+        "b.dev: not in Search Console, skipped\n"
+    )
 
 
 def test_google_hosts_without_credentials_or_a_property_list_does_not_die(

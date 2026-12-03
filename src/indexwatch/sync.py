@@ -586,7 +586,7 @@ def skipped_work(run):
                 {
                     "host": h,
                     "what": f"{b['left']} Bing lookups",
-                    "why": "lookups kept failing",
+                    "why": bing_api.stop_note(b["stopped"]),
                 }
             )
 
@@ -628,7 +628,11 @@ def show_sync(d):
         if b and b["known"]:
             bits.append(
                 f"Bing looked up {b['looked_up']}"
-                + (f", {b['left']} left" if b["left"] else "")
+                + (
+                    f", {b['left']} not checked ({bing_api.stop_note(b['stopped'])})"
+                    if b["left"]
+                    else ""
+                )
                 + (f", [bad]{b['failed']} failed[/]" if b["failed"] else "")
             )
 

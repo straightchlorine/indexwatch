@@ -20,6 +20,7 @@ from helpers import (
     KEY,
     PAGE_COLS,
     REAL_GSC,
+    THROTTLE,
     V1_SCHEMA,
     FakeResp,
     GErr,
@@ -1283,6 +1284,131 @@ def test_sync_text_output_and_progress_on_stderr(
         in text
     )
     assert "failed:" in err
+
+
+def failing_lookups(cfg, monkeypatch, tmp_path, status, body, paths):
+    """A World where every Bing URL lookup answers `status` with `body`."""
+    conf(cfg, tmp_path)
+    w = World(monkeypatch, paths=paths)
+    w.lookup_body = body
+    w.lookup_fail = {f"https://a.dev{p}": status for p in paths}
+    return w
+
+
+def test_a_throttle_answer_ends_the_bing_lookups_and_the_rest_are_not_checked(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    w = failing_lookups(
+        cfg, monkeypatch, tmp_path, 400, THROTTLE, ["/", "/a", "/b", "/c"]
+    )
+
+    code, out, _ = run_cli(monkeypatch, capsys, "sync")
+
+    assert code == 3 and set(w.lookups()) == {"https://a.dev/"}
+    assert (
+        "a.dev: 4 pages, audited 4, Google inspected 4, Bing looked up 0, "
+        "3 not checked (Bing throttled the lookups), 1 failed"
+    ) in " ".join(out.split())
+
+
+def test_the_throttled_lookups_are_in_the_json_of_the_sync(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    failing_lookups(cfg, monkeypatch, tmp_path, 400, THROTTLE, ["/", "/a", "/b", "/c"])
+
+    code, doc, _ = sync_json(monkeypatch, capsys)
+
+    b = doc["sites"][0]["bing"]
+    assert code == 3
+    assert (b["looked_up"], b["failed"], b["left"], b["stopped"]) == (
+        0,
+        1,
+        3,
+        "throttled",
+    )
+    assert doc["skipped"] == [
+        {"host": "a.dev", "what": "3 Bing lookups", "why": "Bing throttled the lookups"}
+    ]
+
+
+def test_five_failed_bing_lookups_in_a_row_end_the_lookups(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    paths = [f"/{n}" for n in range(8)]
+    w = failing_lookups(cfg, monkeypatch, tmp_path, 500, "boom", paths)
+
+    code, doc, _ = sync_json(monkeypatch, capsys)
+
+    b = doc["sites"][0]["bing"]
+    assert code == 3 and len(set(w.lookups())) == 5
+    assert (b["looked_up"], b["failed"], b["left"], b["stopped"]) == (
+        0,
+        5,
+        3,
+        "HTTP 500",
+    )
+    assert doc["skipped"] == [
+        {
+            "host": "a.dev",
+            "what": "3 Bing lookups",
+            "why": "the lookups failed (HTTP 500)",
+        }
+    ]
+
+
+def test_sync_text_counts_the_pages_it_could_not_fetch(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    w = World(monkeypatch)
+    w.table["https://a.dev/a"] = (503, b"x", HTMLH)
+
+    code, out, _ = run_cli(monkeypatch, capsys, "sync")
+
+    assert code == 3
+    assert out.splitlines()[0] == (
+        "a.dev: 3 pages, audited 2, 1 not fetched, Google inspected 3, Bing looked up 3"
+    )
+
+
+def test_sync_text_says_a_host_is_not_in_search_console(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    cfg(f'data_dir = "{tmp_path / "data"}"\n')  # no property in the config
+    w = World(monkeypatch)
+    service = w.service
+
+    def no_sites():
+        svc = service()
+        svc.sites = lambda: types.SimpleNamespace(
+            list=lambda: types.SimpleNamespace(execute=lambda: {"siteEntry": []})
+        )
+        return svc
+
+    monkeypatch.setattr(google_api, "gsc", lambda write=False: no_sites())
+
+    code, out, _ = run_cli(monkeypatch, capsys, "sync")
+
+    assert code == 0
+    assert out.splitlines()[0] == (
+        "a.dev: 3 pages, audited 3, Bing looked up 3, not in Search Console"
+    )
+
+
+def test_sync_text_names_an_engine_that_is_not_connected(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    World(monkeypatch)
+    monkeypatch.setattr(config, "google_connected", lambda: False)
+
+    code, out, _ = run_cli(monkeypatch, capsys, "sync")
+
+    assert code == 0
+    assert out.splitlines()[:2] == [
+        "a.dev: 3 pages, audited 3, Bing looked up 3, google not connected",
+        "Google is not connected: run indexwatch connect google",
+    ]
 
 
 def test_failures_are_recorded_in_the_sites_data(

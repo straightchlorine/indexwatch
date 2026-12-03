@@ -650,7 +650,7 @@ def inspect_known(conn, prop, urls, limit):
 def look_up_bing(run, bing):
     """Look the pages up oldest first, about one every 3 seconds."""
     bing.now = {
-        h: {"looked_up": 0, "failed": 0, "left": 0}
+        h: {"looked_up": 0, "failed": 0, "left": 0, "stopped": None}
         for h in run.reads
         if h in bing.site_of
     }
@@ -664,10 +664,11 @@ def look_up_bing(run, bing):
         and bing_api.bing_site_of(p["url"], bing.sites)
     ]
     rows.sort(key=lambda p: p["b_checked"] or "")
-    streak, reasons = 0, []
+    stop, reasons = bing_api.LookupStop(), []
     for n, p in enumerate(rows, 1):
-        if streak >= 5:  # the API answers nothing useful: stop, a later run continues
+        if stop.why:  # a later run continues
             bing.now[p["host"]]["left"] += 1
+            bing.now[p["host"]]["stopped"] = stop.why
             continue
         if n % 10 == 1:
             output.progress(
@@ -678,13 +679,12 @@ def look_up_bing(run, bing):
             bing_api.bing_site_of(p["url"], bing.sites), p["url"]
         )
         values, why = bing_api.bing_lookup_values(code, d)
+        stop.record(why)
         if values is None:
-            streak += 1
             bing.now[p["host"]]["failed"] += 1
             reasons.append(why)
             continue
 
-        streak = 0
         store.update_page(run.conn, run.snap, p["url"], **values)
         run.conn.commit()
         bing.now[p["host"]]["looked_up"] += 1

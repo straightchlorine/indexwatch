@@ -8,7 +8,15 @@ import urllib.error
 import urllib.request
 
 import pytest
-from helpers import KEY, FakeBing, failing_urlopen, http_error, run_cli, sub_args
+from helpers import (
+    KEY,
+    THROTTLE,
+    FakeBing,
+    failing_urlopen,
+    http_error,
+    run_cli,
+    sub_args,
+)
 
 from indexwatch import (
     bing_api,
@@ -263,9 +271,6 @@ def test_url_batch_is_cut_to_quota_minus_reserve(one_site, monkeypatch):
     assert len(d["urls"][0]["candidates"]) == 8 and d["urls"][0]["room"] == 5
 
 
-THROTTLE = '{"ErrorCode":4,"Message":"ERROR!!! ThrottleUser"}'
-
-
 @pytest.mark.parametrize(
     "body,yes",
     [
@@ -396,6 +401,67 @@ def test_other_failed_lookups_are_said_too_without_stopping(
     )
 
 
+def test_five_failed_lookups_in_a_row_end_the_lookups_for_the_rest_of_the_run(
+    one_site, monkeypatch, capsys
+):
+    two_sites(monkeypatch)
+    asked = []
+
+    def url_info(site, u):
+        asked.append(u)
+        return 403, "no"
+
+    monkeypatch.setattr(bing_api, "url_info", url_info)
+    monkeypatch.setattr(bing_api, "bing", Scripted())
+
+    d = submit.plan_bing_submit(sub_args(), True, 5)
+    submit.show_bing_submit(d)
+
+    assert len(asked) == 5 and asked[-1] == "https://b.dev/p0"
+    assert [(u["looked_up"], u["unchecked"], u["throttled"]) for u in d["urls"]] == [
+        (0, 4, False),
+        (0, 4, False),
+    ]
+    assert d["throttled"] is False
+    out = capsys.readouterr().out
+    assert "a.dev/: not checked: the lookups failed (HTTP 403) (4 URLs left)" in out
+    assert "b.dev/: not checked: the lookups failed (HTTP 403) (4 URLs left)" in out
+    assert any("not checked (HTTP 403)" in x for x in output.FAILS)
+
+
+def test_an_answer_between_failed_lookups_starts_the_count_again(one_site, monkeypatch):
+    monkeypatch.setattr(
+        web, "sitemap_urls", lambda sm: [(f"https://a.dev/p{n}", "") for n in range(12)]
+    )
+    answers = iter(
+        [(403, "no")] * 4 + [(200, info())] + [(403, "no")] * 4 + [(200, info())] * 3
+    )
+    monkeypatch.setattr(bing_api, "url_info", lambda site, u: next(answers))
+    monkeypatch.setattr(bing_api, "bing", Scripted())
+
+    d = submit.plan_bing_submit(sub_args(), True, 5)
+
+    assert (d["urls"][0]["looked_up"], d["urls"][0]["unchecked"]) == (4, 8)
+
+
+def test_the_lookup_stop_rule():
+    stop = bing_api.LookupStop()
+    for why in ["network error"] * 4 + [None] + ["HTTP 500"] * 4:
+        stop.record(why)
+        assert stop.why is None
+
+    stop.record("HTTP 502")
+    assert stop.why == "HTTP 502"
+
+    throttle = bing_api.LookupStop()
+    throttle.record("HTTP 500")
+    throttle.record("throttled")
+    assert throttle.why == "throttled"
+
+    assert bing_api.stop_note("throttled") == "Bing throttled the lookups"
+    assert bing_api.stop_note("HTTP 502") == "the lookups failed (HTTP 502)"
+
+
 def test_progress_goes_to_stderr_every_ten_urls(one_site, monkeypatch, capsys):
     monkeypatch.setattr(
         web, "sitemap_urls", lambda sm: [(f"https://a.dev/p{n}", "") for n in range(25)]
@@ -508,6 +574,117 @@ def test_bing_status_urls_says_when_bing_has_the_host_under_the_other_scheme(
         {"url": "https://other.dev/y", "reason": "host not in Bing Webmaster"},
     ]
     assert "GetUrlInfo" not in asked
+
+
+def status_urls(monkeypatch, tmp_path, urls, answer, json=True):
+    """Run `bing status --urls` over `urls` of one Bing site; `answer(url)` is the (status, body) of GetUrlInfo.
+    Returns (exit code, the URLs Bing was asked about)."""
+    f = tmp_path / "l.txt"
+    f.write_text("".join(f"{u}\n" for u in urls))
+    monkeypatch.setattr(bing_api, "bing_sites", lambda: ["https://a.dev/"])
+    monkeypatch.setattr(
+        bing_api,
+        "bing",
+        lambda m, *a, **k: (
+            200,
+            {"DailyQuota": 1, "MonthlyQuota": 2} if "Quota" in m else [],
+        ),
+    )
+    asked = []
+
+    def url_info(site, u):
+        asked.append(u)
+        return answer(u)
+
+    monkeypatch.setattr(bing_api, "url_info", url_info)
+
+    a = argparse.Namespace(list=str(f), urls=True, json=json, cmd="bing", sub="status")
+    return engines.cmd_bing_status(a), asked
+
+
+def test_bing_status_urls_text_gives_every_skipped_url_its_own_reason(
+    monkeypatch, tmp_path, capsys
+):
+    answers = {
+        "https://a.dev/known": (200, info()),
+        "https://a.dev/new": (200, info(NEVER_MS, NEVER_MS)),
+        "https://a.dev/broken": (500, "boom"),
+    }
+    urls = [*answers, "https://other.dev/y"]
+
+    code, _ = status_urls(monkeypatch, tmp_path, urls, answers.get, json=False)
+
+    out = capsys.readouterr().out
+    assert code == 3
+    assert out[out.index("URL check") :] == (
+        "URL check: known to Bing 1, unknown 1, not checked 2\n"
+        "  UNKNOWN   a.dev/new\n"
+        "  NOT CHECKED a.dev/broken  (HTTP 500)\n"
+        "  NOT CHECKED other.dev/y  (host not in Bing Webmaster)\n"
+    )
+    assert "THROTTLED" not in out
+
+
+def test_bing_status_urls_stops_at_the_first_throttle_answer(
+    monkeypatch, tmp_path, capsys
+):
+    urls = [
+        "https://a.dev/1",
+        "https://a.dev/2",
+        "https://other.dev/3",
+        "https://a.dev/4",
+    ]
+    answers = {"https://a.dev/1": (200, info()), "https://a.dev/2": (400, THROTTLE)}
+
+    code, asked = status_urls(monkeypatch, tmp_path, urls, answers.get)
+
+    assert code == 3 and asked == ["https://a.dev/1", "https://a.dev/2"]
+    assert json.loads(capsys.readouterr().out)["urls"] == {
+        "known": 1,
+        "unknown": [],
+        "skipped": [
+            {"url": "https://a.dev/2", "reason": "throttled"},
+            {"url": "https://other.dev/3", "reason": "host not in Bing Webmaster"},
+            {"url": "https://a.dev/4", "reason": "Bing throttled the lookups"},
+        ],
+    }
+
+
+def test_bing_status_urls_text_says_why_the_lookups_stopped(
+    monkeypatch, tmp_path, capsys
+):
+    urls = ["https://a.dev/1", "https://a.dev/2"]
+    status_urls(monkeypatch, tmp_path, urls, lambda u: (400, THROTTLE), json=False)
+
+    out = capsys.readouterr().out
+    assert out[out.index("URL check") :] == (
+        "URL check: known to Bing 0, unknown 0, not checked 2\n"
+        "  NOT CHECKED a.dev/1  (throttled)\n"
+        "  NOT CHECKED a.dev/2  (Bing throttled the lookups)\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "ok_at, asked_n",
+    [
+        ((), 5),  # five failures in a row end the lookups
+        ({4}, 10),  # an answer in between starts the count again
+    ],
+)
+def test_bing_status_urls_stops_after_five_failures_in_a_row(
+    monkeypatch, tmp_path, capsys, ok_at, asked_n
+):
+    urls = [f"https://a.dev/{n}" for n in range(12)]
+
+    def answer(u):
+        return (200, info()) if int(u.rsplit("/", 1)[1]) in ok_at else (500, "boom")
+
+    code, asked = status_urls(monkeypatch, tmp_path, urls, answer)
+
+    assert code == 3 and asked == urls[:asked_n]
+    skipped = json.loads(capsys.readouterr().out)["urls"]["skipped"]
+    assert [x["reason"] for x in skipped[-1:]] == ["the lookups failed (HTTP 500)"]
+    assert len(skipped) == len(urls) - len(ok_at)
 
 
 @pytest.mark.parametrize("kind", ["url", "http400"])

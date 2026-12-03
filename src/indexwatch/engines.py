@@ -83,6 +83,7 @@ def cmd_bing_status(a):
     lookups_failed = False
     if a.urls:
         d["urls"] = {"known": 0, "unknown": [], "skipped": []}
+        stop = bing_api.LookupStop()
         with output.err.status("checking URLs in Bing") as st:
             for n, u in enumerate(
                 url_list.read_list(a.list or config.CFG["url_list"]), 1
@@ -95,7 +96,15 @@ def cmd_bing_status(a):
                     )
                     continue
 
+                if stop.why:
+                    lookups_failed = True
+                    d["urls"]["skipped"].append(
+                        {"url": u, "reason": bing_api.stop_note(stop.why)}
+                    )
+                    continue
+
                 cols, why = bing_api.bing_lookup_values(*bing_api.url_info(site, u))
+                stop.record(why)
                 if cols is None:
                     lookups_failed = True
                     d["urls"]["skipped"].append({"url": u, "reason": why})
@@ -169,14 +178,14 @@ def show_bing_status(d):
     if d["urls"]:
         u = d["urls"]
         output.out.print(
-            f"\nURL check: known to Bing [good]{u['known']}[/], unknown [bad]{len(u['unknown'])}[/], throttled (not checked) [unsure]{len(u['skipped'])}[/]"
+            f"\nURL check: known to Bing [good]{u['known']}[/], unknown [bad]{len(u['unknown'])}[/], not checked [unsure]{len(u['skipped'])}[/]"
         )
 
         for x in u["unknown"]:
             output.out.print(f"  [bad]UNKNOWN[/]   {output.short(x)}")
         for x in u["skipped"]:
             output.out.print(
-                f"  [unsure]THROTTLED[/] {output.short(x['url'])}  [muted]({escape(x['reason'])})[/]"
+                f"  [unsure]NOT CHECKED[/] {output.short(x['url'])}  [muted]({escape(x['reason'])})[/]"
             )
 
 
