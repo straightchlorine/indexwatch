@@ -446,6 +446,7 @@ class World:
         self.on_lookup = None  # called with the url before a lookup answers
         self.answers = {}  # url -> Google inspection answer or exception
         self.g_traffic = {"https://a.dev/a": (2, 10)}
+        self.g_sitemaps = None  # the sitemaps Search Console lists: None = each host's s.xml, else dicts
         self.rebuild()
         self.seen = serve(monkeypatch, self.table)
         site_open = urllib.request.urlopen
@@ -546,6 +547,8 @@ class World:
                 list=lambda siteUrl: req(
                     lambda: {
                         "sitemap": [{"path": f"https://{h}/s.xml"} for h in w.hosts]
+                        if w.g_sitemaps is None
+                        else w.g_sitemaps
                     }
                 )
             ),

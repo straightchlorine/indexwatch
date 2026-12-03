@@ -3,6 +3,7 @@
 import io
 import json
 import sys
+from pathlib import Path
 
 import pytest
 from helpers import fake_google_libs, run_cli
@@ -24,6 +25,9 @@ BAD_CONFIG = [
     ("env_file = 5", "env_file"),
     ("credentials = 5", "credentials"),
     ("sites = 3", "sites"),
+    ('import_dirs = "~/Downloads"', "import_dirs"),
+    ("import_dirs = [5]", "import_dirs"),
+    ('import_dirs = [""]', "import_dirs"),
     ('[sites."a.dev"]\nsitemaps = "https://a.dev/sitemap.xml"', "sitemaps"),
     ('[sites."a.dev"]\nsitemaps = ["/sitemap.xml"]', "sitemaps"),
     ('[sites."a.dev"]\napi = 5', "api"),
@@ -150,6 +154,18 @@ def test_config_defaults(cfg, monkeypatch, tmp_path):
     assert c["env_file"] == f.parent / ".env"
     assert c["credentials"] == f.parent / "credentials.json"
     assert (c["timeout"], c["min_words"], c["sites"]) == (30, 50, {})
+
+
+def test_import_dirs_default_to_downloads_and_the_config_folder_and_take_a_list(
+    cfg, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("HOME", str(tmp_path / "me"))
+    f = cfg("")
+    assert config.CFG["import_dirs"] == [tmp_path / "me" / "Downloads", f.parent]
+    cfg('import_dirs = ["~/exports", "/srv/gsc"]')
+    assert config.CFG["import_dirs"] == [tmp_path / "me" / "exports", Path("/srv/gsc")]
+    cfg("import_dirs = []")
+    assert config.CFG["import_dirs"] == []
 
 
 def test_config_missing_file_means_defaults(monkeypatch, tmp_path):

@@ -326,18 +326,6 @@ def show_google_perf(d):
     )
 
 
-GOOGLE_ADVICE = {
-    "Crawled - currently not indexed": "Google read it and chose not to index it: make the page more substantial or distinct, link to it from other pages",
-    "Discovered - currently not indexed": "known but not crawled yet: link to it internally, keep the sitemap current, request indexing in Search Console",
-    "URL is unknown to Google": "not discovered: confirm it is in the sitemap and linked from other pages, then request indexing in Search Console",
-    "Soft 404": "Google sees an empty or error-like page: add real content, or return a proper 404",
-    "Duplicate without user-selected canonical": "Google found a duplicate: set a canonical to the preferred URL",
-    "Page with redirect": "the URL redirects: list the final URL in the sitemap",
-    "Blocked by robots.txt": "robots.txt blocks it: remove the rule if it should be indexed",
-    "Not found (404)": "the URL returns 404: fix it or remove it from the sitemap",
-}
-
-
 def subtract_children(rows, children):
     """A parent site's crawl-stats rows include its subdomains: rows minus the per-date sum of the children's rows, floored at 0."""
     sub = {}
@@ -642,78 +630,6 @@ def google_sitemap_findings(sitemaps):
                     urltools.bare(m["path"]),
                     f"sitemap pending since {m.get('lastSubmitted', '?')[:10]}",
                     "resubmit it in Search Console",
-                )
-            )
-    return f
-
-
-def google_row_findings(rows):
-    """The findings of a lookup row, as sync stores them today. Goes when sync works the findings out from the stored
-    answers (google_url_findings)."""
-    f = []
-    for r in rows:
-        u, state = urltools.bare(r["url"]), r.get("coverageState", "")
-        if r["verdict"] != "PASS":
-            f.append(
-                output.fnd(
-                    "google-not-indexed",
-                    "warning",
-                    "Google",
-                    u,
-                    state,
-                    GOOGLE_ADVICE.get(state, "see the URL in Search Console"),
-                )
-            )
-        for key, code, ok, advice in (
-            (
-                "pageFetchState",
-                "google-fetch-failed",
-                "SUCCESSFUL",
-                "Google could not fetch the page",
-            ),
-            (
-                "robotsTxtState",
-                "google-robots-blocked",
-                "ALLOWED",
-                "robots.txt blocks Google",
-            ),
-            (
-                "indexingState",
-                "google-indexing-forbidden",
-                "INDEXING_ALLOWED",
-                "the page forbids indexing (noindex?)",
-            ),
-        ):
-            if (
-                r.get(key) and r[key] != ok and "UNSPECIFIED" not in r[key]
-            ):  # UNSPECIFIED = Google has no data yet
-                f.append(
-                    output.fnd(code, "error", "Google", u, f"{key} {r[key]}", advice)
-                )
-        if (
-            r.get("googleCanonical")
-            and r.get("userCanonical")
-            and urltools.norm(r["googleCanonical"]) != urltools.norm(r["userCanonical"])
-        ):
-            f.append(
-                output.fnd(
-                    "google-canonical-differs",
-                    "warning",
-                    "Google",
-                    u,
-                    f"Google chose another canonical: {urltools.bare(r['googleCanonical'])}",
-                    "make the pages differ or point the canonical at the preferred URL",
-                )
-            )
-        if r.get("richResults") not in (None, "", "PASS", "VERDICT_UNSPECIFIED"):
-            f.append(
-                output.fnd(
-                    "google-rich-results",
-                    "warning",
-                    "Google",
-                    u,
-                    f"rich results {r['richResults']}",
-                    "fix the structured data",
                 )
             )
     return f
@@ -1418,9 +1334,9 @@ def url_findings(url, answer, page, site):
                         link=link,
                     )
                 )
-    for key, code, ok, values, template in STATE_CHECKS if indexed else ():
+    for key, code, ok, values, template in STATE_CHECKS:
         value = idx.get(key)
-        if not value or value == ok or "UNSPECIFIED" in value:
+        if not indexed or not value or value == ok or "UNSPECIFIED" in value:
             continue
         text, how = values.get(value) or values["*"]
         over = fixed if value in FETCH_CHANGED or value in NOINDEX_STATES else None
@@ -1574,6 +1490,149 @@ def known_url_findings(host, known, kanswers, site):
                     )
                 )
     return f
+
+
+def sitemap_unsubmitted(listed, gsc, findings):
+    """One root finding for each sitemap the site lists that Search Console does not have, when Google does not
+    know some of its pages (a google-not-indexed finding in the state "URL is unknown to Google" or "Discovered -
+    currently not indexed"). listed: {page url: the sitemap that lists it}, gsc: {sitemap: ...} of the sitemaps
+    Search Console has, findings: the findings made for the pages. Its members are those findings' places."""
+    places = {}
+    for url, sitemap in listed.items():
+        places.setdefault(sitemap, []).append(urltools.bare(url))
+    f = []
+    for sitemap, mine in places.items():
+        members = [
+            x["where"]
+            for x in findings
+            if x["code"] == "google-not-indexed"
+            and x["where"] in mine
+            and x["finding"] in (UNKNOWN, DISCOVERED)
+        ]
+        if sitemap not in gsc and members:
+            f.append(
+                output.fnd(
+                    "google-sitemap-unsubmitted",
+                    "error",
+                    "Google",
+                    urltools.bare(sitemap),
+                    f"sitemap is not in Search Console; Google does not know {len(members)} of its {len(mine)} pages",
+                    "indexwatch submit --apply",
+                    members=members,
+                )
+            )
+    return f
+
+
+def query_values(urls, name):
+    """The values the URLs give the query parameter `name`, each once, numbers in order."""
+    return sorted(
+        {
+            v
+            for u in urls
+            for k, v in urllib.parse.parse_qsl(
+                urllib.parse.urlsplit(u).query, keep_blank_values=True
+            )
+            if k == name
+        },
+        key=lambda v: (not v.isdigit(), int(v) if v.isdigit() else 0, v),
+    )
+
+
+def query_duplicates(host, pages, answers, known, kanswers, findings):
+    """One root finding for each query parameter that gives the same page many URLs. A URL carries the parameter
+    when Google knows it so (a known URL, or the canonical Google chose for a page, which differs from the page's
+    own only by that parameter), or when every page that links to a page of the site carries it. It is a root
+    cause from QUERY_MIN such URLs on, when one of them has a version without the parameter among the pages and
+    the known URLs, or when a canonical drops the parameter. pages: the page rows, answers: {url: answer} for them,
+    known and kanswers: the same for the URLs outside the sitemaps, findings: the findings made so far. The members
+    are the places of the pages with such a canonical or links, and of the groups of known URLs with the parameter."""
+    carriers, members = {}, {}
+    bases = {urltools.norm(p["url"]) for p in pages} | {
+        urltools.norm(k["url"]) for k in known
+    }
+
+    def carry(url, name, answer=None):
+        carried = carriers.setdefault(name, {})
+        if carried.get(url) is None:
+            carried[url] = answer
+
+    for k in known:
+        for name in urltools.query_names(k["url"]):
+            carry(k["url"], name, kanswers.get(k["url"]))
+    for p in pages:
+        idx = (answers.get(p["url"]) or {}).get("indexStatusResult") or {}
+        gc, own = idx.get("googleCanonical"), idx.get("userCanonical") or p["url"]
+        if gc and query_only(gc, own):
+            for name in set(urltools.query_names(gc)) - set(urltools.query_names(own)):
+                carry(gc, name, answers[p["url"]])
+                members.setdefault(name, set()).add(urltools.bare(p["url"]))
+        refs = idx.get("referringUrls") or []
+        shared = [set(urltools.query_names(r)) for r in refs]
+        for name in set.intersection(*shared) if shared else ():
+            for r in refs:
+                carry(r, name)
+            members.setdefault(name, set()).add(urltools.bare(p["url"]))
+    f = []
+    for name, carried in sorted(carriers.items()):
+        answered = [
+            (a.get("indexStatusResult") or {}).get("userCanonical")
+            for a in carried.values()
+            if a
+        ]
+        drops = [uc for uc in answered if uc and name not in urltools.query_names(uc)]
+        if len(carried) < QUERY_MIN or not (
+            drops
+            or any(
+                urltools.norm(urltools.without_query(u, {name})) in bases
+                for u in carried
+            )
+        ):
+            continue
+        groups = {
+            x["where"]
+            for x in findings
+            if x["code"] == "google-urls-not-indexed"
+            and name in urltools.query_names(f"//{x['where']}")
+        }
+        values = query_values(carried, name)
+        f.append(
+            output.fnd(
+                "google-query-duplicates",
+                "warning",
+                "Google",
+                f"{host}: ?{name}=",
+                f"{len(carried)} URLs Google knows carry ?{name}= ({', '.join(values[:5])}{', ...' if len(values) > 5 else ''})"
+                + (
+                    f"; for {len(drops)} of {len(answered)} inspected, your canonical drops ?{name}= and Google keeps it anyway"
+                    if drops
+                    else ""
+                ),
+                f"remove ?{name}= from your internal links (or make it a fragment): Google keeps the URL your links use, "
+                "and a canonical tag alone does not change that",
+                members=sorted(members.get(name, ())) + sorted(groups),
+            )
+        )
+    return f
+
+
+def untracked_findings(untracked):
+    """One finding for each host that has Google impressions and is not tracked, stored under the host "" (no
+    site): untracked = [{host, property, urls}]. `property` and `count` (the URLs) are kept with it."""
+    return [
+        output.fnd(
+            "google-host-untracked",
+            "warning",
+            "Google",
+            u["host"],
+            f"{u['urls']} URL{'s' if u['urls'] != 1 else ''} of {u['host']} "
+            f"{'have' if u['urls'] != 1 else 'has'} Google impressions in the last 28 days, but the host is not tracked",
+            f'track it: add [sites."{u["host"]}"] to the config',
+            property=u["property"],
+            count=u["urls"],
+        )
+        for u in untracked
+    ]
 
 
 def discover():

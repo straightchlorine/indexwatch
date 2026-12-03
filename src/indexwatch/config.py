@@ -24,6 +24,7 @@ TOP_KEYS = {
     "timeout",
     "min_words",
     "user_agent",
+    "import_dirs",
     "sites",
 }
 SITE_KEYS = {"sitemaps", "pages", "api", "notes"}
@@ -63,6 +64,10 @@ CONFIG_RULES = {  # key -> (does the value fit, what to write instead)
     "user_agent": (
         lambda v: is_text(v) and output.printable(v) == v,
         "text on one line, without control characters",
+    ),
+    "import_dirs": (
+        lambda v: isinstance(v, list) and all(is_text(x) for x in v),
+        'a list of folders in quotes, like ["~/Downloads"]',
     ),
 }
 SITE_RULES = {
@@ -141,6 +146,10 @@ def load_config():
         timeout=raw.get("timeout", 30),
         min_words=raw.get("min_words", 50),
         user_agent=raw.get("user_agent"),
+        import_dirs=[
+            Path(x).expanduser()
+            for x in raw.get("import_dirs", ["~/Downloads", str(path.parent)])
+        ],
         sites=sites,
     )
 
@@ -285,6 +294,18 @@ def in_data_dir(store_fn, *args):
         return store_fn(CFG["data_dir"], *args)
     except store.StoreError as e:
         output.die(output.msg(e, 300))
+
+
+def lock_sync():
+    """Take the one-at-a-time lock of sync and import (close the returned connection to release it); die when
+    another has it."""
+    lock = in_data_dir(store.lock_sync)
+    if lock is None:
+        output.die(
+            "another sync or import is running.\nWait for it to finish, then run the command again. "
+            "Look at what a sync has done so far with: indexwatch status"
+        )
+    return lock
 
 
 def open_store():

@@ -90,7 +90,7 @@ def test_a_second_sync_stops_before_it_reads_anything(
     held.close()
     doc = json.loads(out)
     assert code == 2 and doc["command"] == "sync" and doc["exit"] == 2
-    assert "another sync is running" in err
+    assert "another sync or import is running" in err
     assert not (tmp_path / "data" / "history.db").exists()
 
 
@@ -198,28 +198,19 @@ def test_a_page_listed_twice_does_not_hide_a_pages_mismatch(
 
 
 # ---------------------------------------------------------------- set_pages
-def test_set_pages_copies_google_findings_with_one_read_per_source_snapshot(tmp_path):
+def test_set_pages_copies_the_values_of_a_page_and_leaves_its_findings_to_sync(tmp_path):
     conn = store.open_db(tmp_path)
     urls = {f"https://a.dev/p{n}": None for n in range(40)}
     snap, _ = store.open_snapshot(conn, "2026-11-10T08:00:00Z")
     store.set_pages(conn, snap, "a.dev", urls)
     for u in urls:
-        store.replace_url_findings(
-            conn,
-            snap,
-            "a.dev",
-            u.split("://", 1)[1],
-            [
-                {
-                    "code": "google-not-indexed",
-                    "severity": "warning",
-                    "source": "Google",
-                    "where": u.split("://", 1)[1],
-                    "finding": f"{u} is not indexed",
-                    "action": "wait",
-                }
-            ],
-        )
+        store.update_page(conn, snap, u, g_indexed=0, g_checked="2026-11-10")
+    store.replace_findings(
+        conn,
+        snap,
+        "a.dev",
+        [output.fnd("google-not-indexed", "warning", "Google", "a.dev/p3", "s", "a")],
+    )
     store.finish_snapshot(conn, snap, "2026-11-10T09:00:00Z")
     snap2, _ = store.open_snapshot(conn, "2026-11-11T08:00:00Z")
     reads = []
@@ -228,10 +219,9 @@ def test_set_pages_copies_google_findings_with_one_read_per_source_snapshot(tmp_
     )
     store.set_pages(conn, snap2, "a.dev", urls)
     conn.set_trace_callback(None)
-    assert len(reads) == 1
-    found = store.get_findings(conn, snap2, "a.dev")
-    assert [f["where"] for f in found] == [u.split("://", 1)[1] for u in urls]
-    assert found[3]["finding"] == "https://a.dev/p3 is not indexed"
+    assert reads == []
+    assert store.get_findings(conn, snap2) == []  # sync works them out from the answers
+    assert {p["g_checked"] for p in store.pages(conn, snap2)} == {"2026-11-10"}
     conn.close()
 
 
@@ -2008,18 +1998,21 @@ def test_a_resumed_run_has_the_findings_of_the_pages_the_interrupted_run_inspect
     monkeypatch.setattr(time, "sleep", stop_after_the_first)
     code, _, _ = sync_json(monkeypatch, capsys)
     assert code == 130
-    # the interrupted run stored the finding in the same commit as the values
+    # the interrupted run stored the values and the answer in one commit, and no finding: those come with the site
     assert not_indexed(tmp_path, 2) == {"a.dev/"}
-    assert google_places(tmp_path, 2) == {"a.dev/"}
+    assert google_places(tmp_path, 2) == set()
+    assert db(
+        tmp_path,
+        "SELECT url FROM inspection WHERE day=?",
+        str(D0 + datetime.timedelta(days=1)),
+    ) == [{"url": "https://a.dev/"}]
     monkeypatch.setattr(time, "sleep", lambda s: None)
     w.forget()
     code, doc, _ = sync_json(monkeypatch, capsys)
     assert doc["resumed"] is True and doc["snapshot"] == 2
     assert "https://a.dev/" not in w.inspected  # not asked again, the old process had it
     assert not_indexed(tmp_path, 2) == {"a.dev/"}
-    assert google_places(tmp_path, 2) == {
-        "a.dev/"
-    }  # the old bug: the previous finding (none) was used
+    assert google_places(tmp_path, 2) == {"a.dev/"}  # worked out from the stored answer
     assert code == 1 and doc["changes"]["counts"]["google_lost"] == 1
 
 
@@ -2046,25 +2039,20 @@ def test_a_page_not_looked_up_keeps_the_previous_findings_with_its_values(
     )
 
 
-def test_a_new_page_copies_the_google_findings_of_the_row_it_copies(tmp_path):
+def test_a_new_page_copies_the_values_of_the_row_it_copies_and_no_finding(tmp_path):
     conn = store.open_db(tmp_path)
     s1, _ = store.open_snapshot(conn, "2026-11-01T00:00:00Z")
     x = "https://a.dev/x"
     store.set_pages(conn, s1, "a.dev", {x: ""})
     store.update_page(conn, s1, x, g_indexed=0, g_checked="2026-11-01")
     keep = output.fnd("google-not-indexed", "warning", "Google", "a.dev/x", "s", "a")
-    sitemap = output.fnd("google-sitemap-errors", "error", "Google", "a.dev/x", "s", "a")
-    other = output.fnd("title-length", "warning", "Page", "a.dev/x", "s", "a")
-    store.replace_findings(conn, s1, "a.dev", [keep, sitemap, other])
+    store.replace_findings(conn, s1, "a.dev", [keep])
     store.finish_snapshot(conn, s1, "2026-11-01T00:01:00Z")
     s2, _ = store.open_snapshot(conn, "2026-11-02T00:00:00Z")
     store.set_pages(conn, s2, "a.dev", {x: ""})
-    assert [f["code"] for f in store.get_findings(conn, s2)] == ["google-not-indexed"]
-    store.set_pages(conn, s2, "a.dev", {x: ""})  # again (a resume): not copied twice
-    assert len(store.get_findings(conn, s2)) == 1
-    store.replace_url_findings(
-        conn, s2, "a.dev", "a.dev/x", []
-    )  # a new lookup replaces them
+    store.set_pages(conn, s2, "a.dev", {x: ""})  # again (a resume)
+    (row,) = store.pages(conn, s2)
+    assert (row["g_indexed"], row["g_checked"]) == (0, "2026-11-01")
     assert store.get_findings(conn, s2) == []
     conn.close()
 

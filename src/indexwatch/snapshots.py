@@ -1,10 +1,11 @@
 """Reading the history database: the `changes`, `status` and `issues` commands."""
 
 import datetime
+import urllib.parse
 
 from rich.markup import escape
 
-from indexwatch import config, output, store, urltools, web
+from indexwatch import config, engines, output, store, urltools, web
 
 
 def not_connected_findings(names):
@@ -56,6 +57,7 @@ TRAFFIC = (  # engine, measure, page column
     ("bing", "impressions", "b_impressions"),
     ("bing", "clicks", "b_clicks"),
 )
+CONDENSE = 3  # findings of one code and pattern that changed: more than this are shown as one line
 NO_SNAPSHOT = (
     "no snapshot yet. Run: indexwatch sync\n"
     "Nothing connected yet? indexwatch doctor says what to do (indexwatch check SITE needs no account)"
@@ -274,6 +276,32 @@ def change_text(kind, e):
     return text
 
 
+def change_lines(kind, entries):
+    """The text of each change line of a kind. The findings of one code and severity that are more than
+    CONDENSE and have one URL pattern are one line with their number."""
+    if not kind.startswith("findings_"):
+        return [change_text(kind, e) for e in entries]
+    same = {}
+    for e in entries:
+        same.setdefault((e["code"], e["severity"]), []).append(e)
+    lines = []
+    for (code, severity), es in same.items():
+        found = urltools.url_patterns(
+            [e["where"] for e in es if output.PLACE.match(e["where"])]
+        )
+        by = {}
+        for e in es:
+            by.setdefault(found.get(e["where"]), []).append(e)
+        for pattern, group in by.items():
+            if pattern and len(group) > CONDENSE:
+                lines.append(
+                    f"{severity} {escape(code)}  {len(group)} findings like {escape(output.printable(pattern))}"
+                )
+            else:
+                lines += [change_text(kind, e) for e in group]
+    return lines
+
+
 def traffic_text(t):
     parts = []
     for engine in ("google", "bing"):
@@ -334,8 +362,8 @@ def show_changes(d):
             continue
         output.out.print(f"\n[strong]{escape(s['host'] or '(not tied to a site)')}[/]")
         for kind, label, color in KINDS:
-            for e in s[kind]:
-                output.out.print(f"  [{color}]{label:<13}[/] {change_text(kind, e)}")
+            for text in change_lines(kind, s[kind]):
+                output.out.print(f"  [{color}]{label:<13}[/] {text}")
         if moved_traffic:
             output.out.print(
                 f"  [muted]{'traffic':<13} {escape(traffic_text(s['traffic']))}[/]"
@@ -592,37 +620,77 @@ def cmd_status(a):
     return output.finish(a, d, show_status)
 
 
-def cmd_issues(a):
-    conn = config.open_store_ro()
-    try:
-        snap, _ = latest_snapshot(conn)
-        sites = store.sites(conn, snap["id"]) if snap else {}
-        host = web.site_host(a.site) if a.site else None
-        if snap and host is not None and host not in sites:
-            output.die(
-                f"{host} is not in snapshot {snap['id']} (sites: {', '.join(sites) or 'none'})"
-            )
-        findings = store.get_findings(conn, snap["id"], host) if snap else []
-    finally:
-        conn.close()
+def issue_findings(conn, snap, sites, host):
+    """The findings stored with a snapshot (of one host, or all), and one for each engine it was not connected to."""
     names = {
         n
         for h, s in sites.items()
         if host in (None, h)
         for n in s.get("not_connected", [])
     }
+    return store.get_findings(conn, snap, host) + not_connected_findings(names)
+
+
+def cmd_issues(a):
+    conn = config.open_store_ro()
+    try:
+        done = [x for x in store.snapshots(conn) if x["finished"]]
+        snap, old = (done + [None, None])[:2]
+        sites = store.sites(conn, snap["id"]) if snap else {}
+        host = web.site_host(a.site) if a.site else None
+        if snap and host is not None and host not in sites:
+            output.die(
+                f"{host} is not in snapshot {snap['id']} (sites: {', '.join(sites) or 'none'})"
+            )
+        findings = issue_findings(conn, snap["id"], sites, host) if snap else []
+        before = (
+            issue_findings(conn, old["id"], store.sites(conn, old["id"]), host)
+            if old
+            else None
+        )
+        imports = [
+            {
+                k: r[k]
+                for k in (
+                    "id",
+                    "property",
+                    "kind",
+                    "reason",
+                    "file",
+                    "exported",
+                    "through",
+                    "imported",
+                )
+            }
+            for r in (store.reports(conn) if snap else [])
+        ]
+    finally:
+        conn.close()
+    doc = output.findings_doc(findings, before, members=not getattr(a, "json", False))
+    for g in doc["groups"]:
+        if g["source"] == "Google" and (
+            prop := (sites.get(g["site"]) or {}).get("google", {}).get("property")
+        ):
+            g["property"] = prop
+            g["link"] = engines.REPORT_URL.format(urllib.parse.quote(prop, safe=""))
+        g["since"] = old and {"snapshot": old["id"]}
     d = {
         "snapshot": snap and {k: snap[k] for k in ("id", "started", "finished")},
-        **output.findings_doc(findings + not_connected_findings(names)),
+        "compared_with": old and old["id"],
+        **doc,
+        "imports": imports,
     }
+    return output.finish(
+        a, d, lambda d: show_issues(d, a.all), 1 if d["counts"]["error"] else 0
+    )
 
-    def render(d):
-        if d["snapshot"] is None:
-            output.out.print(NO_SNAPSHOT)
-            return
-        output.out.print(
-            f"[muted]findings of snapshot {d['snapshot']['id']}, finished {store.minute(d['snapshot']['finished'])} UTC[/]"
-        )
-        output.show_findings(d)
 
-    return output.finish(a, d, render, 1 if d["counts"]["error"] else 0)
+def show_issues(d, all=False):
+    """The text of `issues`: the snapshot, the groups and the count."""
+    if d["snapshot"] is None:
+        output.out.print(NO_SNAPSHOT)
+        return
+    output.out.print(
+        f"[muted]findings of snapshot {d['snapshot']['id']}, finished {store.minute(d['snapshot']['finished'])} UTC[/]"
+    )
+    output.show_findings(d, all)

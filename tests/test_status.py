@@ -175,7 +175,9 @@ def test_issues_reads_the_stored_findings_without_network(
     assert code == 2 and "x.dev is not in snapshot 2" in err
     out = run_cli(monkeypatch, capsys, "issues")[1]
     assert out.startswith("findings of snapshot 2, finished 2026-11-16 08:00 UTC")
-    assert "b.dev/y" in out and "a.dev/old" not in out
+    assert (
+        "\nb.dev\n" in out and "  /y" in out and "/old" not in out
+    )  # the host is the heading
 
 
 @pytest.mark.parametrize("off", ["bing", "google"])

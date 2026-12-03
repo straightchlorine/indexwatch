@@ -238,7 +238,7 @@ def test_issues_piped_has_no_escape_and_json_parses(cfg, monkeypatch, capsys, tm
         {"a.dev": [("page-status", "error", "a.dev/x\x1b[2J")]},
     )
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
-    assert code == 1 and "a.dev/x" in out and "\x1b" not in out
+    assert code == 1 and "  /x" in out and "\x1b" not in out
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
     assert json.loads(out)["counts"]["error"] == 1 and "\x1b" not in out
 

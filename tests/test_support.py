@@ -96,6 +96,7 @@ LAYERS = {
     "snapshots": 6,
     "submit": 6,
     "sync": 7,
+    "reports": 7,
     "tui_data": 7,
     "connect": 8,
     "doctor": 8,

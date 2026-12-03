@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import sqlite3
+import urllib.parse
 from dataclasses import dataclass, field
 
 from indexwatch import (
@@ -48,6 +49,7 @@ class SiteRead:
     page_findings: dict  # url -> findings of the pages that were fetched
     bad: list  # the urls that could not be fetched
     extras: dict  # what the pages leave for the per-host rules (audit.new_extras)
+    listed: dict = field(default_factory=dict)  # url -> the first sitemap that lists it
 
 
 @dataclass
@@ -88,7 +90,11 @@ class Google:
     """What Search Console told this run. props: the properties to work with. By property: maps (its sitemaps,
     None when unread), info (how far its traffic reads), unread (what could not be read), why_left. By host:
     prop, now (the inspections of this run), failed_before (the URLs that failed earlier). failed_now and tried:
-    the URLs whose inspection failed, and those inspected or failed, in this run."""
+    the URLs whose inspection failed, and those inspected or failed, in this run. search: the URLs the traffic of
+    each property named, with their impressions (a property whose traffic was not read is not in it); untracked:
+    property -> {host: URLs} of the hosts in them that are not tracked; links: property -> the URLs the answers
+    link to; known: host -> the inspections of its URLs outside the sitemaps (inspected, failed, left), and
+    known_why: property -> why some were left."""
 
     on: bool
     hosts_unknown: (
@@ -104,6 +110,11 @@ class Google:
     failed_now: set = field(default_factory=set)
     tried: set = field(default_factory=set)
     why_left: dict = field(default_factory=dict)
+    search: dict = field(default_factory=dict)
+    untracked: dict = field(default_factory=dict)
+    links: dict = field(default_factory=dict)
+    known: dict = field(default_factory=dict)
+    known_why: dict = field(default_factory=dict)
 
 
 # ---------------------------------------------------------------- 1. the sitemaps and the page audit
@@ -134,10 +145,11 @@ def read_site(run, host):
     got = read_sitemaps(run, host, base)
     if got is None:
         return
-    urls = {}
-    for _, rows in got:
+    urls, listed = {}, {}
+    for sm, rows in got:
         for loc, lm in rows or []:
             urls.setdefault(loc, lm)
+            listed.setdefault(loc, sm)
     urls = store.set_pages(
         run.conn, run.snap, host, urls
     )  # a URL another host has stays with it
@@ -149,6 +161,7 @@ def read_site(run, host):
         {},
         [],
         audit.new_extras(),
+        {u: listed[u] for u in urls},
     )
     run.data[host] = {
         "pages": len(urls),
@@ -303,13 +316,15 @@ def read_google_property(run, google, svc, p):
         google.unread[p].append("the sitemap list")
         output.FAILS.append(f"Google sitemaps.list: {output.msg(e)}")
     try:
-        traffic = google_api.google_page_traffic(TRAFFIC_DAYS, p, google.info[p])
+        seen = {}
+        traffic = google_api.google_page_traffic(TRAFFIC_DAYS, p, google.info[p], seen)
         for h in google.prop:
             for u in run.reads[h].urls if google.prop[h] == p else ():
                 t = traffic.get(urltools.norm(u), [0, 0])
                 store.update_page(
                     run.conn, run.snap, u, g_clicks=t[0], g_impressions=t[1]
                 )
+        note_search(run, google, p, seen)
         run.conn.commit()
     except Exception as e:
         google.info[p].pop("through", None)
@@ -317,21 +332,84 @@ def read_google_property(run, google, svc, p):
         output.FAILS.append(f"Google searchanalytics.query: {output.msg(e)}")
 
 
+def host_of(url):
+    return urllib.parse.urlsplit(url).netloc.lower()
+
+
+def note_search(run, google, p, seen):
+    """Remember the URLs of the hosts read that the traffic names and that are no page (known URLs, from
+    "search"), and count the URLs of the hosts that are not tracked."""
+    mine = {h for h in google.prop if google.prop[h] == p}
+    pages = {urltools.norm(u) for h in mine for u in run.reads[h].urls}
+    store.note_urls(
+        run.conn,
+        p,
+        [
+            (u, host_of(u), "search", n)
+            for u, n in seen.items()
+            if host_of(u) in mine and urltools.norm(u) not in pages
+        ],
+        str(config.TODAY),
+    )
+    google.search[p] = seen
+    google.untracked[p] = {}
+    for u in seen:
+        if (h := host_of(u)) not in run.tracked:
+            google.untracked[p][h] = google.untracked[p].get(h, 0) + 1
+    if not google.untracked[p]:
+        del google.untracked[p]
+
+
 # ---------------------------------------------------------------- 4. Google URL inspection
 def inspect_google(run, google):
-    """Inspect the pages oldest first, within the daily budget of each property, until Google says its quota is spent."""
+    """Inspect the pages oldest first, then the URLs Google knows outside the sitemaps, within the daily budget
+    of each property, until Google says its quota is spent."""
     google.now = {h: {"inspected": 0, "failed": 0, "left": 0} for h in google.prop}
+    google.known = {h: {"inspected": 0, "failed": 0, "left": 0} for h in google.prop}
     google.failed_before = {
         h: failed_urls_before(run.conn, h, run.snap) for h in google.prop
     }
     if not (google.on and google.prop):
         return
     inspector = Inspector(run, google)
-    total = sum(inspector.inspect(p) for p in dict.fromkeys(google.prop.values()))
+    props = list(dict.fromkeys(google.prop.values()))
+    total = sum(inspector.inspect(p) for p in props)
+    for p in props:
+        note_links(run, google, p)
     if inspector.first_error:
         output.FAILS.append(
             f"Google URL inspection: {len(inspector.first_error)} of {total} failed ({inspector.first_error[0]})"
         )
+
+
+def linked_urls(answer):
+    """The URLs an answer links to that can be known URLs: the pages that refer to it and the canonical Google
+    chose, without fragments, and no sitemap."""
+    idx = answer.get("indexStatusResult") or {}
+    return {
+        u
+        for u in [*(idx.get("referringUrls") or []), idx.get("googleCanonical")]
+        if u
+        and urltools.is_url(u)
+        and "#" not in u
+        and u not in idx.get("sitemap", [])
+        and not u.lower().endswith((".xml", ".xml.gz"))
+    }
+
+
+def note_links(run, google, p):
+    """Remember as known URLs (source "link") what the answers of this run link to: URLs of the property on a
+    tracked host that are no page."""
+    pages = {urltools.norm(x["url"]) for x in store.pages(run.conn, run.snap)}
+    rows = [
+        (u, host_of(u), "link", None)
+        for u in sorted(google.links.get(p, ()))
+        if host_of(u) in run.tracked
+        and google_api.property_for(u, google.props) == p
+        and urltools.norm(u) not in pages
+    ]
+    store.note_urls(run.conn, p, rows, str(config.TODAY))
+    run.conn.commit()
 
 
 class Inspector:
@@ -346,8 +424,8 @@ class Inspector:
         self.done = 0
 
     def inspect(self, p):
-        """Inspect the oldest pages of the property that are stale, as many as its budget allows. Returns how many
-        were tried."""
+        """Inspect the oldest pages of the property that are stale, as many as its budget allows, then the URLs
+        outside the sitemaps with half of what is left. Returns how many calls were made."""
         run, google = self.run, self.google
         want = sorted(
             (
@@ -379,10 +457,46 @@ class Inspector:
             if len(batch) < len(want)
             else None
         )
-        return len(batch)
+        return len(batch) + self.inspect_known(p)
+
+    def inspect_known(self, p):
+        """The stale URLs Google knows outside the sitemaps, on the hosts read, within half of the calls the
+        property has left today (--fresh does not change that). Returns how many calls were made."""
+        run, google = self.run, self.google
+        hosts = {h for h in google.prop if google.prop[h] == p}
+        pages = {urltools.norm(x["url"]) for x in store.pages(run.conn, run.snap)}
+        want = sorted(
+            (
+                k
+                for k in store.known_urls(run.conn, p, hosts)
+                if urltools.norm(k["url"]) not in pages and stale(k["checked"], False)
+            ),
+            key=known_order,
+        )
+        if p in self.spent:  # the quota ended with the pages
+            got = {"inspected": set(), "failed": set(), "stopped": "quota spent"}
+        else:
+            limit = (
+                store.calls_left(
+                    run.conn, str(config.TODAY), p, config.CFG["inspect_budget"]
+                )
+                // 2
+            )
+            got = inspect_known(run.conn, p, [k["url"] for k in want], limit)
+        for k in want:
+            counts = google.known[k["host"]]
+            counts["inspected"] += k["url"] in got["inspected"]
+            counts["failed"] += k["url"] in got["failed"]
+            counts["left"] += k["url"] not in got["inspected"] | got["failed"]
+        for answer in got.get("answers", {}).values():
+            google.links.setdefault(p, set()).update(linked_urls(answer))
+        self.first_error += got.get("errors", [])
+        google.known_why[p] = got["stopped"]
+        return len(got["inspected"]) + len(got["failed"])
 
     def save(self, row):
-        """Store one answer: the page values and the findings of the lookup, or count the failure."""
+        """Store one answer: the page values and the whole answer, or count the failure. The findings are worked
+        out from the answers when the site is written."""
         run, google = self.run, self.google
         host, v = self.host_of[row["url"]], row.get("verdict")
         if v == "SKIPPED":
@@ -406,29 +520,79 @@ class Inspector:
             google.prop[host],
             row.get("answer", {}),
         )  # the whole answer, for the findings that are worked out from it
+        google.links.setdefault(google.prop[host], set()).update(
+            linked_urls(row.get("answer", {}))
+        )
         store.update_page(
             run.conn,
             run.snap,
             row["url"],
-            g_indexed=int(v == "PASS"),
+            g_indexed=int(
+                v == "PASS"
+                or engines.state_label(row.get("coverageState")) in engines.INDEXED
+            ),
             g_state=row.get("coverageState"),
             g_crawled=(row.get("lastCrawlTime") or "")[:10] or None,
             g_canonical=row.get("googleCanonical") or None,
             g_link=row.get("link"),
             g_checked=str(config.TODAY),
         )
-        store.replace_url_findings(
-            run.conn,
-            run.snap,
-            host,
-            urltools.bare(row["url"]),
-            engines.google_row_findings([row]),
-        )  # the values and their findings are one lookup
         run.conn.commit()  # no transaction stays open while the next URL is inspected
         google.now[host]["inspected"] += 1
         self.done += 1
         if self.done % BATCH == 0:
             output.progress(f"Google: inspected {self.done} pages")
+
+
+def known_order(k):
+    """The order of the URLs outside the sitemaps: the ones that failed last time go last; then never checked
+    first, the oldest answer, the source (import, search, link), the most impressions, the URL."""
+    failed = bool(k["tried"]) and (not k["checked"] or k["tried"] > k["checked"])
+    return (
+        failed,
+        k["checked"] or "",
+        store.SOURCES.index(k["source"]),
+        -(k["impressions"] or 0),
+        k["url"],
+    )
+
+
+def inspect_known(conn, prop, urls, limit):
+    """Inspect up to `limit` of the URLs Google knows outside the sitemaps, in the order given. Each call
+    (answered or failed, not one skipped after the quota ran out) is counted in the ledger of the day, and each
+    answer is stored, with the call, and committed. Returns {"inspected": urls, "failed": urls, "stopped": None
+    | "inspect_budget" | "quota spent", "answers": {url: answer}, "errors": what each failed call said}."""
+    day = str(config.TODAY)
+    got = {
+        "inspected": set(),
+        "failed": set(),
+        "stopped": "inspect_budget" if len(urls) > max(0, limit) else None,
+        "answers": {},
+        "errors": [],
+    }
+
+    def save(row):
+        v = row.get("verdict")
+        if v == "SKIPPED":
+            got["stopped"] = "quota spent"
+            return
+        store.count_inspect_call(conn, day, prop)
+        if not v or v == "ERROR":
+            store.url_tried(conn, prop, row["url"], day)
+            got["failed"].add(row["url"])
+            got["errors"].append(row.get("coverageState") or ("" if v else "no verdict"))
+        else:
+            store.save_answer(conn, row["url"], day, prop, row.get("answer", {}))
+            store.url_checked(conn, prop, row["url"], day)
+            got["inspected"].add(row["url"])
+            got["answers"][row["url"]] = row.get("answer", {})
+        conn.commit()
+
+    batch = urls[: max(0, limit)]
+    if batch:
+        output.progress(f"Google: inspecting {len(batch)} of {len(urls)} other URLs")
+        google_api.inspect_urls(batch, prop, save)
+    return got
 
 
 # ---------------------------------------------------------------- 5. Bing URL lookups

@@ -14,7 +14,8 @@ Which of your pages Google and Bing have indexed, from the command line.
 Google has indexed the page and whether Bing knows it, what changed since the
 last snapshot, and what is wrong with the page's HTML.
 
-Every finding comes with a suggested action. The history stays in a small SQLite database on your
+When Google leaves a page out, it says why, as far as that can be seen from your
+side, and gives one fix. The history stays in a small SQLite database on your
 machine.
 
 ## Features
@@ -27,6 +28,14 @@ machine.
   covered over several days
 - Shows what changed between two snapshots: pages gained or lost, HTTP status,
   titles, findings, traffic
+- Explains Google's verdict from your side: the sitemap read before the page
+  changed, a canonical Google ignored, the indexed page of another language
+- Groups the findings by kind of address (`/blog/{slug}`) with a count, three
+  examples and the fix, and shows a root cause, such as a sitemap missing from
+  Search Console, instead of every page it explains
+- Reads the Page indexing report you export from Search Console
+  (`indexwatch import`), and with `--refresh` asks Google again about its URLs
+  after you deploy a fix
 - Resubmits stale sitemaps to Bing and Google and submits URLs to Bing; these
   are dry runs until you add `--apply`, and every write is logged
 - A terminal UI on the stored snapshots, which needs no network
@@ -46,7 +55,7 @@ indexwatch connect bing         # asks for the Bing Webmaster API key, checks an
 indexwatch connect google       # stores a service account key file; --oauth for a browser login
 indexwatch doctor               # what is set up, what is missing
 indexwatch sync                 # takes a snapshot, then prints what changed
-indexwatch issues               # the findings, each with a suggested action
+indexwatch issues               # the findings in groups, each with a fix
 indexwatch                      # the terminal UI
 ```
 
@@ -76,6 +85,7 @@ Unknown keys and values of the wrong kind are an error.
 | `url_list` | the hand-kept Bing URL list used by `list sync` |
 | `env_file`, `credentials`, `data_dir` | where secrets and history live |
 | `property` | override the Search Console property |
+| `import_dirs` | the folders `import` looks in for an export, when you give no path (default `~/Downloads` and the config folder) |
 | `[sites."example.com"]` | per site: `sitemaps` (a list of URLs), `pages`, `api`, `notes` |
 
 ## Who is it for?

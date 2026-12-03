@@ -365,14 +365,128 @@ def absorb(findings):
     return findings
 
 
-def findings_doc(findings):
-    order = {"error": 0, "warning": 1, "info": 2}
+SEVERITIES = {"error": 0, "warning": 1, "info": 2}  # the worst first
+LABELS = {"error": "ERR", "warning": "WARN", "info": "INFO"}
+PLACE = re.compile(r"[^/\s:]+/")  # a place that is a host and a path
+
+
+def site_of(where):
+    """The host a place belongs to: what comes before its first / or ': ' ("" for a place of no site)."""
+    site = where.split("/")[0].split(": ")[0]
+    return "" if site == "-" else site
+
+
+def group_findings(findings, before=None, members=False):
+    """The findings as groups, for a long list: one group for each site, code, reason, action, URL pattern and
+    root cause (`under`). The reason is the finding text for the codes of STATE_CODES, else "". The pattern comes
+    from urltools.url_patterns over the places of the findings of one site, code, reason and action, those of
+    `before` (the findings of an earlier snapshot, or None) too, so that it does not change when pages come and
+    go; a root cause and a place that is no page have none, and a finding that is a group already (it has
+    `examples`) keeps its own. count adds up the `count` of the findings (1 each), previous does it for `before`.
+    Each group is {id, kind, site, property, code, severity (the worst), source, reason, pattern, count,
+    previous, change, since, examples (the first 3: where, detail, link), action, link, under (the id of the group
+    of the root cause), absorbs (the findings its root cause explains)}; property, link and since are for the
+    caller to set. members=True adds `members`, every finding as {where, detail, link, finding}. Ids g1... run
+    by site (no site last), root causes first, severity, count."""
+
+    def base(f):
+        reason = f["finding"] if f["code"] in STATE_CODES else ""
+        return site_of(f["where"]), f["code"], reason, f["action"]
+
+    places = {}
+    for f in [*findings, *(before or [])]:
+        if PLACE.match(f["where"]) and f["code"] not in ABSORBS and "examples" not in f:
+            places.setdefault(base(f), set()).add(f["where"])
+    patterns = {k: urltools.url_patterns(sorted(v)) for k, v in places.items()}
+
+    def key(f):
+        site = site_of(f["where"])
+        if "examples" in f:
+            pattern = f["where"][len(site) :]
+        else:
+            pattern = patterns.get(base(f), {}).get(f["where"], "")
+        return (*base(f), pattern, f.get("under", ""))
+
+    found, past = {}, {}
+    for f in findings:
+        found.setdefault(key(f), []).append(f)
+    for f in before or []:
+        past[key(f)] = past.get(key(f), 0) + f.get("count", 1)
+    groups = []
+    for k, fs in found.items():
+        site, code, reason, action, pattern, _ = k
+        rows = [
+            e
+            for f in sorted(fs, key=lambda f: f["where"])
+            for e in f.get("examples")
+            or [
+                {
+                    "where": f["where"],
+                    "detail": f.get("detail") or f["finding"],
+                    "link": f.get("link"),
+                }
+            ]
+        ]
+        count = sum(f.get("count", 1) for f in fs)
+        groups.append(
+            {
+                "kind": "urls" if "examples" in fs[0] else "pages",
+                "site": site,
+                "property": None,
+                "code": code,
+                "severity": min((f["severity"] for f in fs), key=SEVERITIES.get),
+                "source": fs[0]["source"],
+                "reason": reason,
+                "pattern": pattern,
+                "count": count,
+                "previous": None if before is None else past.get(k, 0),
+                "change": None if before is None else count - past.get(k, 0),
+                "since": None,
+                "examples": rows[:3],
+                "action": action,
+                "link": None,
+                "under": k[5],
+                "absorbs": 0,
+                **({"members": rows} if members else {}),
+                "_roots": [f"{f['code']} {f['where']}" for f in fs],
+            }
+        )
+    explained = {}
+    for g in groups:
+        explained[g["under"]] = explained.get(g["under"], 0) + g["count"]
+    for g in groups:
+        if g["code"] in ABSORBS:
+            g["absorbs"] = sum(explained.get(r, 0) for r in g["_roots"])
+    groups.sort(
+        key=lambda g: (
+            g["site"] == "",
+            g["site"],
+            not g["absorbs"],
+            SEVERITIES[g["severity"]],
+            -g["count"],
+            g["code"],
+            g["pattern"],
+        )
+    )
+    ids = {}
+    for n, g in enumerate(groups, 1):
+        g["id"] = f"g{n}"
+        ids.update(dict.fromkeys(g["_roots"], g["id"]))
+    for g in groups:
+        g["under"] = ids.get(g["under"]) if g["under"] else None
+        del g["_roots"]
+    return [{"id": g.pop("id"), **g} for g in groups]
+
+
+def findings_doc(findings, before=None, members=False):
+    """The findings sorted, how many of each severity, and their groups (see group_findings)."""
     findings = sorted(
-        findings, key=lambda x: (order[x["severity"]], x["source"], x["where"])
+        findings, key=lambda x: (SEVERITIES[x["severity"]], x["source"], x["where"])
     )
     return {
         "findings": findings,
-        "counts": {s: sum(x["severity"] == s for x in findings) for s in order},
+        "counts": {s: sum(x["severity"] == s for x in findings) for s in SEVERITIES},
+        "groups": group_findings(findings, before, members),
     }
 
 
@@ -391,12 +505,82 @@ def findings_table(findings, title=None):
     return t
 
 
-def show_findings(d):
+def short_place(where, site):
+    """The place of a finding without its host, when it has one."""
+    return where[len(site) :] if site and where.startswith(f"{site}/") else where
+
+
+def show_group(g, all=False, indent=""):
+    """One group: its header, its examples (all its members with all), the fix and the Search Console link."""
+    label = g["reason"] or CODES[g["code"]]
+    n = g["count"]
+    unit = ("URL" if g["kind"] == "urls" else "page" if g["pattern"] else "finding") + (
+        "" if n == 1 else "s"
+    )
+    change = g["change"]
+    trend = (
+        ""
+        if change is None
+        else "new"
+        if g["previous"] == 0
+        else "same"
+        if change == 0
+        else f"{change:+d}"
+    )
+    out.print(
+        f"{indent}[{g['severity']}]{LABELS[g['severity']]:<4}[/]  "
+        f"{escape(printable(label))}: {n} {unit}"
+        + (f" like {escape(printable(g['pattern']))}" if g["pattern"] and n > 1 else "")
+        + (
+            f"  [muted]({trend} since snapshot {g['since']['snapshot']})[/]"
+            if trend and g["since"]
+            else ""
+        )
+        + (f"  [muted]explains {g['absorbs']} more findings[/]" if g["absorbs"] else "")
+    )
+    shown = g.get("members") if all and g.get("members") else g["examples"]
+    for e in shown:
+        what = e["detail"] or ""
+        out.print(
+            f"{indent}  {escape(printable(short_place(e['where'], g['site'])))}"
+            + (f"  [muted]{escape(printable(what))}[/]" if what else "")
+        )
+    if len(shown) < n and g["kind"] == "pages":
+        out.print(f"{indent}  [muted]and {n - len(shown)} more[/]")
+    out.print(f"{indent}  [muted]fix:[/] {escape(printable(g['action']))}")
+    if g["link"]:
+        out.print(f"{indent}  [muted]Search Console:[/] {escape(printable(g['link']))}")
+
+
+def show_groups(groups, all=False):
+    """The groups by site. A group a root cause explains is hidden, and with all shown under that root."""
+    kids = {}
+    for g in groups:
+        if g["under"]:
+            kids.setdefault(g["under"], []).append(g)
+    site = None
+    for g in groups:
+        if g["under"]:
+            continue
+        if g["site"] != site:
+            site = g["site"]
+            tail = " (not tracked)" if g["code"] == "google-host-untracked" else ""
+            out.print(f"\n[strong]{escape(printable(site or '(no site)'))}{tail}[/]")
+        show_group(g, all)
+        for k in kids.get(g["id"], []) if all else []:
+            show_group(k, all, "  ")
+
+
+def show_findings(d, all=False):
+    """The groups of a findings document, then one line that counts them."""
     if not d["findings"]:
         out.print("[good]nothing to report[/]")
         return
-    out.print(findings_table(d["findings"]))
+    show_groups(d["groups"], all)
     c = d["counts"]
+    shown = sum(all or not g["under"] for g in d["groups"])
     out.print(
-        f"\n[error]{c['error']} errors[/], [warning]{c['warning']} warnings[/], [info]{c['info']} notes[/]"
+        f"\n{shown} groups from {len(d['findings'])} findings: [error]{c['error']} errors[/], "
+        f"[warning]{c['warning']} warnings[/], [info]{c['info']} notes[/]"
+        + ("" if all else "; indexwatch issues --all shows every finding")
     )

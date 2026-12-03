@@ -20,6 +20,7 @@ from indexwatch import (
     doctor,
     engines,
     output,
+    reports,
     snapshots,
     submit,
     sync,
@@ -37,7 +38,10 @@ a first session, in this order:
   indexwatch changes --since 7           ... between the latest and one at least 7 days older (or a date)
   indexwatch status                      one screen from the latest snapshot (no arguments off a terminal prints it too)
   indexwatch ui                          browse the snapshots in the terminal (no arguments on a terminal opens it)
-  indexwatch issues                      the findings stored with the latest snapshot, with a suggested action
+  indexwatch issues                      the findings of the latest snapshot in groups, with a suggested action
+  indexwatch issues --all                every finding, also those a root cause explains
+  indexwatch import                      read the newest Search Console export (Indexing > Pages) from ~/Downloads
+  indexwatch import --refresh            ... then inspect its URLs again within the daily budget: how many are fixed
   indexwatch sites                       the sites the engines and the config know, and which are tracked
   indexwatch submit                      dry run: stale or pending sitemaps, Bing and Google
   indexwatch submit --apply --force      resubmit every sitemap to both
@@ -61,7 +65,7 @@ colors and bold switch off by themselves when piped; set NO_COLOR=1 for plain te
 
 exit codes:
   0  ran, nothing to act on
-  1  ran and found problems: check or issues with an error, changes or sync where something got worse, a failed submission, list sync with changes to make
+  1  ran and found problems: check or issues with an error, changes or sync where something got worse, a failed submission, list sync with changes to make, import --refresh with URLs that still have the reported problem
   2  usage or setup error: missing key, bad config, a key the engine rejects, a sync started while another one runs
   3  an API or the network failed, or lookups kept failing; 3 takes precedence over 1, and the JSON
      document still carries the findings and problem counts. Google lookups left over by inspect_budget
@@ -274,6 +278,37 @@ def add_snapshot_commands(sub, add):
         "the findings stored with the latest snapshot, each with a suggested action (reads the history, no network)",
     )
     s.add_argument("--site", metavar="HOST", help="only this site's findings")
+    s.add_argument(
+        "--all",
+        action="store_true",
+        help="every finding, also those a root cause explains, not only three examples of each group",
+    )
+    s = add(
+        sub,
+        "import",
+        reports.cmd_import,
+        "read a Search Console Page indexing export into the history (reads the export; writes only its own files)\n"
+        "Takes the overview (Indexing > Pages > Export) or the drill-down of one reason: a ZIP, a folder of CSV files "
+        "or a CSV file. Without PATH, the newest exports in the folders of import_dirs "
+        "(default ~/Downloads and the config folder) are read. The same export again changes nothing. "
+        "With --refresh the URLs of the drill-downs are inspected again within the daily budget, to show how many are fixed.",
+    )
+    s.add_argument(
+        "path",
+        nargs="?",
+        metavar="PATH",
+        help="the export: a ZIP, a folder or a CSV file (default: look in import_dirs)",
+    )
+    s.add_argument(
+        "--refresh",
+        action="store_true",
+        help="also inspect the URLs of the imported drill-downs again (needs Google; uses the daily budget)",
+    )
+    s.add_argument(
+        "--property",
+        metavar="PROP",
+        help="the Search Console property, like sc-domain:example.com (default: from the file name)",
+    )
     add(
         sub,
         "ui",

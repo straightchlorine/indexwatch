@@ -75,9 +75,6 @@ SOURCES = (
 )  # where a known URL came from, the most trusted first
 LOCK_FILE = "sync.lock"
 
-# what one Google lookup of a URL makes (its place is the URL without the scheme); the sitemap findings are not
-URL_GOOGLE = "source='Google' AND code NOT LIKE 'google-sitemap-%'"
-
 FINDING_COLS = "snapshot_id, code, severity, source, host, place, finding, action"
 FINDING_KEYS = (
     "code",
@@ -522,8 +519,8 @@ def set_pages(conn, snap, host, urls):
     """The pages of a site in a snapshot, from its sitemaps: {url: lastmod}. A new page starts as a copy of the
     URL's latest earlier row (values and checked dates); a page already in the snapshot keeps its values; a page
     no longer listed is dropped from this snapshot. A URL that another host already has in the snapshot stays
-    with that host. A new page also copies the Google findings of that same earlier row, so the findings of a
-    source stay with the values of that source. Returns the pages this host owns, {url: lastmod}."""
+    with that host. The findings are not copied: sync works them out when it writes the site. Returns the pages
+    this host owns, {url: lastmod}."""
     taken = {
         r[0]
         for r in conn.execute(
@@ -532,15 +529,13 @@ def set_pages(conn, snap, host, urls):
     }
     urls = {u: lm for u, lm in urls.items() if u not in taken}
     cols = ", ".join(VALUES)
-    copied = []
     for url, lastmod in urls.items():
-        if conn.execute(
+        conn.execute(
             f"INSERT OR IGNORE INTO page(snapshot_id, url, host, lastmod, {cols}) "
             f"SELECT ?, url, ?, ?, {cols} FROM page WHERE url=? AND snapshot_id<? "
             "ORDER BY snapshot_id DESC LIMIT 1",
             (snap, host, lastmod, url, snap),
-        ).rowcount:
-            copied.append(url)
+        )
         conn.execute(
             "INSERT OR IGNORE INTO page(snapshot_id, url, host, lastmod) VALUES (?, ?, ?, ?)",
             (snap, url, host, lastmod),
@@ -549,52 +544,12 @@ def set_pages(conn, snap, host, urls):
             "UPDATE page SET host=?, lastmod=? WHERE snapshot_id=? AND url=?",
             (host, lastmod, snap, url),
         )
-    copy_url_findings(conn, snap, host, copied)
     for (url,) in conn.execute(
         "SELECT url FROM page WHERE snapshot_id=? AND host=?", (snap, host)
     ).fetchall():
         if url not in urls:
             conn.execute("DELETE FROM page WHERE snapshot_id=? AND url=?", (snap, url))
     return urls
-
-
-def copy_url_findings(conn, snap, host, urls):
-    """Give each URL the Google findings of the earlier snapshot its page row was copied from. Each source
-    snapshot is read once, whatever the number of URLs."""
-    source = {
-        url: conn.execute(
-            "SELECT max(snapshot_id) FROM page WHERE url=? AND snapshot_id<?",
-            (url, snap),
-        ).fetchone()[0]
-        for url in urls
-    }
-    found = {}  # source snapshot -> {place: its findings}
-    for src in set(source.values()):
-        found[src] = by_place = {}
-        for row in conn.execute(
-            "SELECT code, severity, source, place, finding, action, data FROM finding "
-            f"WHERE snapshot_id=? AND {URL_GOOGLE}",
-            (src,),
-        ):
-            by_place.setdefault(row["place"], []).append(row)
-    conn.executemany(
-        f"INSERT INTO finding({FINDING_COLS}, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            (
-                snap,
-                r["code"],
-                r["severity"],
-                r["source"],
-                host,
-                r["place"],
-                r["finding"],
-                r["action"],
-                r["data"],
-            )
-            for url, src in source.items()
-            for r in found[src].get(url.split("://", 1)[-1], [])
-        ],
-    )
 
 
 def update_page(conn, snap, url, **values):
@@ -728,16 +683,6 @@ def get_findings(conn, snap, host=None, source=None):
 def replace_findings(conn, snap, host, findings):
     """The findings of one host in a snapshot (host "" = not tied to a site), replacing what was there."""
     conn.execute("DELETE FROM finding WHERE snapshot_id=? AND host=?", (snap, host))
-    add_findings(conn, snap, host, findings)
-
-
-def replace_url_findings(conn, snap, host, place, findings):
-    """The Google findings of one URL (`place`) in a snapshot, replacing what was there. Called in the same
-    transaction as the URL's new values."""
-    conn.execute(
-        f"DELETE FROM finding WHERE snapshot_id=? AND place=? AND {URL_GOOGLE}",
-        (snap, place),
-    )
     add_findings(conn, snap, host, findings)
 
 
