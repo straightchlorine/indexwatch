@@ -1338,17 +1338,17 @@ async def test_report_groups_are_listed_after_the_findings_and_their_urls_are_th
         got = rows(app)
         assert [r[:3] for r in got] == [
             ["+", "error", "a.dev"],  # the root cause; its two findings are inside it
-            ["+", "error", PROP],
             ["+", "warning", PROP],
+            ["+", "info", PROP],  # validated: nothing to do
         ]
         assert got[1][3:] == [f"{CRAWLED} (Failed)", "12", ""]
         assert got[2][3:] == ["Soft 404 (Passed)", "3", ""]
         await press(pilot, "down", "enter")  # open the critical reason
         assert [r[0] for r in rows(app)] == ["+", "-", "", "", "", "+"]
         assert [r[3] for r in rows(app)[2:5]] == [
-            "  https://a.dev/a  fixed: Submitted and indexed",
-            f"  https://a.dev/gone  still: {CRAWLED}",
-            "  https://a.dev/later  not inspected since the import",
+            "  a.dev/a  fixed: Submitted and indexed",
+            f"  a.dev/gone  still: {CRAWLED}",
+            "  a.dev/later  not inspected since the import",
         ]
         await press(pilot, "g")  # a group row: its Search Console page
         assert web == [REPORT_LINK]

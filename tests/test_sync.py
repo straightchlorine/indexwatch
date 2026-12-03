@@ -18,6 +18,7 @@ from helpers import (
     D0,
     HTMLH,
     KEY,
+    PAGE_COLS,
     REAL_GSC,
     V1_SCHEMA,
     FakeResp,
@@ -993,7 +994,7 @@ def test_schema_version_wal_and_directory_mode(tmp_path):
     assert conn.execute("PRAGMA user_version").fetchone()[0] == store.VERSION == 3
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     cols = [r[1] for r in conn.execute("PRAGMA table_info(page)")]
-    assert tuple(cols) == store.PAGE_COLS
+    assert tuple(cols) == PAGE_COLS
     tables = {
         r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
     }

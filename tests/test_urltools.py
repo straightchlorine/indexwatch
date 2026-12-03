@@ -10,6 +10,12 @@ def patterns(urls):
     return set(urltools.url_patterns(urls).values())
 
 
+def test_host_is_the_netloc_in_lower_case():
+    assert urltools.host("HTTPS://Wiki.Example.DEV/T/X") == "wiki.example.dev"
+    assert urltools.host("http://a.dev:8080/x?y=1") == "a.dev:8080"
+    assert urltools.host("not a url") == ""
+
+
 def test_the_real_wiki_urls_make_two_patterns_by_query():
     urls = [
         r["keys"][0]
@@ -19,10 +25,10 @@ def test_the_real_wiki_urls_make_two_patterns_by_query():
     ]
     assert (
         len(urls) > 25
-        and any("?budget=" in u for u in urls)
+        and any("?size=" in u for u in urls)
         and any("?" not in u for u in urls)
     )
-    assert patterns(urls) == {"/t/{slug}?budget={n}", "/t/{slug}"}
+    assert patterns(urls) == {"/t/{slug}?size={n}", "/t/{slug}"}
 
 
 def test_the_real_blog_and_portal_urls_make_one_slug_each():
@@ -113,16 +119,16 @@ def test_a_trailing_slash_is_part_of_the_shape():
 @pytest.mark.parametrize(
     "url, names, want",
     [
-        ("https://a.dev/t/X?budget=8000", None, "https://a.dev/t/X"),
+        ("https://a.dev/t/X?size=8000", None, "https://a.dev/t/X"),
         (
-            "https://a.dev/t/X?budget=8000&sort=new",
-            {"budget"},
+            "https://a.dev/t/X?size=8000&sort=new",
+            {"size"},
             "https://a.dev/t/X?sort=new",
         ),
-        ("https://a.dev/t/X?budget=8000", {"sort"}, "https://a.dev/t/X?budget=8000"),
+        ("https://a.dev/t/X?size=8000", {"sort"}, "https://a.dev/t/X?size=8000"),
         ("https://a.dev/t/X?a=1&a=2&b", {"a"}, "https://a.dev/t/X?b"),
-        ("https://a.dev/t/X", {"budget"}, "https://a.dev/t/X"),
-        ("https://a.dev/t/X?budget=1#top", None, "https://a.dev/t/X#top"),
+        ("https://a.dev/t/X", {"size"}, "https://a.dev/t/X"),
+        ("https://a.dev/t/X?size=1#top", None, "https://a.dev/t/X#top"),
     ],
 )
 def test_without_query_drops_the_parameters_named_or_all(url, names, want):

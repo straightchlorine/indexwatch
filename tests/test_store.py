@@ -4,7 +4,7 @@ findings with extra keys, the Google answers, the known URLs and the imported re
 import sqlite3
 
 import pytest
-from helpers import V1_SCHEMA, V2_SCHEMA
+from helpers import PAGE_COLS, V1_SCHEMA, V2_SCHEMA
 
 from indexwatch import output, store
 
@@ -59,7 +59,7 @@ def test_an_older_file_is_migrated_and_keeps_its_rows(tmp_path, schema):
     assert shape(conn) == shape(
         fresh
     )  # the migration and a new file make the same tables
-    assert [r[1] for r in conn.execute("PRAGMA table_info(page)")] == [*store.PAGE_COLS]
+    assert [r[1] for r in conn.execute("PRAGMA table_info(page)")] == [*PAGE_COLS]
     conn.close()
     fresh.close()
 
@@ -187,6 +187,38 @@ def test_answers_are_kept_per_url_and_day(tmp_path):
         "https://a.dev/": a1
     }
     assert store.answers(conn, []) == {}
+    conn.close()
+
+
+def test_answers_asks_for_many_keys_in_few_queries_and_the_later_key_of_a_url_wins(
+    tmp_path, monkeypatch
+):
+    conn = store.open_db(tmp_path)
+    monkeypatch.setattr(store, "ANSWER_BATCH", 4)
+    keys = []
+    for n in range(10):
+        url = f"https://a.dev/{n}"
+        store.save_answer(conn, url, "2026-11-01", "sc-domain:a.dev", {"n": n})
+        keys.append((url, "2026-11-01"))
+    store.save_answer(
+        conn, "https://a.dev/0", "2026-11-02", "sc-domain:a.dev", {"n": "later"}
+    )
+    queries = []
+    conn.set_trace_callback(queries.append)
+    got = store.answers(
+        conn,
+        [*keys, ("https://a.dev/x", "2026-11-01"), ("https://a.dev/0", "2026-11-02")],
+    )
+    conn.set_trace_callback(None)
+    assert len(queries) == 3  # 12 keys in batches of 4, not a query for each
+    assert got == {
+        **{f"https://a.dev/{n}": {"n": n} for n in range(1, 10)},
+        "https://a.dev/0": {"n": "later"},
+    }
+    assert store.answers(conn, iter(keys[:2])) == {
+        "https://a.dev/0": {"n": 0},
+        "https://a.dev/1": {"n": 1},
+    }
     conn.close()
 
 

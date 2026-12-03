@@ -473,7 +473,7 @@ def test_failures_survive_a_resume_that_names_another_host(
     assert calls_of(tmp_path) == [(D0, "sc-domain:a.dev", 5)]
 
 
-def test_a_fresh_run_starts_with_the_full_budget_and_counts_its_calls(
+def test_a_fresh_run_stays_within_the_budget_of_the_day(
     cfg, monkeypatch, capsys, tmp_path, today
 ):
     conf(cfg, tmp_path, "inspect_budget = 2\n")
@@ -483,9 +483,15 @@ def test_a_fresh_run_starts_with_the_full_budget_and_counts_its_calls(
     w.forget()
     sync_json(monkeypatch, capsys)  # the same day: nothing left
     assert w.inspected == []
-    sync_json(monkeypatch, capsys, "--fresh")
+    sync_json(
+        monkeypatch, capsys, "--fresh"
+    )  # --fresh makes every page stale, not the budget bigger
+    assert w.inspected == []
+    assert calls_of(tmp_path) == [(D0, "sc-domain:a.dev", 2)]
+    today(1)
+    sync_json(monkeypatch, capsys, "--fresh")  # the next day the budget is new
     assert len(w.inspected) == 2
-    assert calls_of(tmp_path) == [(D0, "sc-domain:a.dev", 4)]
+    assert calls_of(tmp_path)[-1][1:] == ("sc-domain:a.dev", 2)
 
 
 def test_a_skipped_inspection_is_not_a_call(cfg, monkeypatch, capsys, tmp_path, today):
@@ -745,7 +751,7 @@ def test_traffic_tells_which_urls_google_saw_as_it_wrote_them(today, monkeypatch
         lambda body: [
             row("https://a.dev/a/", 5, 50, 3),
             row("https://a.dev/a", 1, 10, 8),
-            row("https://a.dev/t/X?budget=8000", 0, 4, 9),
+            row("https://a.dev/t/X?size=8000", 0, 4, 9),
         ],
     )
     seen = {}
@@ -755,11 +761,11 @@ def test_traffic_tells_which_urls_google_saw_as_it_wrote_them(today, monkeypatch
     assert seen == {
         "https://a.dev/a/": 50,
         "https://a.dev/a": 10,
-        "https://a.dev/t/X?budget=8000": 4,
+        "https://a.dev/t/X?size=8000": 4,
     }
     assert sorted(traffic) == [
         "https://a.dev/a",
-        "https://a.dev/t/X?budget=8000",
+        "https://a.dev/t/X?size=8000",
     ]  # the merge is as before
     assert (
         google_api.google_page_traffic(gather.TRAFFIC_DAYS, "sc-domain:a.dev") == traffic
@@ -774,7 +780,7 @@ def test_the_real_search_rows_are_all_seen(today, monkeypatch):
         gather.TRAFFIC_DAYS, "sc-domain:example.dev", seen=seen
     )
     assert len(seen) == len(rows) > 100
-    assert seen["https://wiki.example.dev/t/Rojda_Sekers%C3%B6z?budget=8000"] == 2
+    assert seen["https://wiki.example.dev/t/Rojda_Sekers%C3%B6z?size=8000"] == 2
 
 
 def test_sync_stores_each_answer_by_url_and_day_and_none_for_a_failure(

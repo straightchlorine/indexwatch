@@ -93,7 +93,7 @@ def test_a_group_is_a_site_a_code_a_reason_an_action_and_a_url_pattern():
 
 def test_the_site_of_a_place():
     assert output.site_of("a.dev/x") == "a.dev"
-    assert output.site_of("a.dev: ?budget=") == "a.dev"
+    assert output.site_of("a.dev: ?size=") == "a.dev"
     assert output.site_of("a.dev: Title / with a slash") == "a.dev"
     assert output.site_of("a.dev") == "a.dev"
     assert output.site_of("-") == ""
@@ -108,10 +108,10 @@ def test_the_worst_severity_is_the_groups_and_examples_stop_at_three_unless_memb
 
 
 def test_a_group_finding_counts_its_urls_and_keeps_its_pattern_and_examples():
-    ex = [{"where": "wiki.example.dev/t/a?budget=8000", "detail": "d", "link": None}]
+    ex = [{"where": "wiki.example.dev/t/a?size=8000", "detail": "d", "link": None}]
     f = [
         nf(
-            "wiki.example.dev/t/{slug}?budget={n}",
+            "wiki.example.dev/t/{slug}?size={n}",
             code="google-urls-not-indexed",
             count=14,
             examples=ex,
@@ -119,7 +119,7 @@ def test_a_group_finding_counts_its_urls_and_keeps_its_pattern_and_examples():
         nf("wiki.example.dev/t/x", code="google-urls-not-indexed"),
     ]
     groups = output.group_findings(f)
-    g = by(groups, pattern="/t/{slug}?budget={n}")
+    g = by(groups, pattern="/t/{slug}?size={n}")
     assert (g["kind"], g["count"], g["examples"]) == ("urls", 14, ex)
     assert by(groups, pattern="/t/x")["count"] == 1
 
@@ -141,6 +141,21 @@ def test_count_previous_and_change_against_the_earlier_snapshot():
         x for x in groups if x["reason"] == "Soft 404"
     ]  # what went away is for `changes`
     assert by(output.group_findings(now), pattern="/en/{slug}")["previous"] is None
+
+
+def test_previous_counts_the_urls_of_a_group_finding_of_the_earlier_snapshot():
+    ex = [{"where": "wiki.example.dev/t/a?size=8000", "detail": "d", "link": None}]
+
+    def group(n):
+        return nf(
+            "wiki.example.dev/t/{slug}?size={n}",
+            code="google-urls-not-indexed",
+            count=n,
+            examples=ex,
+        )
+
+    (g,) = output.group_findings([group(10)], [group(14)])
+    assert (g["count"], g["previous"], g["change"]) == (10, 14, -4)
 
 
 def test_the_pattern_does_not_change_when_pages_come_and_go():
@@ -273,7 +288,7 @@ def test_issues_hides_what_a_root_cause_explains_until_all(
     snap(tmp_path, T3, {"a.dev": f})
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert code == 1  # the error counts, whatever is explained
-    assert "a sitemap the site lists is not in Search Console: 1 finding" in out
+    assert "a sitemap the site lists is not in Search Console: 1 sitemap" in out
     assert "explains 2 more findings" in out and CRAWLED not in out
     assert "1 groups from 3 findings: 1 errors, 2 warnings, 0 notes" in out
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--all")
@@ -379,6 +394,7 @@ def test_issues_json_keeps_every_finding_and_adds_the_groups(
         "reason",
         "pattern",
         "count",
+        "places",
         "previous",
         "change",
         "since",
@@ -406,6 +422,89 @@ def test_the_host_of_an_untracked_site_is_marked(cfg, monkeypatch, capsys, tmp_p
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert "\nother.dev (not tracked)\n" in out
     assert 'fix: track it: add [sites."other.dev"] to the config' in out
+
+
+def test_a_host_with_many_urls_is_one_host_not_a_thousand_findings(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    f = [
+        nf(
+            "other.dev",
+            code="google-host-untracked",
+            finding="1219 URLs of other.dev have Google impressions in the last 28 days, but the host is not tracked",
+            action='track it: add [sites."other.dev"] to the config',
+            property="sc-domain:a.dev",
+            count=1219,
+        )
+    ]
+    snap(tmp_path, T3, {"": f})
+    _, out, _ = run_cli(monkeypatch, capsys, "issues")
+    assert "not tracked: 1 host" in out
+    assert "1219 findings" not in out and "more" not in out
+    (g,) = output.group_findings(f)
+    assert (g["count"], g["places"]) == (
+        1,
+        1,
+    )  # the 1219 URLs stay in the finding and its text
+
+
+def test_a_group_counts_in_the_unit_of_its_code_and_says_when_a_page_has_several():
+    sm = [
+        nf(
+            f"a.dev/s{n}.xml",
+            code="google-sitemap-unsubmitted",
+            sev="error",
+            finding="x",
+            action="submit",
+        )
+        for n in range(2)
+    ]
+    (g,) = output.group_findings(sm)
+    assert output.count_text(g) == "2 sitemaps"
+    (g,) = output.group_findings(sm[:1])
+    assert output.count_text(g) == "1 sitemap"
+    rich = [
+        nf(
+            "a.dev/blog/bad",
+            code="google-rich-results",
+            finding=f'Breadcrumbs: Missing field "{x}"',
+            action="fix it",
+            **({"detail": "2 items"} if x == "name" else {}),
+        )
+        for x in ("name", "item")
+    ]
+    (g,) = output.group_findings(rich, members=True)
+    assert (g["count"], g["places"]) == (2, 1)
+    assert output.count_text(g) == "2 findings on 1 page"
+    assert [e["detail"] for e in g["examples"]] == [
+        'Breadcrumbs: Missing field "name" (2 items)',
+        'Breadcrumbs: Missing field "item"',
+    ]  # the message stays when there is a detail too
+    more = [nf(f"a.dev/p{n}", code="shell", finding="x") for n in range(3)]
+    (g,) = output.group_findings(more)
+    assert output.count_text(g) == "3 pages"
+
+
+def test_two_findings_on_one_page_are_not_two_pages_in_the_issues_text(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    rich = [
+        nf(
+            "a.dev/blog/bad",
+            code="google-rich-results",
+            sev="error",
+            finding=f'Breadcrumbs: Missing field "{x}"',
+            action="fix it",
+        )
+        for x in ("name", "item")
+    ]
+    snap(tmp_path, T3, {"a.dev": rich})
+    _, out, _ = run_cli(monkeypatch, capsys, "issues")
+    assert "rich results problem: 2 findings on 1 page" in out and "2 pages" not in out
+    assert out.count("/blog/bad") == 2
+    assert 'Missing field "name"' in out and 'Missing field "item"' in out
 
 
 def test_remote_text_in_a_group_has_no_control_characters(

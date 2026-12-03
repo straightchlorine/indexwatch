@@ -461,18 +461,6 @@ def group_row(g, open_, indent):
         label += f": {g['pattern']}"
     elif g["kind"] == "report" and g["validation"]:
         label += f" ({g['validation']})"
-    change = g["change"]
-    trend = (
-        ""
-        if change is None
-        else "new"
-        if g["previous"] == 0
-        else "same"
-        if change == 0
-        else f"{change:+d}"
-    )
-    n = g["count"]
-    unit = ("URL" if g["kind"] == "urls" else "page") + ("" if n == 1 else "s")
     return Row(
         g["id"],
         [
@@ -480,11 +468,11 @@ def group_row(g, open_, indent):
             txt(g["severity"], style=output.STYLE[g["severity"]]),
             txt(g["site"] or "-"),
             txt(f"{indent}{label}"),
-            txt(n, True),
-            txt(trend),
+            txt(g["count"], True),
+            txt(output.trend(g["previous"], g["change"])),
         ],
         host=g["site"] or None,
-        note=f"{label}: {n} {unit}"
+        note=f"{label}: {output.count_text(g)}"
         + (f"  ->  fix: {g['action']}" if g["action"] else ""),
         group=g["id"],
         head=True,
@@ -495,7 +483,9 @@ def group_row(g, open_, indent):
 def member_row(data, g, i, m, indent):
     """The row of one member of a group: where it is and what is said about it; Enter opens its page."""
     url = data.url_of(urltools.bare(m["where"]))
-    where = output.short_place(m["where"], g["site"])
+    where = output.short_place(
+        urltools.bare(m["where"]), g["site"]
+    )  # a report's URLs have a scheme
     return Row(
         f"{g['id']}:{i}",
         [

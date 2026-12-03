@@ -369,7 +369,7 @@ def test_doctor_lists_a_host_with_google_impressions_that_is_not_tracked(
         {
             "sc-domain:a.dev": {
                 "https://a.dev/x": 5,
-                "https://wiki.a.dev/t/a?budget=1": 3,
+                "https://wiki.a.dev/t/a?size=1": 3,
                 "https://wiki.a.dev/t/b": 2,
             }
         },

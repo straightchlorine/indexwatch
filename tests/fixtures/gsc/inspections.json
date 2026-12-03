@@ -104,7 +104,7 @@
    "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
   }
  },
- "https://example.dev/blog/voice-interrupt-handling": {
+ "https://example.dev/blog/speech-interrupt-handling": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=gm2TXPec99lt4j7ewnBdkQ&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -113,15 +113,15 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-09-15T07:10:06Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://example.dev/blog/voice-interrupt-handling",
-   "userCanonical": "https://example.dev/blog/voice-interrupt-handling",
+   "googleCanonical": "https://example.dev/blog/speech-interrupt-handling",
+   "userCanonical": "https://example.dev/blog/speech-interrupt-handling",
    "referringUrls": [
     "https://example.dev/sitemap.xml"
    ],
    "crawledAs": "MOBILE"
   }
  },
- "https://example.dev/work/honeywatch": {
+ "https://example.dev/work/watchdog": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=vPKZjuI8v52ORO60eTlhUg&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -362,7 +362,7 @@
    "pageFetchState": "PAGE_FETCH_STATE_UNSPECIFIED"
   }
  },
- "https://wiki.example.dev/t/Rojda_Sekers%C3%B6z?budget=8000": {
+ "https://wiki.example.dev/t/Rojda_Sekers%C3%B6z?size=8000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=w7PUTtgy6Ud4zFKXZ1XnBg&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -371,15 +371,15 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-21T21:03:50Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/Rojda_Sekers%C3%B6z?budget=8000",
+   "googleCanonical": "https://wiki.example.dev/t/Rojda_Sekers%C3%B6z?size=8000",
    "userCanonical": "https://wiki.example.dev/t/Rojda_Sekers%C3%B6z",
    "referringUrls": [
-    "https://wiki.example.dev/t/Evil_(Swedish_TV_series)?budget=8000"
+    "https://wiki.example.dev/t/Evil_(Swedish_TV_series)?size=8000"
    ],
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/Suhaag_(1979_film)?budget=8000": {
+ "https://wiki.example.dev/t/Suhaag_(1979_film)?size=8000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=8ozGk5kHI9Q1smw7LKowOQ&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -388,15 +388,15 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-20T10:34:54Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/Suhaag_(1979_film)?budget=8000",
+   "googleCanonical": "https://wiki.example.dev/t/Suhaag_(1979_film)?size=8000",
    "userCanonical": "https://wiki.example.dev/t/Suhaag_(1979_film)",
    "referringUrls": [
-    "https://wiki.example.dev/t/Coolie_(1983_Hindi_film)?budget=8000"
+    "https://wiki.example.dev/t/Coolie_(1983_Hindi_film)?size=8000"
    ],
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/Tahoe_Biltmore?budget=8000": {
+ "https://wiki.example.dev/t/Tahoe_Biltmore?size=8000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=migID9oOucyuY5WPFGNWFA&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -405,7 +405,7 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-22T16:04:59Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/Tahoe_Biltmore?budget=8000",
+   "googleCanonical": "https://wiki.example.dev/t/Tahoe_Biltmore?size=8000",
    "userCanonical": "https://wiki.example.dev/t/Tahoe_Biltmore",
    "referringUrls": [
     "https://wiki.example.dev/t/Four_Seasons_Resort_The_Biltmore_Santa_Barbara"
@@ -413,7 +413,7 @@
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/%C3%81nimas_Trujano_(film)?budget=32000": {
+ "https://wiki.example.dev/t/%C3%81nimas_Trujano_(film)?size=32000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=-0VftOIRHhBPoOIOcrg72Q&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "PASS",
@@ -422,10 +422,10 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-20T03:38:13Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/%C3%81nimas_Trujano_(film)?budget=32000",
+   "googleCanonical": "https://wiki.example.dev/t/%C3%81nimas_Trujano_(film)?size=32000",
    "userCanonical": "https://wiki.example.dev/t/%C3%81nimas_Trujano_(film)",
    "referringUrls": [
-    "https://wiki.example.dev/t/Deep_River_(film)?budget=32000"
+    "https://wiki.example.dev/t/Deep_River_(film)?size=32000"
    ],
    "crawledAs": "MOBILE"
   },
@@ -443,7 +443,7 @@
    ]
   }
  },
- "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards?budget=32000": {
+ "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards?size=32000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=v1E-aB7U6i75TE02j5mSBw&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -452,16 +452,16 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-21T17:53:00Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards?budget=32000",
+   "googleCanonical": "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards?size=32000",
    "userCanonical": "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards",
    "referringUrls": [
-    "https://wiki.example.dev/t/7th_Japan_Film_Professional_Awards?budget=32000"
+    "https://wiki.example.dev/t/7th_Japan_Film_Professional_Awards?size=32000"
    ],
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/16th_Japan_Film_Professional_Awards?budget=32000": {
-  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Xh_18WF1st7EmOVz5n5A9A&utm_medium=link&utm_source=api",
+ "https://wiki.example.dev/t/16th_Japan_Film_Professional_Awards?size=32000": {
+  "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Xh_18WBLOGst7EmOVz5n5A9A&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
    "coverageState": "Crawled - currently not indexed",
@@ -469,15 +469,15 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-21T18:24:16Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/16th_Japan_Film_Professional_Awards?budget=32000",
+   "googleCanonical": "https://wiki.example.dev/t/16th_Japan_Film_Professional_Awards?size=32000",
    "userCanonical": "https://wiki.example.dev/t/16th_Japan_Film_Professional_Awards",
    "referringUrls": [
-    "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards?budget=32000"
+    "https://wiki.example.dev/t/10th_Japan_Film_Professional_Awards?size=32000"
    ],
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/1925_Indianapolis_500?budget=8000": {
+ "https://wiki.example.dev/t/1925_Indianapolis_500?size=8000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=bY6ZKgY3tr9YPh248FG8VA&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -486,15 +486,15 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-22T08:38:26Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/1925_Indianapolis_500?budget=8000",
+   "googleCanonical": "https://wiki.example.dev/t/1925_Indianapolis_500?size=8000",
    "userCanonical": "https://wiki.example.dev/t/1925_Indianapolis_500",
    "referringUrls": [
-    "https://wiki.example.dev/t/1935_Indianapolis_500?budget=8000"
+    "https://wiki.example.dev/t/1935_Indianapolis_500?size=8000"
    ],
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/1936_Belgian_general_election?budget=8000": {
+ "https://wiki.example.dev/t/1936_Belgian_general_election?size=8000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=arQxc7ssWD7sGNXscBqd2Q&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -503,7 +503,7 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-23T19:52:30Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/1936_Belgian_general_election?budget=8000",
+   "googleCanonical": "https://wiki.example.dev/t/1936_Belgian_general_election?size=8000",
    "userCanonical": "https://wiki.example.dev/t/1936_Belgian_general_election",
    "referringUrls": [
     "https://wiki.example.dev/t/1912_Belgian_general_election"
@@ -511,7 +511,7 @@
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/1977_in_New_Zealand_television?budget=32000": {
+ "https://wiki.example.dev/t/1977_in_New_Zealand_television?size=32000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=yWP0T6bRw8UBfZts7aC2eQ&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -520,15 +520,15 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-23T23:04:06Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/1977_in_New_Zealand_television?budget=32000",
+   "googleCanonical": "https://wiki.example.dev/t/1977_in_New_Zealand_television?size=32000",
    "userCanonical": "https://wiki.example.dev/t/1977_in_New_Zealand_television",
    "referringUrls": [
-    "https://wiki.example.dev/t/A_Week_of_It?budget=32000"
+    "https://wiki.example.dev/t/A_Week_of_It?size=32000"
    ],
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/1993_Buffalo_Bills_season?budget=32000": {
+ "https://wiki.example.dev/t/1993_Buffalo_Bills_season?size=32000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=HHNNPgQqxet0Y1kSZc1Hew&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "PASS",
@@ -537,10 +537,10 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-23T19:33:33Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/1993_Buffalo_Bills_season?budget=32000",
+   "googleCanonical": "https://wiki.example.dev/t/1993_Buffalo_Bills_season?size=32000",
    "userCanonical": "https://wiki.example.dev/t/1993_Buffalo_Bills_season",
    "referringUrls": [
-    "https://wiki.example.dev/t/1991_Buffalo_Bills_season?budget=32000"
+    "https://wiki.example.dev/t/1991_Buffalo_Bills_season?size=32000"
    ],
    "crawledAs": "MOBILE"
   },
@@ -558,7 +558,7 @@
    ]
   }
  },
- "https://wiki.example.dev/t/1996_in_architecture?budget=2000": {
+ "https://wiki.example.dev/t/1996_in_architecture?size=2000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=uls1lcNAUk87H6aheag0Qw&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "PASS",
@@ -567,10 +567,10 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-21T17:32:17Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/1996_in_architecture?budget=2000",
+   "googleCanonical": "https://wiki.example.dev/t/1996_in_architecture?size=2000",
    "userCanonical": "https://wiki.example.dev/t/1996_in_architecture",
    "referringUrls": [
-    "https://wiki.example.dev/t/7132_Thermal_Baths?budget=2000"
+    "https://wiki.example.dev/t/7132_Thermal_Baths?size=2000"
    ],
    "crawledAs": "MOBILE"
   },
@@ -588,7 +588,7 @@
    ]
   }
  },
- "https://wiki.example.dev/t/1997_Cannes_Film_Festival?budget=32000": {
+ "https://wiki.example.dev/t/1997_Cannes_Film_Festival?size=32000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=OcZC9-butUNIVgG8Ryn9Vw&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -597,15 +597,15 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-21T19:10:47Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/1997_Cannes_Film_Festival?budget=32000",
+   "googleCanonical": "https://wiki.example.dev/t/1997_Cannes_Film_Festival?size=32000",
    "userCanonical": "https://wiki.example.dev/t/1997_Cannes_Film_Festival",
    "referringUrls": [
-    "https://wiki.example.dev/t/1991_Cannes_Film_Festival?budget=32000"
+    "https://wiki.example.dev/t/1991_Cannes_Film_Festival?size=32000"
    ],
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/1999%E2%80%932000_First_League_of_FR_Yugoslavia?budget=32000": {
+ "https://wiki.example.dev/t/1999%E2%80%932000_First_League_of_FR_Yugoslavia?size=32000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=q3Brbn9B287PMMmFOBPsIg&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "NEUTRAL",
@@ -614,16 +614,16 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-20T03:36:43Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/1999%E2%80%932000_First_League_of_FR_Yugoslavia?budget=32000",
+   "googleCanonical": "https://wiki.example.dev/t/1999%E2%80%932000_First_League_of_FR_Yugoslavia?size=32000",
    "userCanonical": "https://wiki.example.dev/t/1999%E2%80%932000_First_League_of_FR_Yugoslavia",
    "referringUrls": [
-    "https://wiki.example.dev/t/1992%E2%80%9393_First_League_of_FR_Yugoslavia?budget=32000",
-    "https://wiki.example.dev/t/FK_Partizan?budget=32000"
+    "https://wiki.example.dev/t/1992%E2%80%9393_First_League_of_FR_Yugoslavia?size=32000",
+    "https://wiki.example.dev/t/FK_Partizan?size=32000"
    ],
    "crawledAs": "MOBILE"
   }
  },
- "https://wiki.example.dev/t/2003_Seattle_Seahawks_season?budget=32000": {
+ "https://wiki.example.dev/t/2003_Seattle_Seahawks_season?size=32000": {
   "inspectionResultLink": "https://search.google.com/search-console/inspect?resource_id=sc-domain:example.dev&id=Z0Rbx0ti86jCEQWKuD6Byg&utm_medium=link&utm_source=api",
   "indexStatusResult": {
    "verdict": "PASS",
@@ -632,10 +632,10 @@
    "indexingState": "INDEXING_ALLOWED",
    "lastCrawlTime": "2026-11-21T10:11:29Z",
    "pageFetchState": "SUCCESSFUL",
-   "googleCanonical": "https://wiki.example.dev/t/2003_Seattle_Seahawks_season?budget=32000",
+   "googleCanonical": "https://wiki.example.dev/t/2003_Seattle_Seahawks_season?size=32000",
    "userCanonical": "https://wiki.example.dev/t/2003_Seattle_Seahawks_season",
    "referringUrls": [
-    "https://wiki.example.dev/t/2009_Seattle_Seahawks_season?budget=32000"
+    "https://wiki.example.dev/t/2009_Seattle_Seahawks_season?size=32000"
    ],
    "crawledAs": "MOBILE"
   },
@@ -665,7 +665,7 @@
    "googleCanonical": "https://wiki.example.dev/t/Balcony_on_the_Moon",
    "userCanonical": "https://wiki.example.dev/t/Balcony_on_the_Moon",
    "referringUrls": [
-    "https://wiki.example.dev/t/Balcony_on_the_Moon?budget=32000"
+    "https://wiki.example.dev/t/Balcony_on_the_Moon?size=32000"
    ],
    "crawledAs": "MOBILE"
   }
@@ -682,7 +682,7 @@
    "googleCanonical": "https://wiki.example.dev/t/Brian_Greenspan",
    "userCanonical": "https://wiki.example.dev/t/Brian_Greenspan",
    "referringUrls": [
-    "https://wiki.example.dev/t/Brian_Greenspan?budget=2000"
+    "https://wiki.example.dev/t/Brian_Greenspan?size=2000"
    ],
    "crawledAs": "MOBILE"
   }
@@ -718,7 +718,7 @@
    "referringUrls": [
     "https://wiki.example.dev/sitemap.xml",
     "http://wiki.example.dev/",
-    "https://plugmcp.ai/mcp?sort=newest&transport=stdio&page=2"
+    "https://example.dev/links/?sort=newest&page=2"
    ],
    "crawledAs": "MOBILE"
   }
@@ -737,9 +737,9 @@
    "referringUrls": [
     "https://wiki.example.dev/sitemap.xml",
     "https://wiki.example.dev/t/Rogers_Pass_(Montana)",
-    "https://wiki.example.dev/t/TensorFlow?budget=8000",
+    "https://wiki.example.dev/t/TensorFlow?size=8000",
     "http://wiki.example.dev/",
-    "https://wiki.example.dev/t/VisionQuest?budget=32000",
+    "https://wiki.example.dev/t/VisionQuest?size=32000",
     "https://wiki.example.dev/"
    ],
    "crawledAs": "MOBILE"
@@ -758,7 +758,7 @@
    "userCanonical": "https://wiki.example.dev/t/",
    "referringUrls": [
     "https://wiki.example.dev/sitemap.xml",
-    "https://wiki.example.dev/t/Ciryl_Gane?budget=8000",
+    "https://wiki.example.dev/t/Ciryl_Gane?size=8000",
     "https://wiki.example.dev/t"
    ],
    "crawledAs": "MOBILE"
@@ -776,7 +776,7 @@
    "googleCanonical": "https://wiki.example.dev/t/13th_Youth_in_Film_Awards",
    "userCanonical": "https://wiki.example.dev/t/13th_Youth_in_Film_Awards",
    "referringUrls": [
-    "https://wiki.example.dev/t/13th_Youth_in_Film_Awards?budget=8000"
+    "https://wiki.example.dev/t/13th_Youth_in_Film_Awards?size=8000"
    ],
    "crawledAs": "MOBILE"
   },
@@ -806,7 +806,7 @@
    "googleCanonical": "https://wiki.example.dev/t/2012%E2%80%9313_Serbian_SuperLiga",
    "userCanonical": "https://wiki.example.dev/t/2012%E2%80%9313_Serbian_SuperLiga",
    "referringUrls": [
-    "https://wiki.example.dev/t/2012%E2%80%9313_Serbian_SuperLiga?budget=8000"
+    "https://wiki.example.dev/t/2012%E2%80%9313_Serbian_SuperLiga?size=8000"
    ],
    "crawledAs": "MOBILE"
   }
@@ -823,7 +823,7 @@
    "googleCanonical": "https://wiki.example.dev/t/2018%E2%80%9319_Premiership_Rugby_Cup",
    "userCanonical": "https://wiki.example.dev/t/2018%E2%80%9319_Premiership_Rugby_Cup",
    "referringUrls": [
-    "https://wiki.example.dev/t/2018%E2%80%9319_Premiership_Rugby_Cup?budget=8000"
+    "https://wiki.example.dev/t/2018%E2%80%9319_Premiership_Rugby_Cup?size=8000"
    ],
    "crawledAs": "MOBILE"
   },
@@ -853,7 +853,7 @@
    "googleCanonical": "https://wiki.example.dev/t/2025_Streamer_Awards",
    "userCanonical": "https://wiki.example.dev/t/2025_Streamer_Awards",
    "referringUrls": [
-    "https://wiki.example.dev/t/2025_Streamer_Awards?budget=2000"
+    "https://wiki.example.dev/t/2025_Streamer_Awards?size=2000"
    ],
    "crawledAs": "MOBILE"
   },
@@ -883,7 +883,7 @@
    "googleCanonical": "https://wiki.example.dev/t/2nd_Astra_Creative_Arts_Awards",
    "userCanonical": "https://wiki.example.dev/t/2nd_Astra_Creative_Arts_Awards",
    "referringUrls": [
-    "https://wiki.example.dev/t/2nd_Astra_Creative_Arts_Awards?budget=8000"
+    "https://wiki.example.dev/t/2nd_Astra_Creative_Arts_Awards?size=8000"
    ],
    "crawledAs": "MOBILE"
   }
@@ -900,7 +900,7 @@
    "googleCanonical": "https://wiki.example.dev/t/45th_Filmfare_Awards",
    "userCanonical": "https://wiki.example.dev/t/45th_Filmfare_Awards",
    "referringUrls": [
-    "https://wiki.example.dev/t/45th_Filmfare_Awards?budget=2000"
+    "https://wiki.example.dev/t/45th_Filmfare_Awards?size=2000"
    ],
    "crawledAs": "MOBILE"
   }
@@ -917,8 +917,8 @@
    "googleCanonical": "https://wiki.example.dev/t/52nd_Tony_Awards",
    "userCanonical": "https://wiki.example.dev/t/52nd_Tony_Awards",
    "referringUrls": [
-    "https://wiki.example.dev/t/52nd_Tony_Awards?budget=32000",
-    "https://wiki.example.dev/t/52nd_Tony_Awards?budget=8000"
+    "https://wiki.example.dev/t/52nd_Tony_Awards?size=32000",
+    "https://wiki.example.dev/t/52nd_Tony_Awards?size=8000"
    ],
    "crawledAs": "MOBILE"
   }
@@ -935,7 +935,7 @@
    "googleCanonical": "https://wiki.example.dev/t/56th_Filmfare_Awards",
    "userCanonical": "https://wiki.example.dev/t/56th_Filmfare_Awards",
    "referringUrls": [
-    "https://wiki.example.dev/t/56th_Filmfare_Awards?budget=32000"
+    "https://wiki.example.dev/t/56th_Filmfare_Awards?size=32000"
    ],
    "crawledAs": "MOBILE"
   },

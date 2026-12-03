@@ -44,7 +44,6 @@ VALUES = (
     "html_hash",
     "hreflang",
 )
-PAGE_COLS = ("snapshot_id", "url", "host", "lastmod", *VALUES)
 
 TABLES = (
     "snapshot",
@@ -68,6 +67,7 @@ SINCE = {
     "report_url": 3,
 }  # the version that added a table; the others are there from version 1
 DISCOVER_MAX = 10000  # known URLs kept per Search Console property
+ANSWER_BATCH = 400  # keys of answers() in one query (two variables each; SQLite allows 999 in old versions)
 SOURCES = (
     "import",
     "search",
@@ -227,7 +227,7 @@ COMMIT;
     2: """
 BEGIN;
 ALTER TABLE page ADD COLUMN html_hash TEXT;   -- sha256[:16] of the raw HTML of a 200 HTML page
-ALTER TABLE page ADD COLUMN hreflang TEXT;    -- JSON {"lang": <html lang>, "links": [[code, url], ...]}
+ALTER TABLE page ADD COLUMN hreflang TEXT;    -- JSON {"lang": <html lang>, "links": [[code, url], ...], "sitemap": [[code, url], ...]}
 ALTER TABLE finding ADD COLUMN data TEXT NOT NULL DEFAULT '{}';
 """
     + V3
@@ -754,14 +754,21 @@ def save_answer(conn, url, day, prop, answer):
 
 
 def answers(conn, keys):
-    """{url: answer} for the keys [(url, day)] that have an answer; a key with no answer is left out."""
-    found = {}
-    for url, day in keys:
-        row = conn.execute(
-            "SELECT answer FROM inspection WHERE url=? AND day=?", (url, day)
-        ).fetchone()
-        if row:
-            found[url] = json.loads(row[0])
+    """{url: answer} for the keys [(url, day)] that have an answer; a key with no answer is left out. Of two keys
+    with one URL the later one wins. One query for each ANSWER_BATCH keys."""
+    keys, found = list(keys), {}
+    for i in range(0, len(keys), ANSWER_BATCH):
+        chunk = keys[i : i + ANSWER_BATCH]
+        rows = conn.execute(
+            "SELECT url, day, answer FROM inspection WHERE (url, day) IN (VALUES "
+            + ", ".join(["(?, ?)"] * len(chunk))
+            + ")",
+            [x for key in chunk for x in key],
+        )
+        stored = {(url, day): answer for url, day, answer in rows}
+        for key in chunk:
+            if key in stored:
+                found[key[0]] = json.loads(stored[key])
     return found
 
 
@@ -770,7 +777,8 @@ def note_urls(conn, prop, rows, day):
     """Remember URLs of the property: rows = [(url, host, source, impressions)] with the source one of SOURCES.
     A URL already known has its last_seen set to `day`, keeps its first_seen and the most trusted source it was
     seen from, and takes the impressions when the row has them. A new URL is ignored once the property has
-    DISCOVER_MAX of them. The caller commits."""
+    DISCOVER_MAX of them, unless it comes from an import: the person's own export is bounded by its size, and a
+    URL that is not kept could never be marked as asked. The caller commits."""
     (n,) = conn.execute(
         "SELECT count(*) FROM known_url WHERE property=?", (prop,)
     ).fetchone()
@@ -785,7 +793,7 @@ def note_urls(conn, prop, rows, day):
                 "WHERE property=? AND url=?",
                 (best, day, impressions, prop, url),
             )
-        elif n < DISCOVER_MAX:
+        elif n < DISCOVER_MAX or source == "import":
             conn.execute(
                 "INSERT INTO known_url(property, url, host, source, first_seen, last_seen, impressions) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",

@@ -248,7 +248,7 @@ def test_fresh_does_not_lift_the_limit_of_the_known_urls(
     w.forget()
     sync_json(
         monkeypatch, capsys, "--fresh"
-    )  # the pages again, whatever the ledger says: 9 calls, 1 left
+    )  # the pages again, within the 4 calls the ledger has left: 9 in all, 1 left
     assert w.inspected == [f"https://a.dev{p}" for p in ("/", "/a", "/b")]
     assert db(tmp_path, "SELECT calls FROM inspect_calls") == [{"calls": 9}]
 
@@ -285,6 +285,51 @@ def test_a_url_that_failed_goes_last_and_a_url_that_became_a_page_is_not_asked_f
         "https://a.dev/o1",
     ]  # never checked, then o1; o0 failed
     assert known(tmp_path)["https://a.dev/o0"]["checked"] is None
+
+
+def test_a_known_url_that_differs_from_a_page_by_a_slash_is_no_url_outside_the_sitemap(
+    cfg, monkeypatch, capsys, tmp_path, today
+):
+    conf(cfg, tmp_path)
+    conn = store.open_db(tmp_path / "data")
+    store.note_urls(  # an import named the page with a slash, and its answer is older than a day
+        conn,
+        PROP,
+        [
+            ("https://a.dev/a/", "a.dev", "import", None),
+            ("https://a.dev/z", "a.dev", "import", None),
+        ],
+        str(D0),
+    )
+    for u in ("https://a.dev/a/", "https://a.dev/z"):
+        store.save_answer(
+            conn,
+            u,
+            str(D0),
+            PROP,
+            indexed(u, "Crawled - currently not indexed", "NEUTRAL"),
+        )
+        store.url_checked(conn, PROP, u, str(D0))
+    conn.commit()
+    conn.close()
+    w = World(monkeypatch)
+    w.answers = {
+        "https://a.dev/z": indexed(
+            "https://a.dev/z", "Crawled - currently not indexed", "NEUTRAL"
+        )
+    }
+    today(1)
+    sync_json(monkeypatch, capsys, "--fresh")
+    assert (
+        "https://a.dev/a/" not in w.inspected
+    )  # it is the page /a, which was asked about
+    places = {
+        r["place"]
+        for r in db(
+            tmp_path, "SELECT place FROM finding WHERE code='google-urls-not-indexed'"
+        )
+    }
+    assert places == {"a.dev/z"}  # only the URL that is no page
 
 
 def test_inspect_known_counts_every_call_and_stops_at_the_quota(
@@ -330,4 +375,21 @@ def test_inspect_known_counts_every_call_and_stops_at_the_quota(
     }
     again = gather.inspect_known(conn, PROP, urls[3:], 0)
     assert (again["inspected"], again["stopped"]) == (set(), "inspect_budget")
+    conn.close()
+
+
+def test_inspect_known_says_the_budget_stopped_it_only_when_urls_are_left(
+    cfg, tmp_path, monkeypatch, today
+):
+    cfg("")
+    config.TODAY = D0
+    conn = store.open_db(tmp_path / "data")
+    urls = [f"https://a.dev/o{n}" for n in range(3)]
+    store.note_urls(conn, PROP, [(u, "a.dev", "search", 1) for u in urls], str(D0))
+    fake_gsc(monkeypatch, [indexed(urls[0]), indexed(urls[1]), indexed(urls[2])])
+    exact = gather.inspect_known(conn, PROP, urls[:2], 2)  # as many urls as calls
+    assert (exact["stopped"], len(exact["inspected"])) == (None, 2)
+    short = gather.inspect_known(conn, PROP, urls, 2)
+    assert (short["stopped"], len(short["inspected"])) == ("inspect_budget", 2)
+    assert gather.inspect_known(conn, PROP, [], 0)["stopped"] is None
     conn.close()

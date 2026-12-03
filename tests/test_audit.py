@@ -401,7 +401,7 @@ def test_audit_with_fake_network(cfg, monkeypatch):
         x
         for x in f
         if x["where"].startswith("api.example.com/api") or "API" in x["finding"]
-    ]  # honey API is fine
+    ]  # watch API is fine
     assert [x["where"] for x in f if "robots.txt" in x["finding"]] == [
         "u.dev"
     ]  # only the no-api heuristic on u.dev
@@ -611,7 +611,7 @@ def test_googlebot_meta_and_canonical_case():
 # ---- hreflang, the hash of the HTML, and several pages that serve one shell
 SHELL = fx(
     "gsc/wiki-shell.html"
-)  # the real 3.7 KB page every /t/<title> of the wiki app serves
+)  # a 3.4 KB single-page app shell that every /t/<title> route serves
 
 
 def test_the_hreflang_links_of_a_page_are_absolute_and_listed_once():
@@ -673,7 +673,7 @@ def test_a_page_that_is_not_html_or_not_200_has_no_hash(monkeypatch):
 
 
 def shell_findings(cfg, monkeypatch, paths, page=None):
-    """The findings of the audit of a host whose routes serve the page `page` (the real wiki shell)."""
+    """The findings of the audit of a host whose routes serve the page `page` (the wiki shell)."""
     cfg("")
     host = "wiki.example.dev"
     table = page_table(host, paths)
@@ -686,14 +686,14 @@ def shell_findings(cfg, monkeypatch, paths, page=None):
 def test_three_routes_that_serve_the_same_shell_are_one_root_cause(cfg, monkeypatch):
     f = shell_findings(cfg, monkeypatch, ["/t/Rojda", "/t/Animas", "/t/Tahoe"])
     (root,) = [x for x in f if x["code"] == "app-shell"]
-    place = "wiki.example.dev: WKE: Wikipedia Knowledge Explorer"
+    place = "wiki.example.dev: Wiki: Article Explorer"
     assert (root["severity"], root["source"], root["where"]) == (
         "warning",
         "Page",
         place,
     )
     assert root["finding"].startswith(
-        '3 pages serve the same HTML: title "WKE: Wikipedia Knowledge Explorer", '
+        '3 pages serve the same HTML: title "Wiki: Article Explorer", '
     )
     assert (
         root["finding"].endswith(" words of text, no canonical")
@@ -813,6 +813,18 @@ def test_header_alternates_reads_rel_alternate_links_with_an_hreflang():
     ]
     assert audit.header_alternates(url, None) == []
     assert audit.header_alternates(url, "garbage") == []
+
+
+def test_a_link_with_an_hreflang_that_is_not_rel_alternate_is_no_alternate():
+    p = audit.PageFacts("https://a.dev/en/x/")
+    p.feed(
+        '<link rel="stylesheet" hreflang="fr" href="/fr.css">'
+        '<link rel="canonical" hreflang="de" href="/de/x/">'
+        '<link hreflang="it" href="/it/x/">'
+    )
+    assert p.hreflang == []
+    value = '</fr.css>; rel="preload"; hreflang="fr", </de/>; hreflang="de"'
+    assert audit.header_alternates("https://a.dev/en/x/", value) == []
 
 
 def test_the_link_header_adds_to_the_head_links_in_the_hreflang_json(monkeypatch):

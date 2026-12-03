@@ -2,7 +2,6 @@
 
 import json
 import sqlite3
-import urllib.parse
 from pathlib import Path
 
 from rich.markup import escape
@@ -157,9 +156,7 @@ def check_sites(doc):
         *(google_api.google_hosts() if g["state"] == "ok" else ()),
         *(f"https://{h}/" for h in config.CFG["sites"]),
     ):
-        bases.setdefault(
-            urllib.parse.urlsplit(url).netloc.lower(), urltools.origin(url) + "/"
-        )
+        bases.setdefault(urltools.host(url), urltools.origin(url) + "/")
     props = [p["site"] for p in g["properties"] if p["level"] != "unverified"]
     locs = {h: sitemap_locs(base) for h, base in sorted(bases.items())}
     # the scheme of the pages, as in sync: a Bing site may be http:// while the pages are https://
@@ -202,7 +199,7 @@ def check_untracked(doc):
             doc["untracked_problems"].append(f"{p['site']}: {output.msg(e, 100)}")
             continue
         for url in seen:
-            host = urllib.parse.urlsplit(url).netloc.lower()
+            host = urltools.host(url)
             if host not in tracked:
                 hosts[host] = hosts.get(host, 0) + 1
         doc["untracked"] += [

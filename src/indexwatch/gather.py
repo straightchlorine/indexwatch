@@ -3,13 +3,13 @@
 import argparse
 import datetime
 import sqlite3
-import urllib.parse
 from dataclasses import dataclass, field
 
 from indexwatch import (
     audit,
     bing_api,
     config,
+    diagnosis,
     engines,
     google_api,
     output,
@@ -337,10 +337,6 @@ def read_google_property(run, google, svc, p):
         output.FAILS.append(f"Google searchanalytics.query: {output.msg(e)}")
 
 
-def host_of(url):
-    return urllib.parse.urlsplit(url).netloc.lower()
-
-
 def note_search(run, google, p, seen):
     """Remember the URLs of the hosts read that the traffic names and that are no page (known URLs, from
     "search"), and count the URLs of the hosts that are not tracked."""
@@ -350,16 +346,16 @@ def note_search(run, google, p, seen):
         run.conn,
         p,
         [
-            (u, host_of(u), "search", n)
+            (u, urltools.host(u), "search", n)
             for u, n in seen.items()
-            if host_of(u) in mine and urltools.norm(u) not in pages
+            if urltools.host(u) in mine and urltools.norm(u) not in pages
         ],
         str(config.TODAY),
     )
     google.search[p] = seen
     google.untracked[p] = {}
     for u in seen:
-        if (h := host_of(u)) not in run.tracked:
+        if (h := urltools.host(u)) not in run.tracked:
             google.untracked[p][h] = google.untracked[p].get(h, 0) + 1
     if not google.untracked[p]:
         del google.untracked[p]
@@ -407,9 +403,9 @@ def note_links(run, google, p):
     tracked host that are no page."""
     pages = {urltools.norm(x["url"]) for x in store.pages(run.conn, run.snap)}
     rows = [
-        (u, host_of(u), "link", None)
+        (u, urltools.host(u), "link", None)
         for u in sorted(google.links.get(p, ()))
-        if host_of(u) in run.tracked
+        if urltools.host(u) in run.tracked
         and google_api.property_for(u, google.props) == p
         and urltools.norm(u) not in pages
     ]
@@ -444,10 +440,10 @@ class Inspector:
             ),
         )
         # the calls the property had today, whichever host and snapshot they were for: a failed call counts too
-        left_today = config.CFG["inspect_budget"] - (
-            0 if run.a.fresh else store.inspect_calls(run.conn, str(config.TODAY), p)
+        left_today = store.calls_left(
+            run.conn, str(config.TODAY), p, config.CFG["inspect_budget"]
         )
-        batch = want[: max(0, left_today)]
+        batch = want[:left_today]
         if batch:
             output.progress(f"Google: inspecting {len(batch)} of {len(want)} pages")
             google_api.inspect_urls([x["url"] for x in batch], p, self.save)
@@ -466,15 +462,19 @@ class Inspector:
 
     def inspect_known(self, p):
         """The stale URLs Google knows outside the sitemaps, on the hosts read, within half of the calls the
-        property has left today (--fresh does not change that). Returns how many calls were made."""
+        property has left today. Returns how many calls were made."""
         run, google = self.run, self.google
         hosts = {h for h in google.prop if google.prop[h] == p}
-        pages = {urltools.norm(x["url"]) for x in store.pages(run.conn, run.snap)}
         want = sorted(
             (
                 k
-                for k in store.known_urls(run.conn, p, hosts)
-                if urltools.norm(k["url"]) not in pages and stale(k["checked"], False)
+                for k in known_outside_pages(
+                    run.conn,
+                    p,
+                    hosts,
+                    [x["url"] for x in store.pages(run.conn, run.snap)],
+                )
+                if stale(k["checked"], False)
             ),
             key=known_order,
         )
@@ -525,6 +525,9 @@ class Inspector:
             google.prop[host],
             row.get("answer", {}),
         )  # the whole answer, for the findings that are worked out from it
+        store.url_checked(
+            run.conn, google.prop[host], row["url"], str(config.TODAY)
+        )  # a page that a drill-down lists too is not asked again by --refresh
         google.links.setdefault(google.prop[host], set()).update(
             linked_urls(row.get("answer", {}))
         )
@@ -534,7 +537,7 @@ class Inspector:
             row["url"],
             g_indexed=int(
                 v == "PASS"
-                or engines.state_label(row.get("coverageState")) in engines.INDEXED
+                or diagnosis.state_label(row.get("coverageState")) in diagnosis.INDEXED
             ),
             g_state=row.get("coverageState"),
             g_crawled=(row.get("lastCrawlTime") or "")[:10] or None,
@@ -547,6 +550,17 @@ class Inspector:
         self.done += 1
         if self.done % BATCH == 0:
             output.progress(f"Google: inspected {self.done} pages")
+
+
+def known_outside_pages(conn, prop, hosts, pages):
+    """The known URLs of the property on the hosts that are no page. `pages` are page URLs: a known URL that
+    differs from one only by a trailing slash (urltools.norm) is that page, not another URL."""
+    mine = {urltools.norm(u) for u in pages}
+    return [
+        k
+        for k in store.known_urls(conn, prop, hosts)
+        if urltools.norm(k["url"]) not in mine
+    ]
 
 
 def known_order(k):

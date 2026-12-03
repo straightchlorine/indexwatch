@@ -40,7 +40,7 @@ a first session, in this order:
   indexwatch ui                          browse the snapshots in the terminal (no arguments on a terminal opens it)
   indexwatch issues                      the findings of the latest snapshot in groups, with a suggested action
   indexwatch issues --all                every finding, also those a root cause explains
-  indexwatch import                      read the newest Search Console export (Indexing > Pages) from ~/Downloads
+  indexwatch import                      read the Search Console exports (Indexing > Pages) in ~/Downloads not read yet
   indexwatch import --refresh            ... then inspect its URLs again within the daily budget: how many are fixed
   indexwatch sites                       the sites the engines and the config know, and which are tracked
   indexwatch submit                      dry run: stale or pending sitemaps, Bing and Google
@@ -66,7 +66,7 @@ colors and bold switch off by themselves when piped; set NO_COLOR=1 for plain te
 exit codes:
   0  ran, nothing to act on
   1  ran and found problems: check or issues with an error, changes or sync where something got worse, a failed submission, list sync with changes to make, import --refresh with URLs that still have the reported problem
-  2  usage or setup error: missing key, bad config, a key the engine rejects, a sync started while another one runs
+  2  usage or setup error: missing key, bad config, a key the engine rejects, a sync or import started while another one runs, a file that is no export
   3  an API or the network failed, or lookups kept failing; 3 takes precedence over 1, and the JSON
      document still carries the findings and problem counts. Google lookups left over by inspect_budget
      or the daily quota are no failure: they are listed under "skipped" and the exit code stays 0
@@ -249,7 +249,7 @@ def add_snapshot_commands(sub, add):
     s.add_argument(
         "--fresh",
         action="store_true",
-        help="ask the engines about every page again, whatever the checked dates say",
+        help="ask the engines about every page again, whatever the checked dates say (Google inspections still stop at the day's inspect_budget)",
     )
     s = add(
         sub,
@@ -289,8 +289,8 @@ def add_snapshot_commands(sub, add):
         reports.cmd_import,
         "read a Search Console Page indexing export into the history (reads the export; writes only its own files)\n"
         "Takes the overview (Indexing > Pages > Export) or the drill-down of one reason: a ZIP, a folder of CSV files "
-        "or a CSV file. Without PATH, the newest exports in the folders of import_dirs "
-        "(default ~/Downloads and the config folder) are read. The same export again changes nothing. "
+        "or a CSV file. Without PATH, every export in the folders of import_dirs that is not imported yet, oldest first "
+        "(default ~/Downloads and the config folder), is read. The same export again changes nothing. "
         "With --refresh the URLs of the drill-downs are inspected again within the daily budget, to show how many are fixed: "
         "a URL that is still bad is asked again once its last inspection is older than max_age_days, one seen as fixed is not.",
     )

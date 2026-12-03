@@ -9,10 +9,11 @@ from pathlib import Path
 
 import pytest
 from helpers import KEY, T3, conf, put_snapshot, run_cli
+from rich.console import Console
 from rich.default_styles import DEFAULT_STYLES
 from rich.style import Style
 
-from indexwatch import audit, output
+from indexwatch import audit, diagnosis, output
 
 pytestmark = pytest.mark.usefixtures("engines_connected")
 
@@ -161,6 +162,7 @@ HARD_COLOURS = re.compile(
     r"\[(?:bold |dim )*(?:red|green|yellow|blue|cyan|magenta)\b"
     r"|(?<!\w)\[(?:bold|dim)\]"
     r"""|style=["'](?:bold |dim )*(?:red|green|yellow|blue|cyan|magenta|bold|dim)\b"""
+    r"""|["'](?:bold |dim )*(?:red|green|yellow|blue|cyan|magenta)["']"""  # a colour in a string constant
 )
 
 
@@ -184,6 +186,10 @@ def test_no_module_but_output_names_a_colour():
     assert not found, found
     assert HARD_COLOURS.search("[bold red]x[/]") and HARD_COLOURS.search('style="red"')
     assert HARD_COLOURS.search("[dim]x[/]") and not HARD_COLOURS.search("r[dim]")
+    assert HARD_COLOURS.search(
+        "f\"[{'green' if ok else 'yellow'}]x[/]\""
+    )  # a colour chosen in an f-string
+    assert not HARD_COLOURS.search('the "greenfield" and red tape')
 
 
 def test_the_palette_is_defined_once_and_the_theme_carries_it():
@@ -207,6 +213,24 @@ def test_no_color_prints_no_escape_at_all(monkeypatch):
     con = forced(monkeypatch, NO_COLOR="1")
     con.print("[error]x[/] [strong]y[/] [apply]z[/]")
     assert con.file.getvalue() == "x y z\n"
+
+
+def test_an_empty_no_color_is_no_request_for_plain_output(monkeypatch):
+    con = forced(monkeypatch, NO_COLOR="")
+    con.print("[error]x[/]")
+    assert "\x1b[31mx" in con.file.getvalue()
+
+
+def test_the_findings_table_names_a_severity_by_its_label(monkeypatch):
+    con = forced(monkeypatch, NO_COLOR="1")
+    fs = [
+        output.fnd("page-status", s, "Page", f"a.dev/{s}", "text", "act")
+        for s in ("error", "warning", "info")
+    ]
+    con.print(output.findings_table(fs))
+    text = con.file.getvalue()
+    assert "ERR " in text and "ERRO" not in text
+    assert "WARN" in text and "INFO" in text
 
 
 def test_a_control_sequence_in_a_finding_is_removed_but_the_palette_stays(monkeypatch):
@@ -298,6 +322,9 @@ def test_the_root_cause_codes_are_registered_and_the_absorbed_codes_exist():
     assert "google-not-indexed" in output.ABSORBS["google-sitemap-unsubmitted"]
 
 
+UNKNOWN, CRAWLED = "URL is unknown to Google", "Crawled - currently not indexed"
+
+
 def root(code, where, members):
     return output.fnd(code, "error", "Google", where, "root", "act", members=members)
 
@@ -311,14 +338,19 @@ def test_absorb_marks_the_members_of_a_root_and_drops_members():
             ["shop.example.dev/", "shop.example.dev/about/"],
         ),
         output.fnd(
-            "google-not-indexed", "warning", "Google", "shop.example.dev/", "x", "y"
+            "google-not-indexed",
+            "warning",
+            "Google",
+            "shop.example.dev/",
+            UNKNOWN,
+            "y",
         ),
         output.fnd(
             "google-not-indexed",
             "warning",
             "Google",
             "shop.example.dev/about/",
-            "x",
+            UNKNOWN,
             "y",
         ),
         output.fnd(
@@ -326,7 +358,7 @@ def test_absorb_marks_the_members_of_a_root_and_drops_members():
             "warning",
             "Google",
             "shop.example.dev/rules/",
-            "x",
+            UNKNOWN,
             "y",
         ),
         output.fnd("title-length", "info", "Page", "shop.example.dev/", "x", "y"),
@@ -346,17 +378,73 @@ def test_absorb_marks_the_members_of_a_root_and_drops_members():
 def test_absorb_lets_the_first_root_that_names_a_finding_win():
     fs = [
         root("app-shell", "a.dev: Title", ["a.dev/t/X"]),
-        root("google-query-duplicates", "a.dev: ?budget=", ["a.dev/t/X", "a.dev/t/Y"]),
-        output.fnd("google-not-indexed", "warning", "Google", "a.dev/t/X", "x", "y"),
-        output.fnd("google-not-indexed", "warning", "Google", "a.dev/t/Y", "x", "y"),
+        root("google-query-duplicates", "a.dev: ?size=", ["a.dev/t/X", "a.dev/t/Y"]),
+        output.fnd("google-not-indexed", "warning", "Google", "a.dev/t/X", CRAWLED, "y"),
+        output.fnd("google-not-indexed", "warning", "Google", "a.dev/t/Y", CRAWLED, "y"),
         output.fnd("shell", "warning", "Page", "a.dev/t/Y", "x", "y"),
     ]
     output.absorb(fs)
     assert [f.get("under") for f in fs[2:]] == [
         "app-shell a.dev: Title",
-        "google-query-duplicates a.dev: ?budget=",
+        "google-query-duplicates a.dev: ?size=",
         None,  # shell is not absorbed by a query duplicate
     ]
+
+
+def test_the_states_a_root_explains_are_states_of_the_table():
+    for explained in output.ABSORBS.values():
+        for states in explained.values():
+            assert set(states or ()) <= set(diagnosis.GOOGLE_STATES)
+
+
+def test_absorb_takes_a_finding_of_a_listed_code_only_in_a_listed_state():
+    root_ = root("google-sitemap-unsubmitted", "a.dev/s.xml", ["a.dev/x"] * 2)
+    fs = [
+        root_,
+        output.fnd(
+            "google-not-indexed", "error", "Google", "a.dev/x", "Not found (404)", "y"
+        ),
+    ]
+    output.absorb(fs)
+    assert "under" not in fs[1]  # the sitemap does not explain a 404
+    fs = [
+        root("google-sitemap-unsubmitted", "a.dev/s.xml", ["a.dev/x"]),
+        output.fnd("google-not-indexed", "warning", "Google", "a.dev/x", UNKNOWN, "y"),
+    ]
+    output.absorb(fs)
+    assert fs[1]["under"] == "google-sitemap-unsubmitted a.dev/s.xml"
+
+
+def test_a_finding_under_a_root_that_is_gone_loses_its_under_and_one_under_a_root_that_is_there_keeps_it():
+    there = root("app-shell", "a.dev: Title", [])
+    kept = output.fnd(
+        "shell", "warning", "Page", "a.dev/a", "x", "y", under="app-shell a.dev: Title"
+    )
+    gone = output.fnd(
+        "shell", "warning", "Page", "a.dev/b", "x", "y", under="app-shell a.dev: Old"
+    )
+    output.absorb([there, kept, gone])
+    assert kept["under"] == "app-shell a.dev: Title" and "under" not in gone
+
+
+def test_members_on_a_code_that_is_no_root_are_dropped_without_error():
+    f = output.fnd("shell", "warning", "Page", "a.dev/a", "x", "y", members=["a.dev/a"])
+    assert output.absorb([f]) == [f] and "members" not in f and "under" not in f
+
+
+@pytest.mark.parametrize(
+    "previous, change, want",
+    [
+        (None, None, ""),
+        (0, 3, "new"),
+        (4, 0, "same"),
+        (4, 2, "+2"),
+        (4, -1, "-1"),
+        (0, 0, "new"),
+    ],
+)
+def test_the_trend_text_is_one_for_every_view(previous, change, want):
+    assert output.trend(previous, change) == want
 
 
 def test_a_root_with_no_members_and_a_finding_with_no_root_are_left_alone():
@@ -367,3 +455,55 @@ def test_a_root_with_no_members_and_a_finding_with_no_root_are_left_alone():
         output.fnd("google-not-indexed", "warning", "Google", "a.dev/x", "x", "y"),
     ]
     assert output.absorb(fs) == fs and not any("under" in f for f in fs)
+
+
+def test_a_wrapped_group_line_continues_under_its_text(monkeypatch):
+    con = output.console(width=60, record=True)
+    monkeypatch.setattr(output, "out", con)
+    g = {
+        "reason": "",
+        "code": "title-length",
+        "severity": "warning",
+        "count": 1,
+        "places": 1,
+        "kind": "pages",
+        "previous": None,
+        "change": None,
+        "since": None,
+        "absorbs": 0,
+        "pattern": "",
+        "site": "a.dev",
+        "link": "",
+        "action": "word " * 30,
+        "examples": [{"where": "a.dev/x", "detail": "detail " * 20}],
+    }
+    output.show_group(g, indent="  ")
+    lines = con.export_text().splitlines()
+    assert len(lines) > 4 and all(len(x) <= 60 for x in lines)
+    fix = next(i for i, x in enumerate(lines) if "fix:" in x)
+    hang = lines[fix].index("word")
+    assert hang > 0 and lines[fix + 1].startswith(" " * hang + "word")
+    detail = next(i for i, x in enumerate(lines) if "/x" in x)
+    assert lines[detail + 1].startswith("    detail")
+
+
+def test_the_first_column_of_a_table_never_wraps_at_the_piped_width():
+    cols = (
+        "site",
+        "pages",
+        "Google indexed",
+        "Bing known",
+        "Google impr",
+        "Google clicks",
+        "Bing impr",
+        "Bing clicks",
+        "err",
+        "warn",
+        "info",
+    )
+    t = output.table(*cols, right=cols[1:2] + cols[4:])
+    name = "docs.watchdog.example.dev-long"
+    t.add_row(name, "12", "10/12", "9/12", "1234", "56", "789", "12", "0", "1", "2")
+    con = Console(width=150, record=True)
+    con.print(t)
+    assert any(x.startswith(f"|{name} ") for x in con.export_text().splitlines())

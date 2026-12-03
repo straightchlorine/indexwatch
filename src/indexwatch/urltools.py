@@ -17,6 +17,12 @@ def origin(url):
     return "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url))
 
 
+def host(url):
+    """The host of a URL as the sites, the properties and the known URLs spell it: lower case, with its port if
+    it has one."""
+    return urllib.parse.urlsplit(url).netloc.lower()
+
+
 def clean_host(host):
     """A host name in its one spelling: lower case, no trailing dot."""
     return host.lower().rstrip(".")

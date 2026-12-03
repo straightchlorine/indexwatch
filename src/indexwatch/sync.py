@@ -9,6 +9,7 @@ from indexwatch import (
     audit,
     bing_api,
     config,
+    diagnosis,
     engines,
     gather,
     output,
@@ -310,12 +311,40 @@ def old_sitemap_findings(old):
     ]
 
 
+def host_sitemaps(host, maps):
+    """The sitemaps of the host in a list Search Console gave (None when it could not be read)."""
+    return [m for m in maps or [] if urltools.host(m["path"]) == host]
+
+
+def google_numbers(run, host, google, before):
+    """The Google site data of a host that Search Console knows and this run read: its inspections, the traffic
+    window, the sitemaps. before: the site data of the earlier snapshot."""
+    p = google.prop[host]
+    maps = google.maps[p]
+    return {
+        **google.now[host],
+        "failed_urls": sorted(
+            ((google.failed_before[host] - google.tried) | google.failed_now)
+            & set(run.reads[host].urls)
+        ),
+        "stopped": google.why_left[p] if google.now[host]["left"] else None,
+        "other": {
+            **google.known[host],
+            "stopped": google.known_why.get(p) if google.known[host]["left"] else None,
+        },
+        "traffic": {
+            "days": gather.TRAFFIC_DAYS,
+            "through": google.info[p].get("through"),
+        },
+        **sitemap_data(maps, host_sitemaps(host, maps), before),
+    }
+
+
 def google_site(run, host, google, old, before, page_f):
     """(the Google part of the site data, the Google findings of the host); no data when Google is not connected.
     The findings of the pages are worked out from the stored answers, so a page whose lookup failed keeps the
     findings of its last answer. before: the site data of the earlier snapshot, page_f: the findings of the page
     audit."""
-    read = run.reads[host]
     f, data, gsc = (
         [],
         None,
@@ -327,67 +356,57 @@ def google_site(run, host, google, old, before, page_f):
             "property": google.prop.get(host),
         }
         if host in google.now:
-            p = google.prop[host]
-            maps = google.maps[p]
-            hosts_maps = [
-                m
-                for m in maps or []
-                if urllib.parse.urlsplit(m["path"]).netloc.lower() == host
-            ]
-            data.update(
-                google.now[host],
-                failed_urls=sorted(
-                    ((google.failed_before[host] - google.tried) | google.failed_now)
-                    & set(read.urls)
-                ),
-                stopped=google.why_left[p] if google.now[host]["left"] else None,
-                other={
-                    **google.known[host],
-                    "stopped": google.known_why.get(p)
-                    if google.known[host]["left"]
-                    else None,
-                },
-                traffic={
-                    "days": gather.TRAFFIC_DAYS,
-                    "through": google.info[p].get("through"),
-                },
-                sitemaps=[
-                    {
-                        "path": m["path"],
-                        "errors": int(m.get("errors", 0)),
-                        "warnings": int(m.get("warnings", 0)),
-                        "pending": bool(m.get("isPending")),
-                        "downloaded": m.get("lastDownloaded"),
-                        "submitted": m.get("lastSubmitted"),
-                    }
-                    for m in hosts_maps
-                ],
-            )
+            data.update(google_numbers(run, host, google, before))
+            maps = google.maps[google.prop[host]]
             if maps is not None:
                 gsc = sitemap_dates(maps)
             f += (
-                engines.google_sitemap_findings(hosts_maps)
+                engines.google_sitemap_findings(host_sitemaps(host, maps))
                 if maps is not None
                 else old_sitemap_findings(old)
             )
     if not google.on or (google.hosts_unknown and host not in google.now):
         f += old_sitemap_findings(old)  # as for Bing
-    if gsc is None and "sitemaps" in (
-        before.get("google") or {}
-    ):  # the sitemap list of the earlier snapshot
-        kept = before["google"]["sitemaps"]
-        if all("downloaded" in m for m in kept):
-            gsc = sitemap_dates(
-                [
-                    {
-                        "path": m["path"],
-                        "lastDownloaded": m["downloaded"],
-                        "lastSubmitted": m["submitted"],
-                    }
-                    for m in kept
-                ]
-            )
+    kept = kept_sitemaps(before)  # the sitemap list of the earlier snapshot
+    if gsc is None and kept is not None:
+        gsc = {
+            m["path"]: {"downloaded": m["downloaded"], "submitted": m["submitted"]}
+            for m in kept
+        }
     return data, f + google_findings(run, host, google, before, page_f, gsc)
+
+
+def sitemap_data(maps, mine, before):
+    """The sitemap part of the Google site data: the sitemaps of the host in the list Search Console gave
+    (`maps`, None when the list could not be read) and the day it was read. A list that could not be read keeps
+    what the earlier snapshot had, so a failure is no change: the list is not "no sitemap"."""
+    if maps is None:
+        g = before.get("google") or {}
+        return {k: g[k] for k in ("sitemaps", "sitemaps_read") if k in g}
+    return {
+        "sitemaps": [
+            {
+                "path": m["path"],
+                "errors": int(m.get("errors", 0)),
+                "warnings": int(m.get("warnings", 0)),
+                "pending": bool(m.get("isPending")),
+                "downloaded": m.get("lastDownloaded"),
+                "submitted": m.get("lastSubmitted"),
+            }
+            for m in mine
+        ],
+        "sitemaps_read": str(config.TODAY),
+    }
+
+
+def kept_sitemaps(before):
+    """The sitemaps of the earlier snapshot's Search Console list when they can stand for it: the list was read
+    (`sitemaps_read`; a list of an older snapshot has no such day, and counts when it names a sitemap), else None."""
+    g = before.get("google") or {}
+    kept = g.get("sitemaps")
+    if kept is None or not (g.get("sitemaps_read") or kept):
+        return None
+    return kept if all("downloaded" in m for m in kept) else None
 
 
 def sitemap_dates(maps):
@@ -415,7 +434,7 @@ def google_findings(run, host, google, before, page_f, gsc):
         if x["source"] == "Page":
             codes.setdefault(x["where"], set()).add(x["code"])
     listed = run.reads[host].listed if gsc is not None else {}
-    site = engines.site_facts(
+    site = diagnosis.site_facts(
         host,
         pages,
         answers,
@@ -424,20 +443,16 @@ def google_findings(run, host, google, before, page_f, gsc):
         {u: codes.get(urltools.bare(u), set()) for u in urls},
     )
     prop = google.prop.get(host) or (before.get("google") or {}).get("property")
-    known = [
-        k
-        for k in (store.known_urls(run.conn, prop, {host}) if prop else [])
-        if k["url"] not in urls
-    ]
+    known = gather.known_outside_pages(run.conn, prop, {host}, urls) if prop else []
     kanswers = store.answers(
         run.conn, [(k["url"], k["checked"]) for k in known if k["checked"]]
     )
-    f = engines.google_url_findings(pages, answers, site)
-    f += engines.known_url_findings(host, known, kanswers, site)
+    f = diagnosis.google_url_findings(pages, answers, site)
+    f += diagnosis.known_url_findings(host, known, kanswers, site)
     return (
         f
-        + engines.sitemap_unsubmitted(listed, gsc or {}, f)
-        + engines.query_duplicates(host, pages, answers, known, kanswers, f)
+        + diagnosis.sitemap_unsubmitted(listed, gsc or {}, f)
+        + diagnosis.query_duplicates(host, pages, answers, known, kanswers, f)
     )
 
 

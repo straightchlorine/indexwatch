@@ -20,6 +20,7 @@ from indexwatch import (
     bing_api,
     cli,
     config,
+    diagnosis,
     google_api,
     output,
     store,
@@ -671,6 +672,37 @@ def put_snapshot(tmp_path, finished, pages, findings=None, data=None):
         conn.close()
 
 
+# the columns of the page table, in the order of the schema
+PAGE_COLS = (
+    "snapshot_id",
+    "url",
+    "host",
+    "lastmod",
+    "g_indexed",
+    "g_state",
+    "g_crawled",
+    "g_canonical",
+    "g_link",
+    "g_checked",
+    "b_known",
+    "b_seen",
+    "b_crawled",
+    "b_checked",
+    "g_clicks",
+    "g_impressions",
+    "b_clicks",
+    "b_impressions",
+    "status",
+    "title",
+    "description",
+    "canonical",
+    "h1",
+    "words",
+    "a_checked",
+    "html_hash",
+    "hreflang",
+)
+
 T1, T2, T3 = "2026-11-01T08:00:00Z", "2026-11-10T08:00:00Z", "2026-11-16T08:00:00Z"
 
 
@@ -942,3 +974,41 @@ def latin1_env():
     path = conf_dir() / ".env"
     path.write_bytes(b"# caf\xe9\nBING_API_KEY=abc\n")
     return path
+
+
+# hosts and rows for the Google diagnosis tests (real cases, hosts renamed)
+BLOG, TOOLS, PORTAL, DATA, HOME, WIKI = (
+    "https://blog.example.dev",
+    "https://tools.example.dev",
+    "https://docs.portal.example.dev",
+    "https://docs.data.example.dev",
+    "https://example.dev",
+    "https://wiki.example.dev",
+)
+
+
+def page(url, **kw):
+    """A stored page row: audited today, 200, plenty of text, its own canonical."""
+    row = {
+        "url": url,
+        "lastmod": None,
+        "g_indexed": 0,
+        "g_checked": "2026-11-27",
+        "status": 200,
+        "words": 800,
+        "canonical": url,
+        "hreflang": None,
+        "a_checked": "2026-11-27",
+    }
+    return {**row, **kw}
+
+
+def site_facts(pages, listed=None, gsc_maps=None, codes=None):
+    """Site facts for the diagnosis rules, with no answers of other pages."""
+    return diagnosis.site_facts(
+        "h", pages, {}, listed or {}, gsc_maps or {}, codes or {}
+    )
+
+
+def known(url, impressions=0):
+    return {"url": url, "impressions": impressions}

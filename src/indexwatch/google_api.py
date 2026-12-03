@@ -9,6 +9,7 @@ import urllib.parse
 from indexwatch import config, output, urltools, web
 
 QUOTA_SPENT = "quota spent"
+REPORT_URL = "https://search.google.com/search-console/index?resource_id={}"
 
 
 ANSWER_KEYS = (

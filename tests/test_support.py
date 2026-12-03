@@ -91,17 +91,19 @@ LAYERS = {
     "bing_api": 4,
     "google_api": 4,
     "audit": 5,
+    "diagnosis": 5,
     "engines": 5,
     "gather": 6,
-    "snapshots": 6,
+    "report_view": 6,
     "submit": 6,
-    "sync": 7,
-    "reports": 7,
-    "tui_data": 7,
-    "connect": 8,
-    "doctor": 8,
-    "tui": 8,
-    "cli": 9,
+    "snapshots": 7,
+    "sync": 8,
+    "reports": 8,
+    "tui_data": 8,
+    "connect": 9,
+    "doctor": 9,
+    "tui": 9,
+    "cli": 10,
 }
 SRC = Path(indexwatch.__file__).parent
 
@@ -180,10 +182,31 @@ def test_the_tests_import_only_whole_modules_too():
 
 
 def test_gitignore_keeps_search_console_exports_out_and_the_test_fixtures_in():
-    lines = (Path(__file__).parent.parent / ".gitignore").read_text().splitlines()
+    gitignore = Path(__file__).parent.parent / ".gitignore"
+    if not gitignore.exists():
+        pytest.skip("no .gitignore here: the sdist does not ship it")
+    lines = gitignore.read_text().splitlines()
     for pattern in ("*-Coverage-*.zip", "*-Coverage-Drilldown-*.zip"):
         assert pattern in lines
     # the fixtures are JSON and CSV files, which `*.json` and `*.csv` would hide: the exception comes after them
     assert lines.index("!tests/fixtures/**") > max(
         lines.index("*.json"), lines.index("*.csv")
     )
+
+
+def test_no_test_file_imports_another_test_file():
+    """Shared test code lives in helpers.py and conftest.py, so a test file never runs another one's module code."""
+    tests = Path(__file__).parent
+    names = {p.stem for p in tests.glob("test_*.py")}
+    found = []
+    for path in sorted(tests.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            mods = (
+                [a.name for a in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module]
+                if isinstance(node, ast.ImportFrom) and node.module
+                else []
+            )
+            found += [f"{path.name}: {m}" for m in mods if m.split(".")[0] in names]
+    assert found == []

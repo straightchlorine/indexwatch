@@ -167,7 +167,7 @@ def fetch(url):
 def sitemaps_of(site):
     """Sitemap URLs a site declares in robots.txt (or in the config, which then wins). robots.txt is read at the origin root;
     a relative Sitemap: value is read against it, a value that is no http(s) address is recorded and left out."""
-    cfg = config.CFG["sites"].get(urllib.parse.urlsplit(site).netloc.lower(), {})
+    cfg = config.CFG["sites"].get(urltools.host(site), {})
     if cfg.get("sitemaps"):
         return cfg["sitemaps"]
     url = urltools.origin(site) + "/robots.txt"
