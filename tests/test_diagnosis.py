@@ -161,8 +161,8 @@ def test_blog_english_page_with_an_indexed_polish_twin_and_no_hreflang():
 
     assert f["finding"] == "Crawled - currently not indexed"
     assert f["detail"] == (
-        "the PL version /02-eda/ is indexed, and there is no hreflang link between the two; "
-        "only the sitemap links here"
+        "PL version /02-eda/ is indexed, no hreflang between them; "
+        "linked only from the sitemap"
     )
 
     assert (
@@ -183,11 +183,11 @@ def test_blog_pages_with_one_referrer_say_which_and_share_the_action():
         got[n] = finding(url, RAW[url], pages[i], site)
 
     assert got["03-regression-laptime"]["detail"] == (
-        "the PL version /03-regression-laptime/ is indexed, and there is no hreflang link between the two; "
-        "only /en/05-error-analysis/ links here, as far as Google knows"
+        "PL version /03-regression-laptime/ is indexed, no hreflang between them; "
+        "linked only from /en/05-error-analysis/"
     )
     assert got["04-classification-podium"]["detail"].endswith(
-        "only /en/05-error-analysis/ links here, as far as Google knows"
+        "linked only from /en/05-error-analysis/"
     )
 
     assert len({f["action"] for f in got.values()}) == 1  # one group
@@ -206,8 +206,8 @@ def test_tools_home_page_unknown_to_google_while_its_sitemap_was_read():
     f = finding(url, RAW[url], pages[0], site)
     assert f["finding"] == "URL is unknown to Google" and f["severity"] == "warning"
     assert f["detail"] == (
-        "listed in tools.example.dev/sitemap.xml, which Google read on 2026-11-26; last changed 2026-11-13; "
-        "the EN version /en/ is indexed, and there is no hreflang link between the two"
+        "in /sitemap.xml, read 2026-11-26; page changed 2026-11-13; "
+        "EN version /en/ is indexed, no hreflang between them"
     )
     assert f["action"] == f"{ACTION_RECRAWL}; {ACTION_HREFLANG}"
 
@@ -222,10 +222,7 @@ def test_docs_portal_thin_pages_with_one_referrer():
     for n, w in (("about", 109), ("architecture", 242)):
         f = finding(f"{PORTAL}/{n}/", RAW[f"{PORTAL}/{n}/"], pages[n], site)
         assert f["finding"] == "Crawled - currently not indexed"
-        assert (
-            f["detail"]
-            == f"{w} words of text; only /getting-started/ links here, as far as Google knows"
-        )
+        assert f["detail"] == f"{w} words of text; linked only from /getting-started/"
         assert f["action"] == f"add text that is not on other pages; {ACTION_LINKS}"
 
 
@@ -236,7 +233,7 @@ def test_a_page_crawled_before_its_last_change_with_only_the_sitemap_linking():
     f = finding(url, RAW[url], row, facts([row]))
     assert (
         f["detail"]
-        == "crawled 2026-09-15, before your last change on 2026-10-12; only the sitemap links here"
+        == "crawled 2026-09-15, before the page changed 2026-10-12; linked only from the sitemap"
     )
     assert (
         f["action"]
@@ -250,7 +247,7 @@ def test_a_page_discovered_and_never_crawled():
     row = page(url, lastmod="2026-10-01")
     f = finding(url, RAW[url], row, facts([row], {url: f"{HOME}/sitemap.xml"}, SITEMAPS))
     assert f["finding"] == DISCOVERED
-    assert f["detail"] == "Google has not crawled it yet; only the sitemap links here"
+    assert f["detail"] == "not crawled yet; linked only from the sitemap"
     assert f["action"] == ACTION_LINKS
 
 
@@ -259,9 +256,7 @@ def test_a_new_page_whose_sitemap_was_read_before_it_changed():
     row = page(url, lastmod="2026-10-21")
 
     f = finding(url, RAW[url], row, facts([row], {url: f"{DATA}/sitemap.xml"}, SITEMAPS))
-    assert f["detail"] == (
-        "listed in docs.data.example.dev/sitemap.xml, which Google read on 2026-11-21; last changed 2026-10-21"
-    )
+    assert f["detail"] == ("in /sitemap.xml, read 2026-11-21; page changed 2026-10-21")
     assert f["action"] == ACTION_RECRAWL
 
 
@@ -289,7 +284,7 @@ def test_a_tracked_wiki_page_whose_canonical_only_javascript_sets():
     assert f["detail"] == (
         "your canonical wiki.example.dev/t/Rojda_Sekers%C3%B6z is set only by JavaScript; the server HTML has none; "
         "Google chose /t/Rojda_Sekers%C3%B6z?size=8000 over your canonical /t/Rojda_Sekers%C3%B6z; "
-        "only /t/Evil_(Swedish_TV_series)?size=8000 links here, as far as Google knows"
+        "linked only from /t/Evil_(Swedish_TV_series)?size=8000"
     )
     assert f["action"] == (
         "put the canonical link in the server HTML; "
@@ -550,8 +545,7 @@ def test_r3_the_sitemap_was_read_before_the_page_changed_or_not_at_all():
 
     got = diagnosis.rule_sitemap_read(url, idx, late, facts([late], {url: sm}, SITEMAPS))
     assert got[0] == (
-        "listed in docs.data.example.dev/sitemap.xml, which Google last read on 2026-11-21, "
-        "before the page changed on 2026-11-22"
+        "in /sitemap.xml, read 2026-11-21, before the page changed 2026-11-22"
     )
     assert (
         got[2]
@@ -560,17 +554,11 @@ def test_r3_the_sitemap_was_read_before_the_page_changed_or_not_at_all():
 
     unread = {sm: {"downloaded": None, "submitted": "2026-11-01T00:00:00Z"}}
     got = diagnosis.rule_sitemap_read(url, idx, late, facts([late], {url: sm}, unread))
-    assert (
-        got[0]
-        == "listed in docs.data.example.dev/sitemap.xml, which Google has not read yet"
-    )
+    assert got[0] == "in /sitemap.xml, which Google has not read yet"
 
     nolm = page(url)  # no lastmod: nothing to compare
     got = diagnosis.rule_sitemap_read(url, idx, nolm, facts([nolm], {url: sm}, SITEMAPS))
-    assert (
-        got[0]
-        == "listed in docs.data.example.dev/sitemap.xml, which Google read on 2026-11-21"
-    )
+    assert got[0] == "in /sitemap.xml, read 2026-11-21"
 
 
 def test_r3_a_sitemap_read_on_the_day_of_the_change_is_not_read_before_it():
@@ -581,9 +569,7 @@ def test_r3_a_sitemap_read_on_the_day_of_the_change_is_not_read_before_it():
     got = diagnosis.rule_sitemap_read(
         url, idx_of(url), same_day, facts([same_day], {url: sm}, SITEMAPS)
     )
-    assert got[0] == (
-        "listed in docs.data.example.dev/sitemap.xml, which Google read on 2026-11-21; last changed 2026-11-21"
-    )
+    assert got[0] == ("in /sitemap.xml, read 2026-11-21; page changed 2026-11-21")
     assert got[2] == ACTION_RECRAWL  # no resubmit: the sitemap was read after the change
 
 
@@ -632,7 +618,7 @@ def test_the_fix_of_a_state_with_no_choice_survives_the_rules(state, more):
     ]
     assert f["action"] == diagnosis.GOOGLE_STATES[state][3]
 
-    for said in ("before your last change", "words of text", "links here"):
+    for said in ("before the page changed", "words of text", "linked only from"):
         assert said not in f.get("detail", ""), (
             said
         )  # no rule of the other states speaks
@@ -798,7 +784,7 @@ def test_r5_only_for_a_discovered_url_with_no_crawl():
     idx, row = idx_of(url), page(url)
 
     assert diagnosis.rule_never_crawled(url, idx, row, facts([row])) == (
-        "Google has not crawled it yet",
+        "not crawled yet",
         None,
         None,
     )
@@ -831,15 +817,14 @@ def test_r6_the_hreflang_links_between_two_versions():
 
     both = said(hreflang("en", ("pl", twin)), hreflang("pl", ("en", url)))
     assert both == (
-        "the PL version /02-eda/ is indexed; the hreflang links are in place",
+        "PL version /02-eda/ is indexed; hreflang in place",
         None,
         None,
     )
 
     one = said(hreflang("en", ("pl", twin)), hreflang("pl"))
     assert (
-        one[0]
-        == "the PL version /02-eda/ is indexed, and the hreflang link goes only one way"
+        one[0] == "PL version /02-eda/ is indexed, hreflang only one way"
         and one[1] == "hreflang"
     )
 
@@ -847,16 +832,13 @@ def test_r6_the_hreflang_links_between_two_versions():
     assert "only one way" in other_way[0]
 
     none = said(hreflang("en"), hreflang("pl"))
-    assert (
-        none[0].endswith("no hreflang link between the two")
-        and none[2] == ACTION_HREFLANG
-    )
+    assert none[0].endswith("no hreflang between them") and none[2] == ACTION_HREFLANG
 
     unaudited = said(None, hreflang("pl"))  # no stored links: no claim about them
-    assert unaudited == ("the PL version /02-eda/ is indexed", None, None)
+    assert unaudited == ("PL version /02-eda/ is indexed", None, None)
 
     nolang = said(hreflang("en"), hreflang(""))
-    assert nolang[0].startswith("the other version /02-eda/ is indexed")
+    assert nolang[0].startswith("other version /02-eda/ is indexed")
     assert (
         said(hreflang("en"), hreflang("pl"), twin_indexed=0) is None
     )  # the twin is not indexed
@@ -874,7 +856,7 @@ def test_r6_counts_a_pair_declared_in_the_sitemap_like_one_in_the_head():
     pl = hreflang("pl", sitemap=[("pl", twin), ("en", url), ("x-default", twin)])
 
     assert said(en, pl) == (
-        "the PL version /02-eda/ is indexed; the pair is declared in the sitemap",
+        "PL version /02-eda/ is indexed; pair declared in the sitemap",
         None,
         None,
     )  # no finding to act on
@@ -883,13 +865,13 @@ def test_r6_counts_a_pair_declared_in_the_sitemap_like_one_in_the_head():
         hreflang("en", ("pl", twin)), pl
     )  # one way in the head, the other in the sitemap
     assert mixed == (
-        "the PL version /02-eda/ is indexed; the pair is declared in the sitemap",
+        "PL version /02-eda/ is indexed; pair declared in the sitemap",
         None,
         None,
     )
 
     only_sitemap_one_way = said(en, hreflang("pl", sitemap=[("pl", twin)]))
-    assert only_sitemap_one_way[0].endswith("and the hreflang link goes only one way")
+    assert only_sitemap_one_way[0].endswith("hreflang only one way")
     other_way = said(hreflang("en", sitemap=[("en", url)]), pl)
     assert "only one way" in other_way[0]
 
@@ -901,7 +883,7 @@ def test_r6_counts_a_pair_declared_in_the_sitemap_like_one_in_the_head():
     nothing = said(
         hreflang("en", sitemap=[("en", url)]), hreflang("pl", sitemap=[("pl", twin)])
     )
-    assert nothing[0].endswith("no hreflang link between the two")
+    assert nothing[0].endswith("no hreflang between them")
     assert (
         "page head" in nothing[2] and "sitemap" in nothing[2]
     )  # not only "add <link> tags"
@@ -925,9 +907,9 @@ def test_blog_pair_declared_in_the_sitemap_gives_no_hreflang_finding_or_advice()
         next(p for p in pages if p["url"] == en),
         facts(pages, gsc_maps=SITEMAPS),
     )
-    assert "no hreflang link" not in f["detail"] and "only one way" not in f["detail"]
+    assert "no hreflang between" not in f["detail"] and "only one way" not in f["detail"]
     assert f["detail"].startswith(
-        "the PL version /02-eda/ is indexed; the pair is declared in the sitemap"
+        "PL version /02-eda/ is indexed; pair declared in the sitemap"
     )
     assert f["action"] != ACTION_HREFLANG and "hreflang" not in f["action"]
 
@@ -944,7 +926,7 @@ def test_r6_finds_the_twin_by_adding_a_language_folder_too():
     got = diagnosis.rule_twin_no_hreflang(
         url, idx_of(f"{BLOG}/en/02-eda/"), pages[0], site
     )
-    assert got[0].startswith("the EN version /en/02-eda/ is indexed")
+    assert got[0].startswith("EN version /en/02-eda/ is indexed")
 
     other_state = {**idx_of(f"{BLOG}/en/02-eda/"), "coverageState": "Not found (404)"}
     assert (
@@ -1111,7 +1093,7 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
     sitemap = {**idx_of(url), "referringUrls": [f"{PORTAL}/sitemap.xml"]}
 
     assert diagnosis.rule_only_sitemap_links(url, sitemap, row, site) == (
-        "only the sitemap links here",
+        "linked only from the sitemap",
         "links",
         ACTION_LINKS,
     )
@@ -1144,12 +1126,12 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
     one = idx_of(url)
     assert (
         diagnosis.rule_one_referrer(url, one, row, site)[0]
-        == "only /getting-started/ links here, as far as Google knows"
+        == "linked only from /getting-started/"
     )
 
     elsewhere = {**one, "referringUrls": ["https://github.com/acme/wiki/pull/37"]}
     assert diagnosis.rule_one_referrer(url, elsewhere, row, site)[0] == (
-        "only github.com/acme/wiki/pull/37 links here, as far as Google knows"
+        "linked only from github.com/acme/wiki/pull/37"
     )
     assert diagnosis.rule_one_referrer(url, one, None, site) is None
 
@@ -1449,7 +1431,7 @@ def test_google_url_findings_uses_the_answer_or_what_the_row_keeps():
         got[0]["link"] and got[1]["link"] is None
     )  # a stored answer has the link of its row only
     assert (
-        "only /getting-started/" in got[0]["detail"]
+        "linked only from /getting-started/" in got[0]["detail"]
         and got[1]["detail"]
         == (diagnosis.GOOGLE_STATES["Crawled - currently not indexed"][2])
     )

@@ -106,7 +106,7 @@ def test_sync_prints_the_untracked_host_and_the_property_not_read_keeps_it(
 
     _, out, _ = run_cli(monkeypatch, capsys, "sync")
     assert (
-        'not tracked: other.dev has 1 URL with Google impressions in the last 28 days; to track it add [sites."other.dev"] to the config'
+        'Not tracked\n  other.dev has 1 URL with Google impressions in the last 28 days; to track it add [sites."other.dev"] to the config'
         in out
     )
 

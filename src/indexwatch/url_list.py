@@ -10,6 +10,13 @@ from pathlib import Path
 from indexwatch import output, urltools
 
 
+def with_tilde(path):
+    """The path with the home folder written as ~."""
+    home = str(Path.home())
+    text = str(path)
+    return "~" + text[len(home) :] if text.startswith(home) else text
+
+
 def read_list(path):
     """The URLs of the list, in order; a line may carry a note after the URL, and comment lines are not URLs."""
     if not Path(path).exists():
@@ -191,7 +198,7 @@ def list_findings(path, sitemap, failed):
                 "warning",
                 "List",
                 where,
-                f"{len(frag)} list lines are fragment URLs",
+                f"{output.plural(len(frag), 'list line')} {'is a fragment URL' if len(frag) == 1 else 'are fragment URLs'}",
                 how,
             )
         )
@@ -203,7 +210,7 @@ def list_findings(path, sitemap, failed):
                 "warning",
                 "List",
                 where,
-                f"{len(dup)} list lines are duplicates or slash variants",
+                f"{output.plural(len(dup), 'list line')} {'is a duplicate or slash variant' if len(dup) == 1 else 'are duplicates or slash variants'}",
                 how,
             )
         )
@@ -215,7 +222,7 @@ def list_findings(path, sitemap, failed):
                 "info",
                 "List",
                 where,
-                f"{len(plan['add'])} sitemap URLs missing from the Bing list",
+                f"{output.plural(len(plan['add']), 'sitemap URL')} missing from the Bing list",
                 how,
             )
         )
@@ -227,7 +234,7 @@ def list_findings(path, sitemap, failed):
                 "info",
                 "List",
                 where,
-                f"{len(plan['stale'])} list lines not in any sitemap",
+                f"{output.plural(len(plan['stale']), 'list line')} not in any sitemap",
                 how,
             )
         )

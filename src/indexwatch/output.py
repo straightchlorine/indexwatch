@@ -3,13 +3,17 @@
 import contextlib
 import io
 import json
+import math
 import os
 import re
 import sys
+import time
+import types
 
 from rich import box
 from rich.console import Console
 from rich.markup import escape
+from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme
@@ -33,12 +37,12 @@ WIDTH = (
 STYLE = {
     "error": "red",  # the severity of a finding
     "warning": "yellow",
-    "info": "blue",
+    "info": "dim",
     "good": "green",  # a state: indexed, known, submitted
     "bad": "red",  # lost, failed
     "unsure": "yellow",  # partial, pending, stale
     "muted": "dim",  # notes
-    "head": "bold cyan",  # table headers
+    "head": "bold",  # table headers
     "strong": "bold",  # names
     "google": "magenta",  # the engine a line or a source cell is about
     "bing": "cyan",
@@ -66,9 +70,52 @@ err = console(
 )  # log and failure lines never wrap, also when redirected
 
 
-def progress(text):
-    """Print one line to stderr, as it is, without markup or highlighting."""
+STATUS = None  # the live status line while live_progress() runs on a terminal
+
+
+def note(text):
+    """A line on stderr that stays, also under a status line: a result or a record, not progress."""
     err.print(escape(text), highlight=False)
+
+
+def progress(text):
+    """One progress line on stderr, as it is, without markup or highlighting. Inside live_progress() on a terminal it
+    replaces the status line instead."""
+    if STATUS is not None:
+        STATUS.update(f"[muted]{escape(text)}[/]")
+    else:
+        err.print(escape(text), highlight=False)
+
+
+@contextlib.contextmanager
+def status(text):
+    """A spinner line for one step, whose .update(text) changes it. Inside live_progress() the step takes over that
+    status line, so that two spinners never fight over the screen."""
+    if STATUS is not None:
+        progress(text)
+        yield types.SimpleNamespace(update=progress)
+        return
+
+    with err.status(text) as st:
+        yield st
+
+
+@contextlib.contextmanager
+def live_progress(text=""):
+    """`text` and then each progress line inside, on one status line. On a terminal, the progress lines inside replace each other on one status line with a spinner; anything else
+    printed meanwhile stays, above it. Off a terminal (a pipe, the TUI that reads them) they stay one per line."""
+    global STATUS
+    if not err.is_terminal:
+        if text:
+            progress(text)
+        yield
+        return
+
+    with err.status(f"[muted]{escape(text)}[/]", spinner="dots") as STATUS:
+        try:
+            yield
+        finally:
+            STATUS = None
 
 
 class Die(SystemExit):
@@ -178,7 +225,6 @@ def table(*cols, title=None, right=()):
         title=title,
         title_style=STYLE["strong"],
         title_justify="left",
-        pad_edge=False,
     )
 
     for i, c in enumerate(
@@ -194,12 +240,80 @@ def table(*cols, title=None, right=()):
     return t
 
 
+LABEL = 8  # the widest label, History, and a space
+STATE = 14  # the widest state, not connected, and a space
+
+
+def row(label, state="", style="good", detail=""):
+    """Markup for one line of three aligned columns: a bold label, a coloured state, then the detail, which may carry
+    markup itself. init and doctor print their summary with it."""
+    return f"[strong]{label:<{LABEL}}[/] [{style}]{state:<{STATE}}[/] {detail}".rstrip()
+
+
+def cmd(text):
+    """A command to run, in bold."""
+    return f"[strong]{escape(text)}[/]"
+
+
+def next_line(text):
+    """Markup of the closing line every command ends with: a bold Next: and what to do. `text` is markup; pass a
+    command through cmd()."""
+    return f"\n[strong]Next:[/] {text}"
+
+
+def time_left(seconds):
+    """How long the rest of a step takes, for a progress line: "about 6 min left", rounded up to a minute;
+    "less than a minute left" under one."""
+    if seconds < 60:
+        return "less than a minute left"
+    return f"about {math.ceil(seconds / 60)} min left"
+
+
+def pace(start, done, total):
+    """time_left() from the pace so far: `done` of `total` items took the time since `start` (time.monotonic()).
+    "" before the first item is done."""
+    if done < 1:
+        return ""
+    return f" ({time_left((time.monotonic() - start) / done * (total - done))})"
+
+
+def num(n, style=""):
+    """A number for a table cell: dim when it is 0, else in `style` (none by default)."""
+    if n == 0:
+        return "[muted]0[/]"
+    return f"[{style}]{n}[/]" if style else str(n)
+
+
+def count(n, word, style):
+    """n and the word in `style`, dim when n is 0: "[muted]0 errors[/]", "[error]2 errors[/]"."""
+    return f"[{'muted' if n == 0 else style}]{plural(n, word)}[/]"
+
+
+def source_name(source):
+    """The source of a Search Console report row as a cell shows it: "Google" for "Google systems"."""
+    return "Google" if source == "Google systems" else source
+
+
 def frac(n, total, unknown=0):
-    """n/total colored by how complete it is; `+k?` counts the `unknown` lookups not done yet."""
-    style = (
-        "good" if n == total and not unknown else "unsure" if n * 2 >= total else "bad"
-    )
+    """n/total, plain when it is complete and colored by how far from complete it is otherwise; `+k?` counts the
+    `unknown` lookups not done yet. A table of complete sites stays quiet, the one that lacks pages stands out."""
+    if n == total and not unknown:
+        return f"{n}/{total}"
+
+    style = "unsure" if n * 2 >= total else "bad"
     return f"[{style}]{n}/{total}[/]" + (f"[muted]+{unknown}?[/]" if unknown else "")
+
+
+ENGINES = {"google": "G", "bing": "B"}
+# The brand colour of each engine as a fixed value, so that a terminal theme cannot turn it into its red or yellow.
+TAG_STYLES = {"google": "bold #4285f4", "bing": "bold #00b294"}
+
+
+def tag(engine, text=""):
+    """Markup of a column header marked with its engine: the letter in the engine's colour, then the text, "G indexed",
+    "B impr"; text="" gives the letter alone. It keeps a header on one line where "Google indexed" would wrap. The
+    style is written out, not a theme name, so that the TUI draws it the same."""
+    return f"[{TAG_STYLES[engine]}]{ENGINES[engine]}[/] {escape(text)}".rstrip()
 
 
 def age(days):
@@ -650,16 +764,29 @@ def findings_doc(findings, before=None, members=False):
     }
 
 
-def findings_table(findings, title=None):
-    t = table("", "source", "where", "finding", "suggested action", title=title)
+ASIDE = re.compile(
+    r"( \([^()]*\))$"
+)  # a closing note in brackets, such as (Bing suggests 150-160)
+
+
+def findings_table(findings, title=None, site=None, source=True):
+    """The findings as a table. With `site`, a place on that site is shown without its host: /work, / for the home page.
+    source=False leaves out the source column, for a table whose findings all come from one place."""
+    cols = ("", "source", "where", "finding", "suggested action")
+    t = table(*(c for c in cols if source or c != "source"), title=title)
+    t.columns[0].justify = "center"
     for x in findings:
-        t.add_row(
-            f"[{x['severity']}]{LABELS[x['severity']]}[/]",
+        where = "/" if site and x["where"] == site else short_place(x["where"], site)
+        src = (
             f"[{x['source'].lower()}]{x['source']}[/]"
             if x["source"] in ("Google", "Bing")
-            else escape(x["source"]),
-            safe(x["where"]),
-            safe(x["finding"]),
+            else escape(x["source"])
+        )
+        t.add_row(
+            f"[{x['severity']}]{LABELS[x['severity']]}[/]",
+            *([src] if source else []),
+            safe(where),
+            ASIDE.sub(r"[muted]\1[/]", safe(x["finding"])),
             f"[muted]{safe(x['action'])}[/]",
         )
 
@@ -704,15 +831,49 @@ def hang(lead, text, more=0):
         out.print(row)
 
 
+WORD = re.compile(r"[\w<>:.-]+")
+
+
+def says_title(detail, label):
+    """True when the detail of a finding says everything its group title says, and more: "6 pages without og:image"
+    for "pages without og:image". The detail can then stand in for the title."""
+
+    def words(text):  # "URL" and "URLs", "return" and "returns" count as one word
+        return {w.lower().removesuffix("s") for w in WORD.findall(text)}
+
+    return bool(words(label)) and words(label) <= words(detail)
+
+
+def repeat_trimmed(detail, label):
+    """The detail of a group member without what the group title already says: "" when it is the title itself."""
+    if detail.lower() == label.lower():
+        return ""
+
+    return detail
+
+
 def show_group(g, full=False, indent=""):
     """Print one group: its header, its examples (all its members with `full`), the fix and the Search Console link."""
     label = g["reason"] or CODES[g["code"]]
     n = g["count"]
     since = trend(g["previous"], g["change"])
+    if since == "same":
+        since = ""
+
+    shown = g.get("members") if full and g.get("members") else g["examples"]
+    # One finding whose detail says what the title says, and more, is one line: its detail, then its place.
+    one = n == 1 and len(shown) == 1 and says_title(shown[0]["detail"] or "", label)
+    head = (
+        f"{safe(place_of(shown[0]['where'], g['site']))}  {safe(shown[0]['detail'])}"
+        if one
+        else safe(label)
+        + (f": {count_text(g)}" if n > 1 else "")  # one member below says it is one
+        + (f" like {safe(g['pattern'])}" if g["pattern"] and g["places"] > 1 else "")
+    )
+
     hang(
         f"{indent}[{g['severity']}]{LABELS[g['severity']]:<4}[/]  ",
-        f"{safe(label)}: {count_text(g)}"
-        + (f" like {safe(g['pattern'])}" if g["pattern"] and g["places"] > 1 else "")
+        head
         + (
             f"  [muted]({since} since snapshot {g['since']['snapshot']})[/]"
             if since and g["since"]
@@ -721,12 +882,11 @@ def show_group(g, full=False, indent=""):
         + (f"  [muted]explains {g['absorbs']} more findings[/]" if g["absorbs"] else ""),
     )
 
-    shown = g.get("members") if full and g.get("members") else g["examples"]
-    for e in shown:
-        what = e["detail"] or ""
+    for e in [] if one else shown:
+        what = repeat_trimmed(e["detail"] or "", label)
         hang(
             f"{indent}  ",
-            f"{safe(short_place(e['where'], g['site']))}"
+            f"{safe(place_of(e['where'], g['site']))}"
             + (f"  [muted]{safe(what)}[/]" if what else ""),
             2,
         )
@@ -734,12 +894,38 @@ def show_group(g, full=False, indent=""):
     if len(shown) < n and g["kind"] == "pages":
         hang(f"{indent}  ", f"[muted]and {n - len(shown)} more[/]", 2)
 
-    hang(f"{indent}  [muted]fix:[/] ", safe(g["action"]))
-    if g["link"]:
-        out.print(f"{indent}  [muted]Search Console:[/]")
+    # An info group has nothing to fix, so its action is advice.
+    hang(
+        f"{indent}  " + ("" if g["severity"] == "info" else "[muted]fix:[/] "),
+        safe(g["action"]),
+    )
+
+
+def place_of(where, site):
+    """A place under its site's heading: the path, "/" for the site itself."""
+    return "/" if site and where == site else short_place(where, site)
+
+
+def show_links(groups):
+    """The Search Console links of the groups, each once: every Google group of a property has the same one."""
+    links = list(dict.fromkeys(g["link"] for g in groups if g.get("link")))
+    if links:
+        out.print()
+    for link in links:
+        out.print("[muted]Search Console:[/] ", end="")
         out.print(
-            Text(f"{indent}  {printable(g['link'])}"), soft_wrap=True
-        )  # a link is never wrapped, so that it stays clickable
+            Text(printable(link)), soft_wrap=True
+        )  # never wrapped, so that it stays clickable
+
+
+def site_rule(title):
+    """A site's heading across the width: "-- docs.example.dev -----", so that where one site ends shows at a glance."""
+    return Rule(
+        Text(printable(title), style=STYLE["strong"]),
+        align="left",
+        characters="-",
+        style=STYLE["muted"],
+    )
 
 
 def show_groups(groups, full=False):
@@ -758,15 +944,29 @@ def show_groups(groups, full=False):
         if g["site"] != site:
             site = g["site"]
             tail = " (not tracked)" if g["code"] == "google-host-untracked" else ""
-            out.print(f"\n[strong]{safe(site or '(no site)')}{tail}[/]")
+            out.print()
+            out.print(site_rule(f"{site or '(no site)'}{tail}"))
 
         show_group(g, full)
         for k in kids.get(g["id"], []) if full else []:
             show_group(k, full, "  ")
 
+    show_links(groups)
 
-def show_findings(d, full=False):
-    """Print the groups of a findings document, then one line that counts them."""
+
+def some_hidden(d, full):
+    """True when the text of a findings document leaves findings out: those a root cause explains, and examples beyond three."""
+    return not full and any(
+        g["under"] or (g["kind"] == "pages" and len(g["examples"]) < g["count"])
+        for g in d["groups"]
+    )
+
+
+def show_findings(d, full=False, closing=True):
+    """Print the groups of a findings document, then one line that counts them.
+
+    With findings hidden, the closing Next line says how to show them, unless `closing` is False and the caller prints it.
+    """
     if not d["findings"]:
         out.print("[good]nothing to report[/]")
         return
@@ -779,7 +979,9 @@ def show_findings(d, full=False):
     hang(
         "",
         f"{plural(shown, 'group')} from {plural(len(d['findings']), 'finding')}: "
-        f"[error]{plural(c['error'], 'error')}[/], [warning]{plural(c['warning'], 'warning')}[/], "
-        f"[info]{plural(c['info'], 'note')}[/]"
-        + ("" if full else "; indexwatch issues --all shows every finding"),
+        f"{count(c['error'], 'error', 'error')}, {count(c['warning'], 'warning', 'warning')}, "
+        f"{count(c['info'], 'note', 'info')}",
     )
+
+    if closing and some_hidden(d, full):
+        out.print(next_line(cmd("indexwatch issues --all")))

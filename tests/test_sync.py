@@ -848,6 +848,12 @@ def test_sync_site_reads_only_that_site_and_carries_the_others(
     assert code == 2 and "not a tracked site" in err
 
 
+def row(out, host):
+    """The cells of a site's row in the table of the sync text."""
+    line = next(ln for ln in out.splitlines() if ln.startswith(f"| {host} "))
+    return [c.strip() for c in line.strip("|").split("|")]
+
+
 def test_pages_are_not_looked_up_in_a_bing_site_of_the_other_scheme(
     cfg, monkeypatch, capsys, tmp_path, today
 ):
@@ -865,7 +871,7 @@ def test_pages_are_not_looked_up_in_a_bing_site_of_the_other_scheme(
     assert {p["b_clicks"] for p in pages_of(tmp_path, 1).values()} == {None}
 
     code, out, _ = run_cli(monkeypatch, capsys, "sync")
-    assert "Bing has only http://a.dev/, not the scheme of the pages" in out
+    assert row(out, "a.dev")[-1] == "only http://a.dev/"
 
 
 def test_the_findings_of_a_bing_site_of_the_other_scheme_are_reported(
@@ -958,6 +964,15 @@ def test_sites_only_all_and_the_listing(cfg, monkeypatch, capsys, tmp_path, toda
 
     code, out, _ = run_cli(monkeypatch, capsys, "sites")
     assert code == 0 and "known to" in out and "every site is tracked" in out
+    assert (
+        "tracked |" not in out
+    )  # no choice made: the column would say yes in every row
+    assert "Next: indexwatch sites --only HOST..." in out
+
+    code, out, _ = run_cli(monkeypatch, capsys, "sites", "--only", "b.dev")
+    assert "tracked" in out and "changes the choice" in out
+    assert "indexwatch sites --all" in out and "tracks every site again" in out
+    assert "both" in out or "bing" in out or "google" in out
 
     code, _, _ = run_cli(monkeypatch, capsys, "sites", "--only", "a.dev", "--all")
     assert code == 2
@@ -1266,8 +1281,8 @@ def test_sync_text_output_and_progress_on_stderr(
     code, out, err = run_cli(monkeypatch, capsys, "sync")
     text = " ".join(out.split())
     assert code == 0
-    assert "a.dev: 3 pages, audited 3, Google inspected 3, Bing looked up 3" in text
-    assert f"snapshot 1 finished; data in {tmp_path / 'data' / 'history.db'}" in text
+    assert row(out, "a.dev") == ["a.dev", "3", "3", "3", "3"]
+    assert "Snapshot 1: reading 2 sites" in err and "Snapshot 1 finished" not in text
     assert (
         "a.dev: auditing pages 1/3" in err and "Google: inspecting 6 of 6 pages" in err
     )
@@ -1305,10 +1320,14 @@ def test_a_throttle_answer_ends_the_bing_lookups_and_the_rest_are_not_checked(
     code, out, _ = run_cli(monkeypatch, capsys, "sync")
 
     assert code == 3 and set(w.lookups()) == {"https://a.dev/"}
-    assert (
-        "a.dev: 4 pages, audited 4, Google inspected 4, Bing looked up 0, "
-        "3 not checked (Bing throttled the lookups), 1 failed"
-    ) in " ".join(out.split())
+    assert row(out, "a.dev") == [
+        "a.dev",
+        "4",
+        "4",
+        "4",
+        "0, 3 not checked, 1 failed",
+    ]
+    assert "3 Bing lookups left for the next run (Bing throttled the lookups)" in out
 
 
 def test_the_throttled_lookups_are_in_the_json_of_the_sync(
@@ -1366,9 +1385,7 @@ def test_sync_text_counts_the_pages_it_could_not_fetch(
     code, out, _ = run_cli(monkeypatch, capsys, "sync")
 
     assert code == 3
-    assert out.splitlines()[0] == (
-        "a.dev: 3 pages, audited 2, 1 not fetched, Google inspected 3, Bing looked up 3"
-    )
+    assert row(out, "a.dev") == ["a.dev", "3", "2, 1 not fetched", "3", "3"]
 
 
 def test_sync_text_says_a_host_is_not_in_search_console(
@@ -1390,9 +1407,7 @@ def test_sync_text_says_a_host_is_not_in_search_console(
     code, out, _ = run_cli(monkeypatch, capsys, "sync")
 
     assert code == 0
-    assert out.splitlines()[0] == (
-        "a.dev: 3 pages, audited 3, Bing looked up 3, not in Search Console"
-    )
+    assert row(out, "a.dev") == ["a.dev", "3", "3", "no property", "3"]
 
 
 def test_sync_text_names_an_engine_that_is_not_connected(
@@ -1405,10 +1420,9 @@ def test_sync_text_names_an_engine_that_is_not_connected(
     code, out, _ = run_cli(monkeypatch, capsys, "sync")
 
     assert code == 0
-    assert out.splitlines()[:2] == [
-        "a.dev: 3 pages, audited 3, Bing looked up 3, google not connected",
-        "Google is not connected: run indexwatch connect google",
-    ]
+    assert row(out, "a.dev") == ["a.dev", "3", "3", "3"]
+    assert "Google" in out and "not connected" in out
+    assert "run: indexwatch connect google" in " ".join(out.split())
 
 
 def test_failures_are_recorded_in_the_sites_data(
@@ -2273,10 +2287,12 @@ def test_sync_prints_the_changes_and_exits_1_when_something_got_worse(
 
     code, out, _ = run_cli(monkeypatch, capsys, "sync")
     assert code == 1
-    assert "snapshot 2 finished" in out
+    assert (
+        "| site " in out and "finished" not in out
+    )  # the table, no repeated snapshot line
 
     tail = out[out.index("changes from") :]
-    assert "2 changes on 1 site" in tail and "Google lost   a.dev/a" in tail
+    assert "2 changes\n" in tail and "Google lost   a.dev/a" in tail
     assert "(Crawled - currently not indexed)" in tail
 
     # the same text `changes` prints for the same two snapshots
@@ -2430,3 +2446,14 @@ def test_sync_stores_the_hash_of_the_html_and_the_hreflang_of_each_page(
     assert {p: r["html_hash"] for p, r in pages_of(tmp_path, 2).items()} == {
         p: r["html_hash"] for p, r in rows.items()
     }  # the same pages, the same hashes
+
+
+def test_an_engine_with_nothing_to_ask_again_is_up_to_date_and_bing_names_no_engine():
+    g = {"known": True, "inspected": 0, "left": 0, "failed": 0}
+    assert sync.google_cell(g) == sync.UP_TO_DATE
+    assert sync.google_cell({**g, "inspected": 2}) == "2"
+    assert sync.google_cell({**g, "known": False}) == "[unsure]no property[/]"
+
+    b = {"known": True, "looked_up": 0, "left": 0, "failed": 0}
+    assert sync.bing_cell(b) == sync.UP_TO_DATE
+    assert sync.bing_cell({**b, "known": False}) == "[unsure]unknown[/]"

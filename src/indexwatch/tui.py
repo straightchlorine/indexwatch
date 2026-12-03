@@ -4,6 +4,7 @@ Imported only when the UI starts. What it shows, and the reading of the history,
 writes nothing, and `r` starts `indexwatch sync` as a child process.
 """
 
+import re
 import sqlite3
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from rich.cells import cell_len
 from rich.text import Text
 from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding
-from textual.containers import VerticalScroll
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import DataTable, Input, Static
 
@@ -22,37 +23,47 @@ from indexwatch import config, output, tui_data
 
 CONSOLE_BROWSERS = {"w3m", "lynx", "links", "links2", "elinks", "browsh", "www-browser"}
 FILTER_DELAY = 0.15  # seconds after the last key before the filter redraws the table
+COLORS = tui_data.COLORS
 VIEWS = ("sites", "changes", "issues")
-
-HINTS = {
-    "sites": "Enter open  / filter  : view  o site  b Bing  r sync  ? help  q quit",
-    "pages": "Enter open  Esc back  / filter  G B I U sort  o open  g Google  b Bing  r sync  ? help  q quit",
-    "page": "Esc back  o open  g Google  b Bing  r sync  : view  ? help  q quit",
-    "changes": "Enter open page  Esc back  / filter  : view  o open  g Google  b Bing  r sync  ? help  q quit",
-    "issues": "Enter open group or page  Esc back  / filter  : view  o open  g Google  b Bing  r sync  ? help  q quit",
+LOGO_MIN = 100  # below this many columns the logo and the sync status are not drawn
+LOGO_WIDTH = 22
+SORT_COLUMNS = {  # the pages column each sort key orders: its title in tui_data.pages_rows
+    "U": "path",
+    "G": "Google",
+    "B": "Bing",
+    "I": output.tag("google", "impr"),
+}
+FLASH = {  # the style of a message in the flash line
+    "unsure": COLORS["warn"],
+    "bad": COLORS["error"],
+    "good": COLORS["good"],
+    "muted": output.STYLE["muted"],
 }
 
 HELP = """\
-Esc, ? or q closes this help. The arrow keys scroll it.
+Esc, <?> or <q> closes this help. The arrow keys scroll it.
 
-Keys
-  Enter     open the selected row      Esc   back (first clears a filter)
-            (issues: a group row opens or closes the group)
-  /         filter the rows as you type
-  :         command line: sites, changes, issues, q, quit
-  G B I U   pages: sort by Google, Bing, impressions, URL; again reverses
-  Home End  jump to the first or the last row
-  o         open the page (or the site's home page) in the browser
-  g         open the Search Console link of the page, group or row
-  b         open Bing Webmaster Tools
-  r         start a sync in the background
-  ?         this help                  q     quit
+[b]Keys[/b]
+  <enter>     open the selected row
+              (issues: a group row opens or closes the group)
+  <esc>       back (first clears a filter)
+  </>         filter the rows as you type
+  <:>         command line: sites, changes, issues, q, quit
+  <G/B/I/U>   pages: sort by Google, Bing, impressions or URL;
+              the same key again reverses
+  <home/end>  jump to the first or the last row
+  <o>         open the page (or the site's home page) in the browser
+  <g>         open the Search Console link of the page, group or row
+  <b>         open Bing Webmaster Tools
+  <r>         start a sync in the background
+  <?>         this help
+  <q>         quit
 
-Columns
+[b]Columns[/b]
   Google indexed, Bing known
-      n/total: pages Google has indexed or Bing knows, of those looked up.
-      +k? means k pages not looked up yet. The state is as of the last
-      crawl date, not today.
+      3/4+1? means 3 of 4 pages looked up are indexed (known), and 1 more
+      page has not been looked up yet. The state is as of the last crawl
+      date, not today.
   Google impr, Bing impr
       impressions in the last 28 days (Google: final data only)
   changes
@@ -60,13 +71,19 @@ Columns
       new = added to the sitemap, other = everything else; - = none
   findings
       errors/warnings found by the page audit and the engines
-  chg
-      * = something about the page changed since the previous snapshot
+  changed
+      yes = something about the page changed since the previous snapshot
   not checked
       the engine was never asked about this page
   not connected
       the engine has no credentials: indexwatch connect bing|google
 """
+
+
+def help_text():
+    """The help as drawn: the headings bold, and each `<key>` bold in the key colour."""
+    keyed = re.sub(r"<[^<>\s]+>", rf"[b {COLORS['key']}]\g<0>[/]", HELP)
+    return Text.from_markup(keyed)
 
 
 class HelpScreen(ModalScreen):
@@ -76,18 +93,21 @@ class HelpScreen(ModalScreen):
         Binding("q", "app.pop_screen", "close"),
     ]
 
-    DEFAULT_CSS = """
-    HelpScreen { align: center middle; }
-    HelpScreen VerticalScroll {
+    DEFAULT_CSS = f"""
+    HelpScreen {{ align: center middle; }}
+    HelpScreen VerticalScroll {{
         width: auto; max-width: 100%; height: auto; max-height: 100%;
-        padding: 1 2; background: $panel;
-    }
-    HelpScreen Static { width: auto; }
+        padding: 0 2; border: round {COLORS["frame"]}; border-title-align: center;
+        background: $surface; scrollbar-size-vertical: 1;
+        scrollbar-background: transparent; scrollbar-color: {COLORS["frame"]};
+    }}
+    HelpScreen Static {{ width: auto; }}
     """
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll():
-            yield Static(Text(HELP))
+        with VerticalScroll() as box:
+            box.border_title = Text(" Help ", style=f"bold {COLORS['name']}")
+            yield Static(help_text())
 
 
 class Table(DataTable):
@@ -101,14 +121,39 @@ class Table(DataTable):
 
 class IndexwatchApp(App):
     TITLE = "indexwatch"
-    CSS = """
-    #head { height: auto; padding: 0 1; background: $panel; }
-    #table, #page { height: 1fr; }
-    #page { padding: 0 1; }
-    #note { height: auto; padding: 0 1; color: $text-muted; }
-    #line { height: 1; border: none; padding: 0 1; }
-    #msg { height: 1; padding: 0 1; }
-    #foot { height: auto; padding: 0 1; background: $panel; }
+    CSS = f"""
+    #header {{ height: 5; padding: 0 1; }}
+    #info {{ width: 38; height: 5; }}
+    #hints {{ width: 1fr; height: 5; padding: 0 2; }}
+    #logo {{ width: {LOGO_WIDTH}; height: 5; }}
+
+    #prompt {{ height: 3; border: round {COLORS["command"]}; padding: 0 1; }}
+    #prompt.filter {{ border: round {COLORS["filter"]}; }}
+    #mark {{ width: 2; text-style: bold; color: {COLORS["command"]}; }}
+    #prompt.filter #mark {{ color: {COLORS["filter"]}; }}
+    #line, #line:focus {{
+        width: 1fr; height: 1; border: none; padding: 0; background: transparent;
+        background-tint: transparent;
+    }}
+
+    #frame {{
+        height: 1fr; border: round {COLORS["frame"]}; padding: 0 1;
+        border-title-align: center; border-subtitle-align: right;
+        border-subtitle-color: {COLORS["muted"]};
+    }}
+    #table, #page {{
+        height: 1fr; background: transparent; scrollbar-size-vertical: 1;
+        scrollbar-background: transparent; scrollbar-color: {COLORS["frame"]};
+    }}
+    #table {{ scrollbar-gutter: stable; }}
+    #table > .datatable--header {{ background: transparent; text-style: bold; }}
+    #table > .datatable--cursor, #table:focus > .datatable--cursor {{
+        background: {COLORS["cursor"]}; color: black; text-style: bold;
+    }}
+    #table > .datatable--hover {{ background: transparent; }}
+
+    #crumbs {{ height: 1; }}
+    #msg {{ height: 1; padding: 0 1; }}
     """
 
     BINDINGS = [
@@ -133,7 +178,9 @@ class IndexwatchApp(App):
         self.rows = {}
         self.proc = None
         self.progress = ""
+        self.result = None  # (text, style) of the last sync that ended, for the status in the logo column
         self.message = ""
+        self.flavour = "unsure"  # the style of the message
         self.empty = ""
         self.quitting = False
         self.columns = tui_data.NARROW  # the terminal width the layout is drawn for
@@ -152,20 +199,27 @@ class IndexwatchApp(App):
 
     # ------------------------------------------------------------ layout
     def compose(self) -> ComposeResult:
-        yield Static(id="head")
-        yield Table(id="table", cursor_type="row", zebra_stripes=True)
+        with Horizontal(id="header"):
+            yield Static(id="info")
+            yield Static(id="hints")
+            yield Static(id="logo")
 
-        with VerticalScroll(id="page"):
-            yield Static(id="body")
+        with Horizontal(id="prompt"):
+            yield Static("> ", id="mark")
+            yield Input(id="line")
 
-        yield Static(id="note")
-        yield Input(id="line")
+        with Vertical(id="frame"):
+            yield Table(id="table", cursor_type="row")
+
+            with VerticalScroll(id="page"):
+                yield Static(id="body")
+
+        yield Static(id="crumbs")
         yield Static(id="msg")
-        yield Static(id="foot")
 
     def on_mount(self):
         self.columns = self.size.width
-        self.query_one("#line").display = False
+        self.query_one("#prompt").display = False
         self.fill()
 
     def on_resize(self, event):
@@ -180,21 +234,69 @@ class IndexwatchApp(App):
     def narrow(self):
         return self.columns < tui_data.NARROW
 
-    # ------------------------------------------------------------ header and footer
-    def say(self, message=""):
-        self.message = message
-        self.query_one("#msg").update(Text(message, style=output.STYLE["unsure"]))
+    def has_logo(self):
+        return self.columns >= LOGO_MIN
+
+    # ------------------------------------------------------------ header, crumbs and flash line
+    def say(self, message="", style="unsure"):
+        """Put a message in the flash line; the style is "unsure" for a warning, "bad" an error, "good" a success, "muted" plain info."""
+        self.message, self.flavour = message, style
+        self.flash()
+
+    def flash(self):
+        """The flash line: the message in its style, and the sync progress when the logo column is not drawn."""
+        line = Text(self.message, style=FLASH.get(self.flavour, ""))
+
+        # without the logo column the sync progress has no other place
+        if self.progress and not self.has_logo():
+            gap = "  " if self.message else ""
+            room = max(
+                self.columns - cell_len(self.message + gap) - len("sync: ") - 2, 10
+            )
+            line.append(
+                f"{gap}sync: {tui_data.cut(self.progress, room)}",
+                style=output.STYLE["muted"],
+            )
+
+        self.query_one("#msg").update(line)
 
     def paint(self):
-        self.query_one("#head").update(
-            tui_data.header_text(self.data, self.stack, self.progress, self.columns)
-        )
-        hint = HINTS[self.top["kind"]]
-        self.query_one("#foot").update(Text(hint))
+        """The header (info, key hints, logo and sync status), the crumbs and the flash line, drawn again."""
+        logo = self.has_logo()
+        wide = tui_data.info_width(self.data, self.columns)
+        room = self.columns - 2 - wide - 4 - (LOGO_WIDTH if logo else 0)
+
+        self.query_one("#info").styles.width = wide
+        self.query_one("#info").update(tui_data.info_text(self.data, wide))
+        self.query_one("#hints").update(tui_data.hint_text(self.top["kind"], room))
+
+        self.query_one("#logo").display = logo
+        self.query_one("#logo").update(self.logo_text())
+        self.query_one("#crumbs").update(tui_data.crumb_text(self.stack, self.data))
+        self.flash()
+
+    def logo_text(self):
+        """The logo column: the name, and on its last row the progress of the running sync or how the last one ended."""
+        name = Text("indexwatch", style=f"bold {COLORS['label']}")
+        status = Text(no_wrap=True)
+
+        if self.progress:
+            status = Text(
+                tui_data.cut(self.progress, LOGO_WIDTH), style=output.STYLE["muted"]
+            )
+        elif self.result:
+            text, style = self.result
+            status = Text(f" {text} ", style=style)
+
+        return Text("\n").join([name, Text(), Text(), Text(), status])
+
+    def set_note(self, text):
+        """The note of the selected row (or of an empty view), in the bottom border of the frame."""
+        self.query_one("#frame").border_subtitle = Text(text) if text else ""
 
     # ------------------------------------------------------------ drawing
     def fill(self):
-        """Draw the top view: the header, the table or the page, the note and the footer."""
+        """Draw the top view: the header, the table or the page, the note and the crumbs."""
         f = self.top
 
         if self.redraw is not None:
@@ -203,12 +305,13 @@ class IndexwatchApp(App):
 
         table, page = self.query_one("#table", DataTable), self.query_one("#page")
         table.display, page.display = f["kind"] != "page", f["kind"] == "page"
-        note = self.query_one("#note")
+        frame = self.query_one("#frame")
         self.rows = {}
 
         if f["kind"] == "page":
             self.query_one("#body").update(tui_data.page_text(self.data, f["arg"]))
-            note.update("")
+            frame.border_title = tui_data.frame_title(self.data, f, [])
+            self.set_note("")
             self.paint()
             page.focus()
             return
@@ -218,32 +321,65 @@ class IndexwatchApp(App):
         self.rows = {r.key: r for r in rows}
         self.draw_table(table, f, cols, rows)
 
+        frame.border_title = tui_data.frame_title(self.data, f, rows)
         self.empty = empty
         row = self.selected_row()
-        note.update(Text(empty or (row.note if row else "")))
+        self.set_note(empty or (row.note if row else ""))
         self.paint()
 
         if self.mode is None:
             table.focus()
 
+    def header_label(self, title, right, arrow=""):
+        """A column header: upper case, the engine tag as it is, and the sort arrow when this column is the sorted one."""
+        label = Text.from_markup(title, justify="right" if right else "default")
+        label = Text(
+            label.plain.upper(), justify=label.justify, spans=label.spans, no_wrap=True
+        )
+        if arrow:
+            label.append(f" {arrow}", style=f"bold {COLORS['label']}")
+
+        return label
+
+    def sorted_column(self, f, cols):
+        """(index of the column the pages are sorted by, its arrow); (None, "") in the other views."""
+        if f["kind"] != "pages":
+            return None, ""
+
+        letter, reverse = f["sort"]
+        for i, (title, _, _) in enumerate(cols):
+            if title == SORT_COLUMNS[letter]:
+                return i, "↓" if reverse else "↑"
+
+        return None, ""
+
     def draw_table(self, table, f, cols, rows):
-        shown = tui_data.fit_cells(cols, rows, self.columns)
+        # the frame takes 2 columns of border and 2 of padding, the table 1 of scrollbar
+        room = self.columns - 5
+        shown = tui_data.fit_cells(cols, rows, room + 2)
+        sort, arrow = self.sorted_column(f, cols)
+
         with self.prevent(
             DataTable.RowHighlighted
         ):  # f["cursor"] is the row the person chose
             table.clear(columns=True)
 
-            for i, (title, right, _) in enumerate(
-                cols
-            ):  # fixed widths: no measuring at idle
-                width = max(
-                    [cell_len(title), *(cell_len(cells[i].plain) for cells in shown)]
-                )
-                table.add_column(
-                    Text(title, justify="right" if right else "default"),
-                    width=width,
-                    key=str(i),
-                )
+            labels = [
+                self.header_label(title, right, arrow if i == sort else "")
+                for i, (title, right, _) in enumerate(cols)
+            ]
+            # fixed widths: no measuring at idle
+            widths = [
+                max([label.cell_len, *(cell_len(cells[i].plain) for cells in shown)])
+                for i, label in enumerate(labels)
+            ]
+
+            # the last column takes what is left, so that the cursor row spans the frame
+            if widths:
+                widths[-1] += max(room - sum(widths) - 2 * len(widths), 0)
+
+            for i, label in enumerate(labels):
+                table.add_column(label, width=widths[i], key=str(i))
 
             for r, cells in zip(rows, shown, strict=True):
                 table.add_row(*cells, key=r.key)
@@ -263,7 +399,7 @@ class IndexwatchApp(App):
         if row is not None:
             self.top["cursor"] = row.key
             if not self.empty:
-                self.query_one("#note").update(Text(row.note))
+                self.set_note(row.note)
 
     # ------------------------------------------------------------ moving around
     def push(self, kind, arg=None):
@@ -323,7 +459,8 @@ class IndexwatchApp(App):
         f["sort"] = (key, not f["sort"][1] if f["sort"][0] == key else first_reversed)
 
         self.say(
-            f"sorted by {label}{', reversed' if f['sort'][1] != first_reversed else ''}"
+            f"sorted by {label}{', reversed' if f['sort'][1] != first_reversed else ''}",
+            "muted",
         )
         self.fill()
 
@@ -342,8 +479,11 @@ class IndexwatchApp(App):
             return
 
         self.mode = mode
-        line = self.query_one("#line", Input)
-        line.display = True
+        prompt, line = self.query_one("#prompt"), self.query_one("#line", Input)
+        prompt.display = line.display = True
+        prompt.set_class(mode == "filter", "filter")
+        self.query_one("#mark").update("/ " if mode == "filter" else "> ")
+
         line.value = value
         line.placeholder = (
             "filter: Enter keeps it, Esc clears it"
@@ -355,7 +495,7 @@ class IndexwatchApp(App):
     def close_line(self):
         self.mode = None
         line = self.query_one("#line", Input)
-        line.display = False
+        self.query_one("#prompt").display = line.display = False
         line.value = ""
 
     def action_filter(self):
@@ -449,7 +589,10 @@ class IndexwatchApp(App):
                 return
         else:
             opened = webbrowser.open(url)
-        self.say(f"opened {shown}" if opened else f"no browser found: {shown}")
+        if opened:
+            self.say(f"opened {shown}", "good")
+        else:
+            self.say(f"no browser found: {shown}")
 
     # ------------------------------------------------------------ sync
     def action_sync(self):
@@ -469,11 +612,11 @@ class IndexwatchApp(App):
             )
         except OSError as e:
             out.close()
-            self.say(f"cannot start the sync: {e.strerror or type(e).__name__}")
+            self.say(f"cannot start the sync: {e.strerror or type(e).__name__}", "bad")
             return
 
-        self.progress = "starting"
-        self.say("sync started")
+        self.progress, self.result = "starting", None
+        self.say("sync started", "muted")
         self.paint()
 
         self.run_worker(
@@ -511,14 +654,25 @@ class IndexwatchApp(App):
     def synced(self, code, body):
         self.proc, self.progress = None, ""
         self.reload()
-        self.say(tui_data.sync_message(code, body))
+
+        message = tui_data.sync_message(code, body)
+        failed = message.startswith("sync failed")
+        style = "bad" if failed else "good" if code in (0, 1) else "unsure"
+
+        self.result = {
+            "bad": ("sync failed", f"bold white on {COLORS['fail_bg']}"),
+            "good": ("sync finished", f"bold white on {COLORS['ok_bg']}"),
+            "unsure": ("sync errors", f"bold black on {COLORS['warn']}"),
+        }[style]
+        self.say(message, style)
+        self.paint()
 
     def reload(self):
         try:
             data = tui_data.load()
         # config.open_store_ro() dies when the database cannot be opened
         except (SystemExit, sqlite3.Error):
-            self.say("the history database cannot be read; showing the old data")
+            self.say("the history database cannot be read; showing the old data", "bad")
             return
 
         if data is None:

@@ -316,7 +316,7 @@ def test_connect_bing_asks_verifies_and_stores(monkeypatch, capsys):
     assert "https://www.bing.com/webmasters" in out and "API Access" in out
     assert "Verified sites (2)" in out and "https://a.dev/" in out
     assert "Not verified yet (1)" in out and "https://c.dev/" in out
-    assert "Import from Google Search Console" in out
+    assert "import every site you have in Google Search Console" in out
     assert BING_KEY not in out + err and "InvalidApiKey" not in out
 
 
@@ -940,15 +940,15 @@ def test_a_stale_bing_variable_is_named_by_connect_and_doctor(monkeypatch, capsy
     assert "not in use yet" in out and "unset BING_API_KEY" in out
 
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
-    assert code == 1 and "key from the BING_API_KEY variable is not accepted" in out
-    assert "unset it or put a working key in it" in out
-    assert "next: unset BING_API_KEY, or put a working key in it" in out
+    assert code == 1 and "the key in BING_API_KEY is not accepted" in out
+    assert "that variable is used before the stored key" in out
+    assert "Next: unset BING_API_KEY, or put a working key in it" in out
     assert "--replace" not in out
 
     monkeypatch.delenv("BING_API_KEY")
     output.FAILS.clear()
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
-    assert code == 0 and "key from the env file" in out
+    assert code == 0 and "Bing     connected" in out and "BING_API_KEY" not in out
 
 
 def test_oauth_url_goes_to_stderr_with_json(monkeypatch, capsys, tmp_path):
@@ -990,8 +990,8 @@ def test_an_unreadable_credentials_variable_is_a_setup_error(
     assert not rec.sa and not rec.user and stored.read_bytes() == before
 
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
-    assert code == 1 and "problem  google" in out and str(missing) in out
-    assert "next: fix the Google credentials: GOOGLE_APPLICATION_CREDENTIALS" in out
+    assert code == 1 and "Google   problem" in out and str(missing) in out
+    assert "Next: fix the Google credentials: GOOGLE_APPLICATION_CREDENTIALS" in out
 
 
 def test_directories_made_for_secrets_are_private_with_their_parents(tmp_path):
@@ -1013,12 +1013,13 @@ def test_directories_made_for_secrets_are_private_with_their_parents(tmp_path):
         os.umask(old)
 
 
-def test_connect_google_help_says_once_only_for_the_service_account(capsys):
+def test_connect_google_help_says_when_oauth_is_needed(capsys):
     with pytest.raises(SystemExit):
         sys.argv = ["indexwatch", "connect", "google", "--help"]
         cli.main()
     text = " ".join(capsys.readouterr().out.split())
-    assert "a service account takes 15 to 25 minutes, once" in text
+    assert "needed when your organization blocks service account keys" in text
+    assert "minutes" not in text
 
 
 # ---------------------------------------------------------------- connect google: what is stored
@@ -1371,5 +1372,6 @@ def test_a_login_that_sees_no_property_is_told_to_log_in_with_the_owner(
     assert "Add this e-mail" not in out
 
     _, out, _ = run_cli(monkeypatch, capsys, "doctor")  # the login just stored
-    assert "works, but sees no property. Log in with the Google account" in out
+    assert "works, but sees no property" in out
+    assert "log in with the Google account that owns the property" in out
     assert "Add that address" not in out

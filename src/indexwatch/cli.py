@@ -29,16 +29,16 @@ from indexwatch import (
 
 EPILOG = """\
 a first session, in this order:
-  indexwatch init                        write the config file, with the keys and sites the environment and the engines have
+  indexwatch init                        write the config, with the keys and sites the environment and engines know
   indexwatch check example.com           check a site's pages and sitemap; no account or config needed
-  indexwatch connect bing                store and check a Bing Webmaster key (a few minutes)
-  indexwatch connect google              store and check Google Search Console access (15 to 25 minutes)
+  indexwatch connect bing                store and check a Bing Webmaster key
+  indexwatch connect google              store and check Google Search Console access
   indexwatch doctor                      what is set up, what is missing, and the next step
   indexwatch sync                        take a snapshot (resumable), then print what changed since the last one
   indexwatch changes                     what changed between the last two snapshots
   indexwatch changes --since 7           ... between the latest and one at least 7 days older (or a date)
-  indexwatch status                      one screen from the latest snapshot (no arguments off a terminal prints it too)
-  indexwatch ui                          browse the snapshots in the terminal (no arguments on a terminal opens it)
+  indexwatch status                      one screen from the latest snapshot
+  indexwatch ui                          browse the snapshots in the terminal
   indexwatch issues                      the findings of the latest snapshot in groups, with a suggested action
   indexwatch issues --all                every finding, also those a root cause explains
   indexwatch import                      read the Search Console exports (Indexing > Pages) in ~/Downloads not read yet
@@ -54,6 +54,8 @@ advanced:
   indexwatch google perf                 Google clicks, impressions, top pages and queries
   indexwatch connect google --oauth FILE browser login with your own OAuth client, instead of a service account
 
+With no command: a terminal opens ui, a pipe prints status.
+
 only `submit --apply`, `bing submit --apply` and `list sync --apply` write anything outside the tool's own files; everything else reads.
 add --json to any command except ui (status --json has the same numbers): stdout then holds one JSON document (with "command" and "exit") and nothing else.
 
@@ -66,11 +68,9 @@ colors and bold switch off by themselves when piped; set NO_COLOR=1 for plain te
 
 exit codes:
   0  ran, nothing to act on
-  1  ran and found problems: check or issues with an error, changes or sync where something got worse (an error of a site new since the snapshot before counts), a failed submission, list sync with changes to make, import --refresh with URLs that still have the reported problem
+  1  ran and found problems: an error finding, something worse, a failed submission, changes to make, import --refresh with URLs still bad
   2  usage or setup error: missing key, bad config, a key the engine rejects, a sync or import started while another one runs, a file that is no export
-  3  an API or the network failed, or lookups kept failing; 3 takes precedence over 1, and the JSON
-     document still carries the findings and problem counts. Google lookups left over by inspect_budget
-     or the daily quota are no failure: they are listed under "skipped" and the exit code stays 0
+  3  an API or the network failed, or lookups kept failing; 3 wins over 1, the JSON still has the findings
   130  interrupted (Ctrl-C)
 """
 
@@ -115,8 +115,8 @@ def cmd_home(a, ui=False):
             "1. Check a site (no account needed):\n"
             "     indexwatch check example.com\n\n"
             "2. Connect an engine (one is enough, the other can follow):\n"
-            "     indexwatch connect bing      a few minutes\n"
-            "     indexwatch connect google    15 to 25 minutes, needs a Google Cloud project\n\n"
+            "     indexwatch connect bing\n"
+            "     indexwatch connect google    needs a Google Cloud project\n\n"
             "3. See what is set up and what to do next:\n"
             "     indexwatch doctor\n\n"
             "4. Take the first snapshot, and again every day or two:\n"
@@ -221,7 +221,7 @@ def add_setup_commands(sub, add):
         c,
         "bing",
         connect.cmd_connect_bing,
-        "store and check a Bing Webmaster API key (a few minutes)\n"
+        "store and check a Bing Webmaster API key\n"
         "Prints the steps, asks for the key (hidden), checks it by listing your sites, then stores it in the env file.",
     )
     s.add_argument(
@@ -239,7 +239,7 @@ def add_setup_commands(sub, add):
         c,
         "google",
         connect.cmd_connect_google,
-        "store and check Google Search Console access (a service account takes 15 to 25 minutes, once)\n"
+        "store and check Google Search Console access\n"
         "Default: a service account key file. With --oauth: a browser login with your own OAuth client.",
     )
     s.add_argument(
@@ -248,7 +248,7 @@ def add_setup_commands(sub, add):
     s.add_argument(
         "--oauth",
         metavar="CLIENT_SECRETS",
-        help="log in with a browser, using your OAuth client file (type Desktop app)",
+        help="log in with a browser, using your OAuth client file (type Desktop app); needed when your organization blocks service account keys",
     )
     s.add_argument(
         "--write",
@@ -273,7 +273,8 @@ def add_snapshot_commands(sub, add):
         sync.cmd_sync,
         "take a snapshot of the tracked sites into the history database (reads; writes only its own files)\n"
         "Reads the sitemaps, audits every page, and asks the connected engines about the pages not checked in "
-        "the last max_age_days. An interrupted run continues where it stopped. Exit 3 when something failed.",
+        "the last max_age_days. An interrupted run continues where it stopped. Exit 3 when something failed.\n"
+        'Google lookups left over by inspect_budget or the daily quota are no failure: they are listed under "skipped" and the exit code stays 0.',
     )
     s.add_argument(
         "sites",
@@ -292,8 +293,11 @@ def add_snapshot_commands(sub, add):
         "changes",
         snapshots.cmd_changes,
         "what changed between two snapshots: pages, Google and Bing state, HTTP status, titles, findings, traffic (reads the history)\n"
-        "Compares the latest snapshot with the one before it. Exit 1 when something got worse: a page lost in Google or Bing, "
-        "a page that no longer answers 200, a new error or warning finding, an error finding of a site that is new.",
+        "Compares the latest snapshot with the one before it. Exit 1 when something got worse:\n"
+        "  a page lost in Google or Bing\n"
+        "  a page that no longer answers 200\n"
+        "  a new error or warning finding\n"
+        "  an error finding of a site that is new",
     )
     s.add_argument(
         "--since",
@@ -401,7 +405,10 @@ def add_submit_commands(sub, add):
     only.add_argument("--google-only", action="store_true", help="Google only")
 
     lst = add(
-        sub, "list", None, "the Bing URL list (url_list of the config)"
+        sub,
+        "list",
+        None,
+        "the Bing URL list (url_list of the config): list sync compares it with the sitemaps",
     ).add_subparsers(dest="sub", metavar="action", required=True)
 
     s = add(
@@ -435,7 +442,7 @@ def add_engine_commands(sub, add):
     s.add_argument(
         "--urls",
         action="store_true",
-        help="also check each URL in --list with GetUrlInfo (slow: Bing throttles, 15+ min)",
+        help="also check each URL in --list with GetUrlInfo (slow: Bing throttles the lookups)",
     )
     s.add_argument("--list", help="URL list (default: url_list of the config)")
 
@@ -443,7 +450,7 @@ def add_engine_commands(sub, add):
         b,
         "submit",
         submit.cmd_bing_submit,
-        "plan, and with --apply do, sitemap and URL submissions (writes with --apply)",
+        "plan sitemap and URL submissions; --apply sends them",
     )
     s.add_argument(
         "--apply", action="store_true", help="actually submit (default is a dry run)"
@@ -476,7 +483,7 @@ def add_engine_commands(sub, add):
         sub,
         "google",
         None,
-        "Google Search Console API (needs credentials: indexwatch connect google; read-only)",
+        "Google Search Console API (needs credentials: indexwatch connect google; perf only reads)",
     ).add_subparsers(dest="sub", metavar="action", required=True)
 
     s = add(
@@ -571,8 +578,14 @@ def main():
     except KeyboardInterrupt:
         code, text = 130, "interrupted"
         if not getattr(a, "json", False):
-            again = "; run it again to continue" if a.cmd == "sync" else ""
-            print(f"interrupted{again}", file=sys.stderr)
+            # the terminal echoes ^C with no newline after it: start on a line of our own
+            lead = "\n" if sys.stderr.isatty() else ""
+            again = (
+                " What was read so far is kept: run [strong]indexwatch sync[/] again to continue."
+                if a.cmd == "sync"
+                else ""
+            )
+            output.err.print(f"{lead}[unsure]Interrupted.[/]{again}", highlight=False)
     except output.Die as e:  # the message is already on stderr
         code, text = e.code, e.text
     except Exception as e:  # anything else becomes one redacted line

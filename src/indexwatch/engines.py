@@ -88,9 +88,9 @@ def bing_url_check(path, sites):
     urls = {"known": 0, "unknown": [], "skipped": []}
     lookups_failed = False
     stop = bing_api.LookupStop()
-    with output.err.status("checking URLs in Bing") as st:
+    with output.status("Bing: checking URLs") as st:
         for n, u in enumerate(url_list.read_list(path), 1):
-            st.update(f"checking URLs in Bing {n}")
+            st.update(f"Bing: checking URLs {n}")
             site = bing_api.bing_site_of(u, sites)
             if site is None:
                 urls["skipped"].append({"url": u, "reason": no_site_reason(u, sites)})
@@ -153,58 +153,69 @@ def show_bing_status(d):
         "5xx",
         "inbound",
         "crawled 30d",
-        "prev 30d",
-        "impr 30d",
+        "crawled before",
+        "impressions 30d",
         "clicks",
     )
+
+    def known(n):
+        return "?" if n is None else output.num(n)
 
     t = output.table("site", *num, right=num)
     for s in d["sites"]:
         t.add_row(
-            output.short(s["site"]),
-            "?" if s["indexed"] is None else str(s["indexed"]),
-            "?" if s["http_2xx"] is None else str(s["http_2xx"]),
-            f"[bad]{s['http_4xx']}[/]" if s["http_4xx"] else "0",
-            f"[bad]{s['http_5xx']}[/]" if s["http_5xx"] else "0",
-            "?" if s["inbound_links"] is None else str(s["inbound_links"]),
-            str(s["crawled_30d"]),
-            str(s["crawled_prev_30d"]),
-            str(s["impressions_30d"]),
-            str(s["clicks_30d"]),
+            output.short(s["site"]).rstrip("/"),
+            known(s["indexed"]),
+            known(s["http_2xx"]),
+            output.num(s["http_4xx"], "bad"),
+            output.num(s["http_5xx"], "bad"),
+            known(s["inbound_links"]),
+            output.num(s["crawled_30d"]),
+            output.num(s["crawled_prev_30d"]),
+            output.num(s["impressions_30d"]),
+            output.num(s["clicks_30d"]),
         )
 
-    maps = output.table("sitemap", "status", "urls", "last crawled", right=("urls",))
+    # the status column is only worth a column when a sitemap is not fine
+    show_status = any(f["status"] != "Success" for f in d["sitemaps"])
+    cols = ("sitemap", "status", "urls", "last crawled")
+    maps = output.table(
+        *(c for c in cols if show_status or c != "status"), right=("urls",)
+    )
     for f in d["sitemaps"]:
-        maps.add_row(
-            output.short(f["sitemap"]),
-            f"[{'good' if f['status'] == 'Success' else 'unsure'}]{escape(f['status'])}[/]",
-            str(f["urls"]),
+        cells = [output.short(f["sitemap"])]
+        if show_status:
+            style = "good" if f["status"] == "Success" else "unsure"
+            cells.append(f"[{style}]{escape(f['status'])}[/]")
+
+        cells += [
+            "?" if f["urls"] is None else output.num(f["urls"]),
             "never"
             if f["last_crawled_days"] is None
             else output.age(f["last_crawled_days"]),
-        )
+        ]
+        maps.add_row(*cells)
 
     output.out.print(t)
-    output.out.print("[muted]a parent site's row includes its subdomains[/]")
+
+    urls = [s["site"] for s in d["sites"]]
+    if any(direct_children(x, urls) for x in urls):
+        output.out.print("[muted]a parent site's row includes its subdomains[/]")
+
     output.out.print()
     output.out.print(maps)
-
-    if d["quota"]:
-        output.out.print(
-            f"\nURL submission quota left (first site): [strong]{d['quota']['daily']}[/]/day, {d['quota']['monthly']}/month"
-        )
 
     if d["urls"]:
         u = d["urls"]
         output.out.print(
-            f"\nURL check: known to Bing [good]{u['known']}[/], unknown [bad]{len(u['unknown'])}[/], not checked [unsure]{len(u['skipped'])}[/]"
+            f"\nURL check: known to Bing [good]{u['known']}[/], unknown [unsure]{len(u['unknown'])}[/], not checked [unsure]{len(u['skipped'])}[/]"
         )
 
         for x in u["unknown"]:
-            output.out.print(f"  [bad]UNKNOWN[/]   {output.short(x)}")
+            output.out.print(f"  [unsure]unknown[/]     {output.short(x)}")
         for x in u["skipped"]:
             output.out.print(
-                f"  [unsure]NOT CHECKED[/] {output.short(x['url'])}  [muted]({escape(x['reason'])})[/]"
+                f"  [unsure]not checked[/] {output.short(x['url'])}  [muted]({escape(x['reason'])})[/]"
             )
 
 
@@ -334,16 +345,39 @@ def cmd_google_perf(a):
     return output.finish(a, d, show_google_perf)
 
 
+WINDOW_LABELS = {
+    "last 30 days": "last 30 days",
+    "previous 30": "30 to 60 days ago",
+    "days 60-90": "60 to 90 days ago",
+}
+
+
+def perf_site(rows):
+    """The one origin all the pages of `rows` are on, else None."""
+    origins = {urltools.origin(r["page"]) for r in rows}
+    return origins.pop() if len(origins) == 1 else None
+
+
 def show_google_perf(d):
-    maps = output.table("sitemap", "errors", "warnings", "downloaded", "state")
-    for m in d["sitemaps"]:
-        maps.add_row(
+    # the state column is only worth a column when a sitemap is pending
+    show_state = any(m["pending"] for m in d["sitemaps"])
+    cols = ("sitemap", "errors", "warnings", "downloaded", "state")
+    maps = output.table(
+        *(c for c in cols if show_state or c != "state"),
+        title="Sitemaps",
+        right=("errors", "warnings"),
+    )
+    for m in sorted(d["sitemaps"], key=lambda m: m["sitemap"]):
+        cells = [
             output.short(m["sitemap"]),
-            f"[error]{m['errors']}[/]" if m["errors"] else "0",
-            f"[warning]{m['warnings']}[/]" if m["warnings"] else "0",
+            output.num(m["errors"], "bad"),
+            output.num(m["warnings"], "unsure"),
             m["downloaded"],
-            "[unsure]pending[/]" if m["pending"] else "[good]ok[/]",
-        )
+        ]
+        if show_state:
+            cells.append("[unsure]pending[/]" if m["pending"] else "[good]ok[/]")
+
+        maps.add_row(*cells)
 
     output.out.print(maps)
 
@@ -352,47 +386,62 @@ def show_google_perf(d):
         "clicks",
         "impressions",
         right=("clicks", "impressions"),
-        title=f"Google, history since {d['history_since']}, to {d['through']}",
+        title="Clicks and impressions",
     )
-
     for w in d["windows"]:
-        t.add_row(w["window"], str(w["clicks"]), str(w["impressions"]))
+        t.add_row(
+            WINDOW_LABELS.get(w["window"], w["window"]),
+            output.num(w["clicks"]),
+            output.num(w["impressions"]),
+        )
 
     output.out.print()
     output.out.print(t)
 
-    mt = output.table("month", "clicks", "impressions", right=("clicks", "impressions"))
+    mt = output.table(
+        "month",
+        "clicks",
+        "impressions",
+        right=("clicks", "impressions"),
+        title="By month",
+    )
     for m in d["months"]:
-        mt.add_row(m["month"], str(m["clicks"]), str(m["impressions"]))
+        mt.add_row(m["month"], output.num(m["clicks"]), output.num(m["impressions"]))
 
     output.out.print()
     output.out.print(mt)
 
-    for by, key, title in (
-        ("page", "top_pages", f"top pages, last {d['days']} days to {d['through']}"),
-        (
-            "query",
-            "top_queries",
-            f"top queries, last {d['days']} days to {d['through']} (queries starting with site: are hidden)",
-        ),
+    for by, key, word in (
+        ("page", "top_pages", "pages"),
+        ("query", "top_queries", "queries"),
     ):
+        site = perf_site(d[key]) if by == "page" else None
+        host = f" on {output.short(site).rstrip('/')}" if site else ""
         tt = output.table(
-            "clicks", "impr", "pos", by, title=title, right=("clicks", "impr", "pos")
+            "clicks",
+            "impressions",
+            "position",
+            by,
+            title=f"Top {word}{host}, last {d['days']} days",
+            right=("clicks", "impressions", "position"),
         )
         for r in d[key]:
             tt.add_row(
-                f"[good]{r['clicks']}[/]" if r["clicks"] else "0",
-                str(r["impressions"]),
+                output.num(r["clicks"], "good"),
+                output.num(r["impressions"]),
                 f"{r['position']:.1f}",
-                output.short(r[by]),
+                output.short_place(r[by], site) if site else output.short(r[by]),
             )
 
         output.out.print()
         output.out.print(tt)
+        if by == "query":
+            output.out.print(
+                "[muted]queries starting with site: are hidden here, but counted in the totals above[/]"
+            )
 
     output.out.print(
-        f"\n[muted]note: the windows above end {d['through']}, the last day with final data. "
-        "The totals include queries starting with site:[/]"
+        f"\n[muted]history since {d['history_since']}, data to {d['through']} (final days only)[/]"
     )
 
 
@@ -462,6 +511,17 @@ def bing_scheme_finding(host, bing_site, base, urls):
 
 
 # Each row is (crawl stats key, finding code, what the count counts, severity, advice).
+def one_or_more(n, what):
+    """A CRAWL_COUNTS text for n of them: "URLs return 4xx", and for 1 "URL returns 4xx", "connection timeout"."""
+    if n != 1:
+        return what
+    if what.startswith("URLs return "):
+        return "URL returns " + what.removeprefix("URLs return ")
+    if what.startswith("URLs "):
+        return "URL " + what.removeprefix("URLs ")
+    return what.removesuffix("s")
+
+
 CRAWL_COUNTS = [
     (
         "Code4xx",
@@ -585,7 +645,7 @@ def bing_site_findings(data, site, stats, kids):
     if kids:
         rows, own = (
             subtract_children(rows, [r for x in kids for r in stats[x]]),
-            " (own: subdomain rows subtracted)",
+            " (subdomains excluded)",
         )
 
     f += crawl_stats_findings(host, rows, own)
@@ -640,7 +700,9 @@ def crawl_stats_findings(host, rows, own):
 
     c = rows[-1]
     f = [
-        output.fnd(code, sev, "Bing", host, f"{c[key]} {what}{own}", advice)
+        output.fnd(
+            code, sev, "Bing", host, f"{c[key]} {one_or_more(c[key], what)}{own}", advice
+        )
         for key, code, what, sev, advice in CRAWL_COUNTS
         if c[key]
     ]
@@ -706,7 +768,7 @@ def google_sitemap_findings(sitemaps):
                     "error",
                     "Google",
                     urltools.bare(m["path"]),
-                    f"sitemap has {m['errors']} errors",
+                    f"sitemap has {output.plural(int(m['errors']), 'error')}",
                     "open it in Search Console",
                 )
             )
@@ -718,7 +780,7 @@ def google_sitemap_findings(sitemaps):
                     "warning",
                     "Google",
                     urltools.bare(m["path"]),
-                    f"sitemap has {m['warnings']} warnings",
+                    f"sitemap has {output.plural(int(m['warnings']), 'warning')}",
                     "open it in Search Console",
                 )
             )

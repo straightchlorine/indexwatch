@@ -5,7 +5,7 @@ import json
 import pytest
 from helpers import T1, T2, T3, changes, conf, put_snapshot, run_cli
 
-from indexwatch import output, store
+from indexwatch import output, snapshots, store
 
 pytestmark = pytest.mark.usefixtures("engines_connected")
 CRAWLED = "Crawled - currently not indexed"
@@ -317,19 +317,17 @@ def test_issues_prints_a_group_with_three_examples_the_fix_and_the_link(
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert code == 0
     lines = out.splitlines()
-    i = lines.index("a.dev")
+    i = next(n for n, x in enumerate(lines) if x.startswith("a.dev ---"))
     assert lines[i + 1] == f"WARN  {CRAWLED}: 5 pages like /en/{{slug}}"
     assert lines[i + 2 : i + 5] == [f"  /en/p{n}  detail {n}" for n in range(3)]
     assert lines[i + 5 : i + 9] == [
         "  and 2 more",
         f"  fix: {LINKS}",
-        "  Search Console:",
-        "  https://search.google.com/search-console/index?resource_id=sc-domain%3Aa.dev",
+        "",
+        "Search Console: https://search.google.com/search-console/index?resource_id=sc-domain%3Aa.dev",
     ]
-    assert (
-        lines[-1]
-        == "1 group from 5 findings: 0 errors, 5 warnings, 0 notes; indexwatch issues --all shows every finding"
-    )
+    assert lines[-3] == "1 group from 5 findings: 0 errors, 5 warnings, 0 notes"
+    assert lines[-1] == "Next: indexwatch issues --all"
 
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--all")
     assert [x for x in out.splitlines() if x.startswith("  /en/")] == [
@@ -339,8 +337,8 @@ def test_issues_prints_a_group_with_three_examples_the_fix_and_the_link(
 
 
 LONG = (
-    "the PL version /03-regression-laptime/ is indexed; the pair is declared in the sitemap; "
-    "only /en/05-error-analysis/ links here, as far as Google knows"
+    "PL version /03-regression-laptime/ is indexed; pair declared in the sitemap; "
+    "linked only from /en/05-error-analysis/"
 )
 
 
@@ -372,7 +370,7 @@ def test_a_wrapped_detail_continues_under_its_item_not_at_its_indent(
     assert len(rest) >= 2  # it did wrap
     assert all(x.startswith("    ") and not x.startswith("     ") for x in rest)
     assert " ".join(x.strip() for x in [lines[i], *rest]).endswith(
-        "as far as Google knows"
+        "linked only from /en/05-error-analysis/"
     )
 
 
@@ -390,8 +388,7 @@ def test_a_search_console_link_is_never_broken_across_lines(
     lines = wrapped_issues(cfg, monkeypatch, capsys, tmp_path, 60)
     link = "https://search.google.com/search-console/index?resource_id=sc-domain%3Aexample.dev"
 
-    assert f"  {link}" in lines  # whole, on a line of its own
-    assert lines[lines.index(f"  {link}") - 1] == "  Search Console:"
+    assert f"Search Console: {link}" in lines  # whole, on one line
 
 
 def test_issues_hides_what_a_root_cause_explains_until_all(
@@ -414,7 +411,7 @@ def test_issues_hides_what_a_root_cause_explains_until_all(
 
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert code == 1  # the error counts, whatever is explained
-    assert "a sitemap the site lists is not in Search Console: 1 sitemap" in out
+    assert "a sitemap the site lists is not in Search Console" in out
     assert "explains 2 more findings" in out and CRAWLED not in out
     assert "1 group from 3 findings: 1 error, 2 warnings, 0 notes" in out
 
@@ -455,8 +452,11 @@ def test_issues_shows_the_trend_against_the_snapshot_before(
 
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert f"{CRAWLED}: 5 pages like /en/{{slug}}  (+2 since snapshot 1)" in out
-    assert "Soft 404: 1 page  (same since snapshot 1)" in out
-    assert "Not found (404): 1 page  (new since snapshot 1)" in out
+    assert (
+        "WARN  /same  Soft 404" in out.splitlines()
+    )  # a group that did not change says nothing
+    assert "nothing changed" not in out
+    assert "WARN  /new  Not found (404)  (new since snapshot 1)" in out
 
     _, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
     doc = json.loads(out)
@@ -557,7 +557,7 @@ def test_the_host_of_an_untracked_site_is_marked(cfg, monkeypatch, capsys, tmp_p
 
     snap(tmp_path, T3, {"": f})
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
-    assert "\nother.dev (not tracked)\n" in out
+    assert "\nother.dev (not tracked) ---" in out
     assert 'fix: track it: add [sites."other.dev"] to the config' in out
 
 
@@ -578,7 +578,7 @@ def test_a_host_with_many_urls_is_one_host_not_a_thousand_findings(
 
     snap(tmp_path, T3, {"": f})
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
-    assert "not tracked: 1 host" in out
+    assert "a host with Google search data is not tracked" in out
     assert "1219 findings" not in out and "more" not in out
 
     (g,) = output.group_findings(f)
@@ -683,10 +683,150 @@ def test_changes_shows_many_findings_of_one_pattern_as_one_line(
 
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
     assert code == 1
-    assert "new finding   warning title-length  5 findings like /en/{slug}" in out
+    assert (
+        "new finding   WARN title outside 50-60 characters  5 findings like /en/{slug}"
+        in out
+    )
     assert "a.dev/en/p0" not in out
-    assert out.count("warning h1-count  a.dev/x") == 3  # three are listed one by one
-    assert "warning lang-missing  a.dev: one" in out
+    assert out.count("WARN not exactly one h1  /x") == 3  # three are listed one by one
+    assert "WARN no lang on html  a.dev: one" in out
 
     code, doc, _ = changes(monkeypatch, capsys)
     assert len(doc["sites"][0]["findings_appeared"]) == 9  # the JSON is unchanged
+
+
+def test_issues_says_once_that_nothing_changed_and_gives_no_trend_per_group(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    f = {"a.dev": [nf("a.dev/x", finding="Soft 404")]}
+    snap(tmp_path, T1, f)
+    snap(tmp_path, T2, f)
+
+    out = run_cli(monkeypatch, capsys, "issues")[1]
+
+    assert out.splitlines()[0].endswith(", nothing changed since snapshot 1")
+    assert "since snapshot" not in "\n".join(out.splitlines()[1:])
+
+
+def test_an_info_group_gives_advice_not_a_fix_and_a_detail_that_repeats_the_title_is_left_out(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    snap(
+        tmp_path,
+        T2,
+        {
+            "a.dev": [
+                nf("a.dev/x", finding="Soft 404", action="open the page"),
+                nf(
+                    "a.dev/y",
+                    code="lang-missing",
+                    sev="info",
+                    finding="x",
+                    action="add lang",
+                ),
+            ]
+        },
+    )
+
+    lines = run_cli(monkeypatch, capsys, "issues")[1].splitlines()
+
+    assert "WARN  /x  Soft 404" in lines and "  fix: open the page" in lines
+    assert "  add lang" in lines and "  fix: add lang" not in lines
+
+
+def test_changes_shows_a_place_without_its_host_and_no_site_as_no_site(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    snap(tmp_path, T1, {"a.dev": [], "": []})
+    snap(
+        tmp_path,
+        T2,
+        {
+            "a.dev": [nf("a.dev"), nf("a.dev/x")],
+            "": [output.fnd("bing-not-connected", "info", "Bing", "-", "t", "a")],
+        },
+    )
+
+    out = run_cli(monkeypatch, capsys, "changes")[1]
+
+    assert (
+        "WARN " in out and "  /  (" in out and "  /x  (" in out
+    )  # the place, then the finding text
+    assert "\n(no site)\n" in out
+
+
+def test_a_new_finding_is_as_loud_as_its_severity():
+    info = {
+        "code": "google-not-indexed",
+        "severity": "info",
+        "where": "a.dev/x",
+        "finding": "t",
+    }
+    [(severity, text)] = snapshots.change_lines("findings_appeared", [info], "a.dev")
+    assert snapshots.SEVERITY_STYLE[severity] == "muted" and "  /x  " in text
+
+
+def test_a_one_finding_group_prints_as_one_line_without_a_repeated_title(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    snap(
+        tmp_path,
+        T3,
+        {
+            "a.dev": [
+                nf(
+                    "a.dev",
+                    code="description-long",
+                    finding="description is 184 characters (over 160)",
+                    action="shorten it",
+                )
+            ]
+        },
+    )
+
+    lines = run_cli(monkeypatch, capsys, "issues")[1].splitlines()
+    i = next(n for n, x in enumerate(lines) if x.startswith("a.dev ---"))
+
+    assert lines[i + 1] == "WARN  /  description is 184 characters (over 160)"
+    assert lines[i + 2] == "  fix: shorten it"
+    assert not any("description over 160 characters" in x for x in lines)
+
+
+def test_two_groups_with_one_link_print_it_once_after_the_groups(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    f = [nf(f"a.dev/en/p{n}") for n in range(2)] + [
+        nf(f"a.dev/x{n}", finding="Soft 404") for n in range(2)
+    ]
+    snap(
+        tmp_path,
+        T3,
+        {"a.dev": f},
+        data={"a.dev": {"pages": 4, "google": {"property": "sc-domain:a.dev"}}},
+    )
+
+    out = run_cli(monkeypatch, capsys, "issues")[1]
+    link = "https://search.google.com/search-console/index?resource_id=sc-domain%3Aa.dev"
+    lines = out.splitlines()
+
+    assert out.count(link) == 1
+    assert lines.count(f"Search Console: {link}") == 1
+    assert lines.index(f"Search Console: {link}") > max(
+        n for n, x in enumerate(lines) if x.startswith("WARN")
+    )
+
+
+def test_one_or_more_reads_singular_for_one_and_plural_otherwise():
+    from indexwatch import engines
+
+    assert engines.one_or_more(1, "URLs return 4xx") == "URL returns 4xx"
+    assert engines.one_or_more(1, "URLs blocked by robots.txt") == (
+        "URL blocked by robots.txt"
+    )
+    assert engines.one_or_more(1, "connection timeouts") == "connection timeout"
+    assert engines.one_or_more(2, "URLs return 4xx") == "URLs return 4xx"

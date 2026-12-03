@@ -237,7 +237,26 @@ def test_perf_prints_queries_without_control_characters(cfg, today, monkeypatch,
     perf_service(monkeypatch, [], [row("pay\x1b[2Jnow\x07", 4, 40)])
     code, out, _ = run_cli(monkeypatch, capsys, "google", "perf")
     assert code == 0 and "pay[2Jnow" in out and "\x1b" not in out and "\x07" not in out
-    assert f"end {END}" in out
+    assert f"data to {END}" in out
+
+
+def test_perf_headings_columns_and_page_paths(cfg, today, monkeypatch, capsys):
+    cfg("")
+    perf_service(monkeypatch, [row("https://a.dev/p", 4, 40)], [row("q", 1, 10)])
+    code, out, _ = run_cli(monkeypatch, capsys, "google", "perf")
+    assert code == 0
+    for heading in (
+        "Sitemaps",
+        "Clicks and impressions",
+        "By month",
+        "Top pages on a.dev, last 28 days",
+        "Top queries, last 28 days",
+    ):
+        assert heading in out
+
+    assert "30 to 60 days ago" in out and "60 to 90 days ago" in out
+    assert " /p " in out and "https://a.dev/p" not in out
+    assert "state" not in out  # every sitemap is fine
 
 
 @pytest.mark.parametrize(
@@ -328,7 +347,9 @@ def test_a_failed_google_read_is_not_reported_as_not_in_search_console(
     assert code == 3 and doc["sites"][0]["google"]["known"] is None
 
     code, out, _ = run_cli(monkeypatch, capsys, "sync")
-    assert "Google not read" in out and "not in Search Console" not in out
+    line = next(ln for ln in out.splitlines() if ln.startswith("| a.dev "))
+    cells = [c.strip() for c in line.strip("|").split("|")]
+    assert "not read" in cells and "not in Search Console" not in out
 
 
 def test_a_host_google_does_not_list_is_still_not_in_search_console(
@@ -657,15 +678,32 @@ def test_submit_text_says_which_hosts_are_not_in_search_console(
     assert submit.cmd_submit(sub_args(bing_only=False, json=False)) == 0
 
     out = capsys.readouterr().out
+    assert out.startswith("DRY RUN: nothing is submitted. Sitemaps count as stale after")
     assert out[out.index("GOOGLE") :] == (
-        "GOOGLE (writing needs Full permission for the service account in Search Console)\n"
-        "+------------+-----------------------+-------+\n"
-        "|sitemap     | reason                | result|\n"
-        "+------------+-----------------------+-------+\n"
-        "|a.dev/s.xml | not in Search Console | -     |\n"
-        "+------------+-----------------------+-------+\n"
+        "GOOGLE\n"
+        "+-------------+-----------------------+--------+\n"
+        "| sitemap     | reason                | result |\n"
+        "+-------------+-----------------------+--------+\n"
+        "| a.dev/s.xml | not in Search Console | -      |\n"
+        "+-------------+-----------------------+--------+\n"
+        "\n"
         "b.dev: not in Search Console, skipped\n"
+        "\n"
+        "Next: indexwatch submit --apply\n"
     )
+
+
+def test_submit_apply_names_the_google_permission_and_writes_no_next_line(
+    cfg, monkeypatch, capsys
+):
+    cfg("")
+    google_of_a_only(monkeypatch)
+
+    assert (
+        submit.cmd_submit(sub_args(bing_only=False, json=False, apply=True)) == 1
+    )  # the fake has no submit
+    out = capsys.readouterr().out
+    assert "(writing needs Full permission" in out and "Next:" not in out
 
 
 def test_google_hosts_without_credentials_or_a_property_list_does_not_die(

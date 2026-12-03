@@ -6,6 +6,8 @@ import os
 import tomllib
 from pathlib import Path
 
+from rich.markup import escape
+
 from indexwatch import config, connect, engines, output, urltools
 
 HEADER = """\
@@ -232,85 +234,109 @@ def next_step(bing, google):
     return "indexwatch sync" if connected else "indexwatch doctor"
 
 
-def bing_line(b):
-    where = b["path"]
-    if b["state"] == "stored":
-        return f"Bing: the key in BING_API_KEY works. Stored in {where} (only you can read it)."
+def row(a, label, state="", style="good", detail=""):
+    connect.say(a, output.row(label, state, style, detail), markup=True)
 
-    if b["state"] == "kept" and b["differs"]:
-        return (
-            f"Bing: a different key is already stored in {where}. The stored key is kept.\n"
-            "  To replace it: indexwatch connect bing --replace"
+
+def engine_rows(a, name, x, env, replace):
+    """The row of one engine: its key stored, kept, pointed at, or not connected."""
+    where = f"[muted]{escape(str(x['path']))}[/]"
+    if x["state"] == "stored":
+        row(
+            a,
+            name,
+            "connected",
+            detail=f"the key in {env} works, stored in {where} (only you can read it)",
         )
-
-    if b["state"] == "kept":
-        return f"Bing: the key is already stored in {where}. Kept."
-
-    if b["state"] == "pointed":
-        return f"Bing: the config points at the key in {where}. It is not copied."
-
-    return "Bing: not connected. Run: indexwatch connect bing"
-
-
-def google_line(g):
-    where = g["path"]
-    if g["state"] == "stored":
-        return f"Google: the key in GOOGLE_APPLICATION_CREDENTIALS works. Stored in {where} (only you can read it)."
-
-    if g["state"] == "kept" and g["differs"]:
-        return (
-            f"Google: a different key is already stored in {where}. The stored key is kept.\n"
-            "  To replace it: indexwatch connect google --key-file PATH"
+    elif x["state"] == "kept" and x["differs"]:
+        row(
+            a,
+            name,
+            "key kept",
+            "unsure",
+            f"{env} has a different key; the one in {where} is kept",
         )
-
-    if g["state"] == "kept":
-        return f"Google: the key is already stored in {where}. Kept."
-
-    if g["state"] == "pointed":
-        return f"Google: the config points at the key in {where}. It is not copied."
-
-    return "Google: not connected. Run: indexwatch connect google"
+        row(a, "", detail=f"to replace it: {output.cmd(replace)}")
+    elif x["state"] == "kept":
+        row(a, name, "connected", detail=f"the key in {where} is kept")
+    elif x["state"] == "pointed":
+        row(
+            a,
+            name,
+            "connected",
+            detail=f"the config points at the key in {where} (not copied)",
+        )
+    else:
+        row(
+            a,
+            name,
+            "not connected",
+            "unsure",
+            f"run: {output.cmd(f'indexwatch connect {name.lower()}')}",
+        )
 
 
 def render(a, d):
     c = d["credentials"]
+    path = f"[muted]{escape(d['config'])}[/]"
     if d["created"]:
-        connect.say(a, f"Config created: {d['config']}")
+        row(a, "Config", "created", detail=path)
     elif d["keys_added"] or d["sites_added"]:
-        connect.say(a, f"Config updated: {d['config']}")
+        row(a, "Config", "updated", detail=path)
     else:
-        connect.say(a, f"Config already complete, nothing changed: {d['config']}")
+        row(a, "Config", "unchanged", "muted", f"{path}, already complete")
 
     if d["keys_added"]:
-        connect.say(a, f"Settings added: {', '.join(d['keys_added'])}")
+        row(a, "", detail=f"settings added: {escape(', '.join(d['keys_added']))}")
 
     if d["keys_left"]:
-        connect.say(
+        row(
             a,
-            f"Settings left as they are, the config already has them: {', '.join(d['keys_left'])}",
+            "",
+            detail=f"[muted]settings the config already has, left as they are: {escape(', '.join(d['keys_left']))}[/]",
         )
 
-    connect.say(a, bing_line(c["bing"]))
-    connect.say(a, google_line(c["google"]))
+    connect.say(a)
+    engine_rows(
+        a, "Bing", c["bing"], "BING_API_KEY", "indexwatch connect bing --replace"
+    )
+    engine_rows(
+        a,
+        "Google",
+        c["google"],
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "indexwatch connect google --key-file PATH",
+    )
     if c["google"]["token"]:
-        connect.say(
+        row(
             a,
-            f"A Google login is stored in {c['google']['token']}. This config does not use it.\n"
-            "  To log in here: indexwatch connect google --oauth CLIENT_SECRETS",
+            "",
+            detail=f"[muted]a Google login is stored in {escape(str(c['google']['token']))}; this config does not use it[/]",
+        )
+        row(
+            a,
+            "",
+            detail=f"to log in here: {output.cmd('indexwatch connect google --oauth CLIENT_SECRETS')}",
         )
 
     if d["sites_added"]:
-        connect.say(
+        row(
             a,
-            f"Sites added ({len(d['sites_added'])}): {', '.join(d['sites_added'])}",
+            "Sites",
+            f"{len(d['sites_added'])} added",
+            detail=escape(", ".join(d["sites_added"])),
         )
     elif not config.CFG["sites"]:
-        connect.say(
+        row(
             a,
-            "No sites yet. Name them with: indexwatch init example.com, or connect an engine and run init again.",
+            "Sites",
+            "none yet",
+            "unsure",
+            f"name them: {output.cmd('indexwatch init example.com')}, or connect an engine and run init again",
         )
 
-    connect.say(a, f"\nNext: {d['next']}")
+    connect.say(a)
+    connect.say(a, f"[strong]Next:[/] {output.cmd(d['next'])}", markup=True)
 
 
 def cmd_init(a):

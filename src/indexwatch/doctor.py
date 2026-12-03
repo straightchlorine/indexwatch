@@ -245,9 +245,7 @@ def who(g):
 def next_step(doc):
     b, g, sites = doc["bing"], doc["google"], doc["sites"]
     if b["state"] == "missing" and g["state"] == "missing":
-        return (
-            "run indexwatch connect bing (a few minutes), or indexwatch connect google"
-        )
+        return "run indexwatch connect bing, or indexwatch connect google"
     if "network" in (b["state"], g["state"]):
         return "run indexwatch doctor again when the network is back"
     if b["state"] == "rejected" and b["source"] == "environment":
@@ -280,152 +278,228 @@ def next_step(doc):
     return "run indexwatch sync every day or two"
 
 
-def line(status, name, text):
-    color = {"ok": "good", "missing": "unsure"}.get(status, "bad")
-    output.out.print(f"[{color}]{status:<8}[/] {name:<8} {escape(text)}", soft_wrap=True)
+STYLES = {"ok": "good", "missing": "unsure", "problem": "bad"}
+
+
+def line(label, state, status="ok", detail="", *more):
+    """One aligned row of the summary, then each of `more` under its detail. Every text is markup."""
+    output.out.print(output.row(label, state, STYLES[status], detail), soft_wrap=True)
+    for m in more:
+        output.out.print(output.row("", detail=m), soft_wrap=True)
 
 
 def show_doctor(doc):
     cfg = config.CFG["path"]
-    line(
-        "ok",
-        "config",
-        f"{cfg}" if cfg.exists() else "none, the defaults are used (that is fine)",
-    )
+    if cfg.exists():
+        line("Config", "found", "ok", f"[muted]{escape(str(cfg))}[/]")
+    else:
+        line("Config", "none", "ok", "[muted]the defaults are used (that is fine)[/]")
+
     show_data(doc["data"])
     show_bing(doc["bing"])
     show_google(doc["google"])
     show_sites(doc)
     show_untracked(doc)
-    output.out.print(f"\nnext: {escape(doc['next'])}")
+    output.out.print(f"\n[strong]Next:[/] {escape(doc['next'])}", soft_wrap=True)
 
 
 def show_data(d):
+    where = f"[muted]{escape(d['dir'])}[/]"
     if d["problem"]:
-        line("problem", "data", f"{d['dir']}: {d['problem']}")
+        line("History", "problem", "problem", escape(d["problem"]), where)
     elif d["snapshots"]:
         line(
+            "History",
+            output.plural(d["snapshots"], "snapshot"),
             "ok",
-            "data",
-            f"{d['dir']}: {output.plural(d['snapshots'], 'snapshot')}, the last one finished {store.minute(d['last'])} UTC",
+            f"the last one finished {store.minute(d['last'])} UTC",
+            where,
         )
     else:
-        line("missing", "data", f"{d['dir']}: no snapshot yet. Run: indexwatch sync")
+        line("History", "none yet", "missing", f"run: {output.cmd('indexwatch sync')}")
 
 
 def show_bing(b):
     if b["state"] == "ok":
-        q = b["quota"]
         line(
+            "Bing",
+            "connected",
             "ok",
-            "bing",
-            f"key accepted, {len(b['verified'])} verified sites, {len(b['unverified'])} not verified"
+            output.plural(len(b["verified"]), "verified site")
             + (
-                f"; URL submissions left today for {urltools.bare(q['site']).rstrip('/')}: {q['daily']}"
-                if q
+                f", [unsure]{len(b['unverified'])} not verified[/]"
+                if b["unverified"]
                 else ""
             )
-            + f"; key from {'the BING_API_KEY variable' if b['source'] == 'environment' else 'the env file'}",
+            # a key that only lives in the shell is gone in the next terminal: say so
+            + (
+                " [muted](key from BING_API_KEY)[/]"
+                if b["source"] == "environment"
+                else ""
+            ),
         )
     elif b["state"] == "missing":
-        line("missing", "bing", "no key. Run: indexwatch connect bing")
+        line(
+            "Bing",
+            "not connected",
+            "missing",
+            f"run: {output.cmd('indexwatch connect bing')}",
+        )
     elif b["state"] == "rejected" and b["source"] == "environment":
         line(
+            "Bing",
             "problem",
-            "bing",
-            f"the key from the BING_API_KEY variable is not accepted (HTTP {b['status']}). "
-            "That variable is used before the stored key: unset it or put a working key in it",
+            "problem",
+            f"the key in BING_API_KEY is not accepted (HTTP {b['status']})",
+            "that variable is used before the stored key: unset it or put a working key in it",
         )
     elif b["state"] == "rejected":
         line(
+            "Bing",
             "problem",
-            "bing",
-            f"the key in the env file is not accepted (HTTP {b['status']}). Run: indexwatch connect bing --replace",
+            "problem",
+            f"the stored key is not accepted (HTTP {b['status']})",
+            f"run: {output.cmd('indexwatch connect bing --replace')}",
         )
     elif b["state"] == "problem":
-        line("problem", "bing", b["problem"])
+        line("Bing", "problem", "problem", escape(b["problem"]))
     else:
-        line("problem", "bing", "could not reach Bing; try again later")
+        line("Bing", "unreachable", "problem", "could not reach Bing; try again later")
+
+
+KINDS = {
+    "environment": "service account from GOOGLE_APPLICATION_CREDENTIALS",
+    "file": "service account",
+    "token": "browser login",
+}
 
 
 def show_google(g):
     if g["state"] == "missing":
-        line("missing", "google", "no credentials. Run: indexwatch connect google")
-    elif g["state"] == "problem":
-        line("problem", "google", g["problem"])
-    elif g["state"] == "network":
-        line("problem", "google", "could not reach Google; try again later")
-    else:
-        show_google_account(g)
-        if g["override"]:
-            line(
-                "ok", "google", f"config 'property' forces one property: {g['override']}"
-            )
-        if g["properties"] or g["kind"] == "token":
-            show_google_write(g)
+        line(
+            "Google",
+            "not connected",
+            "missing",
+            f"run: {output.cmd('indexwatch connect google')}",
+        )
+        return
+    if g["state"] == "problem":
+        line("Google", "problem", "problem", escape(g["problem"]))
+        return
+    if g["state"] == "network":
+        line(
+            "Google", "unreachable", "problem", "could not reach Google; try again later"
+        )
+        return
 
-
-def show_google_account(g):
-    """The credentials in use and the properties they see."""
-    kinds = {
-        "environment": "service account key from GOOGLE_APPLICATION_CREDENTIALS",
-        "file": "service account key in the credentials file",
-        "token": "browser login (google-token.json)",
-    }
-    account = f", {g['email']}" if g["email"] else ""
+    account = KINDS[g["kind"]] + (
+        f" [strong]{escape(g['email'])}[/]" if g["email"] else ""
+    )
+    more = []
     if g["properties"]:
-        line("ok", "google", f"{kinds[g['kind']]}{account}")
-        line("ok", "google", f"sees {len(g['properties'])} properties:")
-        for p in g["properties"]:
-            output.out.print(f"{'':18}{escape(p['site'])} ({p['level']})")
+        n = len(g["properties"])
+        more.append(
+            f"{n} {'property' if n == 1 else 'properties'}: "
+            + ", ".join(
+                f"{escape(p['site'])} [muted]({p['level']})[/]" for p in g["properties"]
+            )
+        )
+    elif g["kind"] == "token":
+        more.append(
+            f"log in with the Google account that owns the property: {output.cmd(config.GOOGLE_LOGIN)}"
+        )
+    else:
+        more.append("add that address as a user of the property in Search Console")
+
+    if g["override"]:
+        more.append(
+            f"[muted]the config's property setting forces one property:[/] {escape(g['override'])}"
+        )
+
+    if g["properties"] or g["kind"] == "token":
+        more.append(write_text(g))
+
+    if g["properties"]:
+        line("Google", "connected", "ok", account, *more)
     else:
         line(
+            "Google",
+            "no property",
             "missing",
-            "google",
-            f"{kinds[g['kind']]}{account}: works, but sees no property. "
-            + (
-                f"Log in with the Google account that owns the property: {config.GOOGLE_LOGIN}"
-                if g["kind"] == "token"
-                else "Add that address as a user of the property in Search Console"
-            ),
+            f"{account} works, but sees no property",
+            *more,
         )
 
 
-def show_google_write(g):
+def write_text(g):
     if g["write"]:
-        line("ok", "google", "writing (indexwatch submit --apply) is possible")
-    else:
-        why = (
-            "the stored login can only read. Use: indexwatch connect google --oauth FILE --write"
-            if g["kind"] == "token"
-            else "no property gives this account Full permission"
-        )
-        line("missing", "google", f"writing is not possible: {why}")
+        return f"can submit sitemaps [muted]({escape('indexwatch submit --apply')})[/]"
+
+    why = (
+        f"the stored login can only read. Use: {output.cmd('indexwatch connect google --oauth FILE --write')}"
+        if g["kind"] == "token"
+        else "no property gives this account Full permission"
+    )
+    return f"[unsure]cannot submit sitemaps[/]: {why}"
+
+
+def yes_no(v):
+    return "[muted]-[/]" if v is None else "[good]yes[/]" if v else "[bad]no[/]"
 
 
 def show_sites(doc):
-    if not doc["sites"]:
-        output.out.print("\nno sites yet")
+    sites = doc["sites"]
+    if not sites:
+        output.out.print()
+        line(
+            "Sites",
+            "none yet",
+            "missing",
+            f"name them: {output.cmd('indexwatch init example.com')}",
+        )
         return
 
-    output.out.print(f"\nsites ({len(doc['sites'])}):")
-    for s in doc["sites"]:
-        bits = [
-            "Bing: " + ("-" if s["bing"] is None else "yes" if s["bing"] else "no"),
-            "Search Console: "
-            + ("-" if doc["google"]["state"] != "ok" else s["property"] or "none"),
-            "sitemap: " + ("found" if s["sitemap"] else "not found"),
-            "tracked: " + ("yes" if s["tracked"] else "no"),
-        ]
-        output.out.print(f"  {escape(s['host'])}  " + "  ".join(escape(x) for x in bits))
+    google_on = doc["google"]["state"] == "ok"
+    several = (
+        len({s["property"] for s in sites if s["property"]}) > 1
+    )  # else yes or no says enough
+    untracked = not all(s["tracked"] for s in sites)
+    cols = ["site", "Bing", "Google", "sitemap"] + (["tracked"] if untracked else [])
+    t = output.table(*cols, title=f"Sites ({len(sites)})")
+    for s in sites:
+        google = (
+            "[muted]-[/]"
+            if not google_on
+            else "[bad]no property[/]"
+            if s["property"] is None
+            else escape(s["property"])
+            if several
+            else "[good]yes[/]"
+        )
+        t.add_row(
+            escape(s["host"]),
+            yes_no(s["bing"]),
+            google,
+            "[good]found[/]" if s["sitemap"] else "[bad]not found[/]",
+            *([yes_no(s["tracked"])] if untracked else []),
+        )
+
+    output.out.print()
+    output.out.print(t)
 
 
 def show_untracked(doc):
+    if not (doc["untracked"] or doc["untracked_problems"]):
+        return
+
+    output.out.print("\n[strong]Not tracked[/]")
     for u in doc["untracked"]:
-        line("missing", "google", engines.untracked_text(u))
+        output.out.print(f"  {escape(engines.untracked_text(u))}", soft_wrap=True)
 
     for text in doc["untracked_problems"]:
-        line("problem", "google", f"search data not read: {text}")
+        output.out.print(
+            f"  [bad]search data not read:[/] {escape(text)}", soft_wrap=True
+        )
 
 
 def cmd_doctor(a):

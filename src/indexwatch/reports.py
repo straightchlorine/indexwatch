@@ -21,6 +21,7 @@ from indexwatch import (
     report_view,
     snapshots,
     store,
+    url_list,
     urltools,
 )
 
@@ -52,8 +53,10 @@ HEADERS = {  # maps a lowercase column header to the key of its column
 }
 DAY_FORMATS = ("%b %d, %Y", "%d %b %Y")  # the date formats tried after ISO
 NO_EXPORT = (
-    "no Search Console export found in {dirs}. Download one in Search Console "
-    "(Indexing > Pages > Export > Download CSV), or give its path: indexwatch import PATH"
+    "No Search Console export found in {dirs}.\n"
+    "  1. In Search Console open Indexing > Pages, then Export > Download CSV.\n"
+    "  2. Import it:\n"
+    "       indexwatch import PATH"
 )
 
 
@@ -339,7 +342,7 @@ def parse_export(path, known, override=None):
 
     inside = [x for x in urls if google_api.property_for(x[0], [prop]) == prop]
     if len(inside) < len(urls):
-        output.progress(
+        output.note(
             f"{path.name}: {len(urls) - len(inside)} of {len(urls)} URLs are not in {prop} and are left out"
         )
 
@@ -489,12 +492,6 @@ def find_exports(dirs):
     return sorted(found, key=found.get)
 
 
-def with_tilde(path):
-    home = str(Path.home())
-    text = str(path)
-    return "~" + text[len(home) :] if text.startswith(home) else text
-
-
 # ---------------------------------------------------------------- --refresh
 def refresh(conn):
     """Inspect again the URLs of the newest drill-down of each property and reason.
@@ -572,11 +569,7 @@ def cmd_import(a):
 
     scan = [Path(a.path)] if a.path else find_exports(config.CFG["import_dirs"])
     if not scan and not a.refresh:
-        output.die(
-            NO_EXPORT.format(
-                dirs=", ".join(with_tilde(x) for x in config.CFG["import_dirs"])
-            )
-        )
+        no_export()
 
     # Parsing ends before the history is opened for writing, so a refused export changes nothing.
     parsed = parse_scan(a, scan)
@@ -592,6 +585,18 @@ def cmd_import(a):
         lock.close()
 
     return output.finish(a, d, show_import, code)
+
+
+def no_export():
+    """Exit 2 with the steps for getting an export; the command to run stands on its own line, in bold."""
+    text = NO_EXPORT.format(
+        dirs=", ".join(url_list.with_tilde(x) for x in config.CFG["import_dirs"])
+    )
+    markup = escape(text).replace(
+        "indexwatch import PATH", output.cmd("indexwatch import PATH")
+    )
+    output.err.print(markup, highlight=False, soft_wrap=True)
+    raise output.Die(text, 2)
 
 
 def parse_scan(a, scan):
@@ -637,8 +642,42 @@ def run_import(a, conn, parsed):
     return d, code
 
 
+VALIDATION_STYLE = {"failed": "bad", "passed": "good"}  # the other states are dim
+
+
+def validation_cell(text):
+    """The validation state of a row, red when Failed and green when Passed; any other state is dim."""
+    shown = output.safe(text or "-")
+    return f"[{VALIDATION_STYLE.get((text or '').lower(), 'muted')}]{shown}[/]"
+
+
+def import_table(rows):
+    """The table of an export's rows; the change column is left out when no row has a change to show."""
+    changes = [output.trend(r["previous"], r["change"]) for r in rows]
+    show_change = any(changes)
+    t = output.table(
+        "reason",
+        "source",
+        "validation",
+        "pages",
+        *(["change"] if show_change else []),
+        right=("pages", "change"),
+    )
+
+    for r, change in zip(rows, changes, strict=True):
+        t.add_row(
+            output.safe(r["reason"]),
+            output.safe(output.source_name(r["source"]) or "-"),
+            validation_cell(r["validation"]),
+            "[muted]-[/]" if r["pages"] is None else output.num(r["pages"]),
+            *([change or "[muted]-[/]"] if show_change else []),
+        )
+
+    return t
+
+
 def show_import(d):
-    for x in d["imported"]:
+    for i, x in enumerate(d["imported"]):
         what = (
             f"overview of {x['property']}"
             if x["kind"] == "overview"
@@ -646,33 +685,19 @@ def show_import(d):
         )
 
         output.out.print(
-            f"imported {output.safe(x['file'])} as report {x['report']}: "
-            f"{output.safe(what)}, exported {x['exported']}"
+            ("\n" if i else "")
+            + f"Imported  {output.safe(x['file'])}  [muted](report {x['report']})[/]"
+        )
+        output.out.print(
+            f"[muted]{output.safe(what)}, exported {x['exported']}"
             + (f", data to {output.safe(x['through'])}" if x["through"] else "")
+            + "[/]\n"
         )
-
-        t = output.table(
-            "reason",
-            "source",
-            "validation",
-            "pages",
-            "change",
-            right=("pages", "change"),
-        )
-
-        for r in x["rows"]:
-            t.add_row(
-                output.safe(r["reason"]),
-                output.safe(r["source"] or "-"),
-                output.safe(r["validation"] or "-"),
-                "-" if r["pages"] is None else str(r["pages"]),
-                output.trend(r["previous"], r["change"]) or "-",
-            )
-        output.out.print(t)
+        output.out.print(import_table(x["rows"]))
 
     for x in d["already"]:
         output.out.print(
-            f"{output.safe(x['file'])}: already imported on {x['imported']} (report {x['report']}): nothing new"
+            f"{output.safe(x['file'])} was already imported on {x['imported']} (report {x['report']}). Nothing new."
         )
 
     if d["ignored"]:
@@ -682,6 +707,11 @@ def show_import(d):
 
     if d["refresh"] is not None:
         show_refresh(d["refresh"])
+    elif any(x["kind"] != "overview" for x in d["imported"]):
+        output.out.print(
+            output.next_line(output.cmd("indexwatch import --refresh"))
+            + "\n[muted](inspects the imported URLs again; uses the Google URL inspection quota)[/]"
+        )
 
 
 def show_refresh(r):

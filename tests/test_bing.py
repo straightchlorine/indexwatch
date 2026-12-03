@@ -337,9 +337,9 @@ def test_a_throttle_answer_ends_the_lookups_for_the_rest_of_the_run(
     assert asked == ["https://a.dev/p0", "https://a.dev/p1", "https://a.dev/p2"]
 
     out = capsys.readouterr().out
-    assert "a.dev/: 2 URL candidates" in out
+    assert "a.dev: 2 URL candidates" in out
     assert "2 more URLs not checked: Bing throttled the lookups" in out
-    assert "b.dev/: not checked: Bing throttled the lookups (4 URLs left)" in out
+    assert "b.dev: not checked: Bing throttled the lookups (4 URLs left)" in out
     assert "0 URL candidates" not in out
     assert "Run the command again later" in out
 
@@ -424,8 +424,8 @@ def test_five_failed_lookups_in_a_row_end_the_lookups_for_the_rest_of_the_run(
     ]
     assert d["throttled"] is False
     out = capsys.readouterr().out
-    assert "a.dev/: not checked: the lookups failed (HTTP 403) (4 URLs left)" in out
-    assert "b.dev/: not checked: the lookups failed (HTTP 403) (4 URLs left)" in out
+    assert "a.dev: not checked: the lookups failed (HTTP 403) (4 URLs left)" in out
+    assert "b.dev: not checked: the lookups failed (HTTP 403) (4 URLs left)" in out
     assert any("not checked (HTTP 403)" in x for x in output.FAILS)
 
 
@@ -472,8 +472,8 @@ def test_progress_goes_to_stderr_every_ten_urls(one_site, monkeypatch, capsys):
     submit.plan_bing_submit(sub_args(), True, 5)
 
     err = capsys.readouterr().err
-    assert "Bing: looking up URLs of a.dev/ 1/25 (about 2 min left)" in err
-    assert "Bing: looking up URLs of a.dev/ 11/25 (about 1 min left)" in err
+    assert "Bing: looking up URLs of a.dev/ 1/25\n" in err  # nothing measured yet
+    assert "Bing: looking up URLs of a.dev/ 11/25 (less than a minute left)" in err
     assert "Bing: looking up URLs of a.dev/ 21/25" in err
     assert "22/25" not in err
 
@@ -618,9 +618,9 @@ def test_bing_status_urls_text_gives_every_skipped_url_its_own_reason(
     assert code == 3
     assert out[out.index("URL check") :] == (
         "URL check: known to Bing 1, unknown 1, not checked 2\n"
-        "  UNKNOWN   a.dev/new\n"
-        "  NOT CHECKED a.dev/broken  (HTTP 500)\n"
-        "  NOT CHECKED other.dev/y  (host not in Bing Webmaster)\n"
+        "  unknown     a.dev/new\n"
+        "  not checked a.dev/broken  (HTTP 500)\n"
+        "  not checked other.dev/y  (host not in Bing Webmaster)\n"
     )
     assert "THROTTLED" not in out
 
@@ -659,8 +659,8 @@ def test_bing_status_urls_text_says_why_the_lookups_stopped(
     out = capsys.readouterr().out
     assert out[out.index("URL check") :] == (
         "URL check: known to Bing 0, unknown 0, not checked 2\n"
-        "  NOT CHECKED a.dev/1  (throttled)\n"
-        "  NOT CHECKED a.dev/2  (Bing throttled the lookups)\n"
+        "  not checked a.dev/1  (throttled)\n"
+        "  not checked a.dev/2  (Bing throttled the lookups)\n"
     )
 
 
@@ -791,7 +791,7 @@ def test_bing_findings_parent_is_own_and_wording(cfg, monkeypatch):
     )
 
     got = {(x["where"], x["finding"]): x["severity"] for x in engines.bing_findings()}
-    own = " (own: subdomain rows subtracted)"
+    own = " (subdomains excluded)"
     assert (
         "a.dev/",
         "1 crawl errors in the last 14 days of data, latest 2025-11-13 (data runs to 2025-11-14)"
@@ -803,7 +803,7 @@ def test_bing_findings_parent_is_own_and_wording(cfg, monkeypatch):
         "docs.a.dev/",
         "7 crawl errors in the last 14 days of data, latest 2025-11-14 (data runs to 2025-11-14)",
     ) in got
-    assert got[("docs.a.dev/", "1 URLs return 4xx")] == "error"
+    assert got[("docs.a.dev/", "1 URL returns 4xx")] == "error"
 
 
 def test_bing_findings_error_severity_by_age(cfg, monkeypatch):
@@ -827,11 +827,25 @@ def test_bing_findings_error_severity_by_age(cfg, monkeypatch):
 
 def test_bing_status_prints_parent_note(cfg, monkeypatch, capsys):
     cfg("")
-    monkeypatch.setattr(bing_api, "bing_sites", lambda: ["https://a.dev/"])
+    monkeypatch.setattr(
+        bing_api, "bing_sites", lambda: ["https://a.dev/", "https://docs.a.dev/"]
+    )
     monkeypatch.setattr(bing_api, "bing", lambda m, body=None, **k: (200, []))
     a = argparse.Namespace(json=False, cmd="bing", sub="status", urls=False, list=None)
     engines.cmd_bing_status(a)
     assert "a parent site's row includes its subdomains" in capsys.readouterr().out
+
+
+def test_bing_status_leaves_out_the_parent_note_without_subdomains(
+    cfg, monkeypatch, capsys
+):
+    cfg("")
+    monkeypatch.setattr(bing_api, "bing_sites", lambda: ["https://a.dev/"])
+    monkeypatch.setattr(bing_api, "bing", lambda m, body=None, **k: (200, []))
+    a = argparse.Namespace(json=False, cmd="bing", sub="status", urls=False, list=None)
+    engines.cmd_bing_status(a)
+    out = capsys.readouterr().out
+    assert "a.dev" in out and "subdomains" not in out and "quota" not in out
 
 
 def test_direct_children():

@@ -6,30 +6,29 @@ import os
 import sys
 from pathlib import Path
 
+from rich.markup import escape
+
 from indexwatch import bing_api, config, google_api, output, web
 
 BING_STEPS = f"""\
-To get a Bing Webmaster API key (a few minutes):
-  1. Sign in at {config.BING_URL}
-  2. Open Settings, then API Access.
-  3. Generate the key and copy it.
+[strong]To get a Bing Webmaster API key[/]
+  [muted]1.[/] Sign in at {config.BING_URL}
+  [muted]2.[/] Open Settings, then API Access.
+  [muted]3.[/] Generate the key and copy it.
 """
 
 GOOGLE_STEPS = f"""\
-To connect Google with a service account (15 to 25 minutes, once):
-  1. Create a project at https://console.cloud.google.com/ (or pick one you have).
-  2. In that project enable "Google Search Console API":
-     APIs & Services, Library, search for it, Enable.
-  3. Create a service account: IAM & Admin, Service accounts, Create service account.
-     Open it, go to Keys, Add key, Create new key, JSON. A .json file downloads.
-     If your organization blocks key creation (the policy
-     iam.disableServiceAccountKeyCreation), log in with your own Google account
-     instead: {config.GOOGLE_LOGIN}
-  4. In Search Console (https://search.google.com/search-console) open the property,
-     then Settings, Users and permissions, Add user. Paste the service account's
-     e-mail address (it ends in .iam.gserviceaccount.com).
-     Restricted is enough for reading. Full is needed for `indexwatch submit`.
-     Do this for each property you want to see.
+[strong]To connect Google with a service account[/] [muted](once, at the beginning)[/]
+  [muted]1.[/] Create or pick a project: https://console.cloud.google.com/
+  [muted]2.[/] Enable the [strong]Google Search Console API[/] in it [muted](APIs & Services > Library)[/].
+  [muted]3.[/] Create a [strong]service account[/] [muted](IAM & Admin > Service accounts)[/], then:
+     [muted]a.[/] Keys > Add key > Create new key > [strong]JSON[/]. A .json file downloads.
+     [muted]b.[/] Blocked by your organization [muted](iam.disableServiceAccountKeyCreation)[/]?
+          [muted]->[/] Log in with your own account instead: [strong]{config.GOOGLE_LOGIN}[/]
+  [muted]4.[/] In Search Console (https://search.google.com/search-console), for each property:
+     [muted]a.[/] Settings > Users and permissions > [strong]Add user[/].
+     [muted]b.[/] Paste the service account's e-mail [muted](ends in .iam.gserviceaccount.com)[/].
+     [muted]c.[/] [strong]Restricted[/] is enough to read; [strong]Full[/] is needed for indexwatch submit.
 """
 
 OAUTH_NOTE = """\
@@ -39,27 +38,30 @@ account does not have that limit (indexwatch connect google).
 """
 
 
-def say(a, text=""):
-    """Guidance goes to stdout, or to stderr with --json so that stdout holds the one document."""
+def say(a, text="", markup=False):
+    """Guidance goes to stdout, or to stderr with --json so that stdout holds the one document. With markup=True the
+    text carries palette styles, and anything from outside must be escaped."""
     (output.err if getattr(a, "json", False) else output.out).print(
-        text, markup=False, highlight=False, soft_wrap=True
+        text, markup=markup, highlight=False, soft_wrap=True
     )
 
 
+def next_step(a, cmd, label="Next:"):
+    """The closing line: what to run now."""
+    say(a, f"\n[strong]{label}[/] [strong]{cmd}[/]", markup=True)
+
+
 def ask(a, prompt, instead, secret=False):
-    """One line from the person. The prompt goes to stderr with --json. `instead` is the option that gives the answer
-    without a prompt, for a run with no terminal."""
+    """One line from the person; the prompt may carry markup and the answer goes on the same line. The prompt goes to
+    stderr with --json. `instead` is the option that gives the answer without a prompt, for a run with no terminal."""
+    if secret and not sys.stdin.isatty():
+        output.die(f"stdin is not a terminal, so there is nobody to ask. Use {instead}.")
+
+    (output.err if getattr(a, "json", False) else output.out).print(
+        prompt, end="", highlight=False
+    )
     try:
-        if secret:
-            if not sys.stdin.isatty():
-                output.die(
-                    f"stdin is not a terminal, so there is nobody to ask. Use {instead}."
-                )
-
-            return getpass.getpass(prompt).strip()
-
-        say(a, prompt)
-        return input().strip()
+        return (getpass.getpass("") if secret else input()).strip()
     except EOFError:
         output.die(f"no answer given. Use {instead} to give it without a prompt.")
 
@@ -102,11 +104,19 @@ def already_connected(a, old):
             doc,
             lambda d: say(
                 a,
-                f"Bing is already connected: the key works and sees {len(ok)} verified sites.\nIt comes from {source}.\nTo store a different key: indexwatch connect bing --replace\nTo see everything: indexwatch doctor",
+                f"[good]Bing is already connected[/]: the key works and sees {output.plural(len(ok), 'verified site')}.\n"
+                f"[muted]It comes from {source}.[/]\n"
+                "To store a different key: [strong]indexwatch connect bing --replace[/]\n"
+                "To see everything: [strong]indexwatch doctor[/]",
+                markup=True,
             ),
         )
 
-    say(a, "The Bing key now in use is not accepted. Enter a new one.\n")
+    say(
+        a,
+        "[bad]The Bing key now in use is not accepted.[/] Enter a new one.\n",
+        markup=True,
+    )
 
 
 def checked_bing_key(key):
@@ -138,9 +148,12 @@ def new_bing_key(a):
     if a.key_stdin:
         key = sys.stdin.read().strip()
     else:
-        say(a, BING_STEPS)
+        say(a, BING_STEPS, markup=True)
         key = ask(
-            a, "Paste the key here (it is not shown): ", "--key-stdin", secret=True
+            a,
+            "[strong]Paste the key here[/] [muted](it is not shown)[/]: ",
+            "--key-stdin",
+            secret=True,
         )
 
     if not key:
@@ -149,24 +162,36 @@ def new_bing_key(a):
     return key, checked_bing_key(key)
 
 
+def sites_list(urls):
+    return "".join(f"\n  {escape(u)}" for u in urls)
+
+
 def show_bing_stored(a, path, ok, bad):
+    where = f"[muted]{escape(str(path))}[/]"
     say(
         a,
-        f"Bing accepted the key. It is saved in {path} (only you can read it).\n"
-        if not os.environ.get("BING_API_KEY")
-        else f"Bing accepted the key and it is saved in {path} (only you can read it), but it is not in use yet.\n",
+        (
+            "[good]Bing accepted the key.[/]"
+            if not os.environ.get("BING_API_KEY")
+            else "[good]Bing accepted the key[/], [unsure]but it is not in use yet[/]."
+        )
+        + f"\nSaved in {where} (only you can read it).\n",
+        markup=True,
     )
-    say(a, f"Verified sites ({len(ok)}):" + "".join(f"\n  {u}" for u in ok))
+    say(a, f"[strong]Verified sites[/] ({len(ok)}):" + sites_list(ok), markup=True)
     if bad:
         say(
             a,
-            f"\nNot verified yet ({len(bad)}), left out until Bing verifies them:"
-            + "".join(f"\n  {u}" for u in bad),
+            f"\n[unsure]Not verified yet[/] ({len(bad)}), left out until Bing verifies them:"
+            + sites_list(bad),
+            markup=True,
         )
 
     say(
         a,
-        f'\nA site missing? Add it in Bing Webmaster Tools ({config.BING_URL}). "Import from Google Search Console" there is the quick way.',
+        f"\n[muted]A site missing? Add it in Bing Webmaster Tools: {config.BING_URL}\n"
+        "There you can also import every site you have in Google Search Console at once.[/]",
+        markup=True,
     )
     if os.environ.get("BING_API_KEY"):
         say(
@@ -174,7 +199,7 @@ def show_bing_stored(a, path, ok, bad):
             "BING_API_KEY is set in your environment and is used before this file. Unset it (unset BING_API_KEY) or put this key in it.",
         )
 
-    say(a, "\nNext: indexwatch doctor")
+    next_step(a, "indexwatch doctor")
 
 
 def cmd_connect_bing(a):
@@ -258,12 +283,14 @@ def verify_google(a, creds, save, email=None):
         if not seen:
             say(
                 a,
-                "The credentials work, but they cannot see any Search Console property yet.",
+                "[good]The credentials work[/], but [unsure]they cannot see any Search Console property yet[/].",
+                markup=True,
             )
             if email:
                 say(
                     a,
-                    f"Add this e-mail address as a user of the property (Settings, Users and permissions, Add user):\n    {email}\nRestricted is enough for reading. Full is needed for `indexwatch submit`.",
+                    f"Add this e-mail address as a user of the property (Settings, Users and permissions, Add user):\n    [strong]{escape(email)}[/]\n[muted]Restricted is enough for reading. Full is needed for indexwatch submit.[/]",
+                    markup=True,
                 )
             else:
                 say(
@@ -271,21 +298,25 @@ def verify_google(a, creds, save, email=None):
                     f"Log in with the Google account that owns the property: {config.GOOGLE_LOGIN}",
                 )
 
-            say(a, "\nThen run: indexwatch doctor")
+            next_step(a, "indexwatch doctor", "Then run:")
             return
 
         say(
             a,
-            f"Google accepted the credentials. They see {len(seen)} properties:"
-            + "".join(f"\n  {p['site']}  ({p['level']})" for p in seen),
+            f"[good]Google accepted the credentials.[/] They see {len(seen)} {'property' if len(seen) == 1 else 'properties'}:"
+            + "".join(
+                f"\n  {escape(p['site'])}  [muted]({p['level']})[/]" for p in seen
+            ),
+            markup=True,
         )
         if not any(p["level"] in google_api.CAN_WRITE for p in seen):
             say(
                 a,
-                "\nReading works. Full permission would be needed for `indexwatch submit`.",
+                "\n[muted]Reading works. Full permission would be needed for indexwatch submit.[/]",
+                markup=True,
             )
 
-        say(a, "\nNext: indexwatch doctor")
+        next_step(a, "indexwatch doctor")
 
     return props, render
 
@@ -354,7 +385,8 @@ def oauth_login(a):
     def show(d):
         say(
             a,
-            f"Login saved in {path} (only you can read it). Access: {'read and write' if a.write else 'read only'}.\n",
+            f"[good]Login saved[/] in [muted]{escape(str(path))}[/] (only you can read it). Access: {'read and write' if a.write else 'read only'}.\n",
+            markup=True,
         )
         render(d)
         say(a, "\n" + OAUTH_NOTE)
@@ -421,8 +453,8 @@ def cmd_connect_google(a):
     if a.key_file:
         given = a.key_file
     else:
-        say(a, GOOGLE_STEPS)
-        given = ask(a, "Path of the downloaded key file: ", "--key-file PATH")
+        say(a, GOOGLE_STEPS, markup=True)
+        given = ask(a, "[strong]Path of the downloaded key file[/]: ", "--key-file PATH")
 
     src = Path(given.strip("\"' ")).expanduser()
     data, creds = load_service_account(src)
@@ -442,7 +474,9 @@ def cmd_connect_google(a):
     def show(d):
         say(
             a,
-            f"The key is saved in {path} (only you can read it).\nService account: {email}\n",
+            f"The key is saved in [muted]{escape(str(path))}[/] (only you can read it).\n\n"
+            f"Service account: [strong]{escape(email)}[/]",
+            markup=True,
         )
         render(d)
         note_other_credentials(a, path, "this file")

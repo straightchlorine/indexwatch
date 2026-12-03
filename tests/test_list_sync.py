@@ -359,10 +359,10 @@ def test_list_findings(cfg, tmp_path):
     ] * 2
 
     assert [x["finding"] for x in got] == [
-        "1 list lines are fragment URLs",
-        "1 list lines are duplicates or slash variants",
-        "1 sitemap URLs missing from the Bing list",
-        "1 list lines not in any sitemap",
+        "1 list line is a fragment URL",
+        "1 list line is a duplicate or slash variant",
+        "1 sitemap URL missing from the Bing list",
+        "1 list line not in any sitemap",
     ]
     assert all("indexwatch list sync" in x["action"] for x in got)
 
@@ -496,3 +496,15 @@ def test_plan_list_and_read_list_agree_on_urls(cfg, tmp_path):
 
 def plan(lines, sitemap):
     return url_list.plan_list(lines, sitemap)
+
+
+def test_a_missing_list_says_how_to_create_it(cfg, monkeypatch, tmp_path, capsys):
+    cfg("")
+    with pytest.raises(SystemExit) as e:
+        list_sync_text(monkeypatch, capsys, tmp_path / "nope.txt", [])
+
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and f"No URL list at {tmp_path}/nope.txt." in err
+    assert (
+        "Create it with one URL per line, or point url_list in the config at it." in err
+    )

@@ -41,13 +41,19 @@ def fake_bing(monkeypatch, state="ok", sites=SITES, quota=7):
     sitemap_published(monkeypatch)
 
 
+def cells(out, host):
+    """The cells of the Sites table row for host."""
+    row = next(x for x in out.splitlines() if x.startswith(f"| {host} "))
+    return [c.strip() for c in row.strip("|").split("|")]
+
+
 def test_doctor_with_nothing_set_up(monkeypatch, capsys):
     code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0 and err == ""
-    assert "missing  bing" in out and "indexwatch connect bing" in out
-    assert "missing  google" in out and "indexwatch connect google" in out
-    assert "none, the defaults are used" in out and "no snapshot yet" in out
-    assert out.strip().splitlines()[-1].startswith("next: run indexwatch connect bing")
+    assert "Bing     not connected" in out and "indexwatch connect bing" in out
+    assert "Google   not connected" in out and "indexwatch connect google" in out
+    assert "none           the defaults are used" in out and "none yet" in out
+    assert out.strip().splitlines()[-1].startswith("Next: run indexwatch connect bing")
     assert not data_dir().exists() and not conf_dir().exists()  # it never writes
 
     code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
@@ -61,11 +67,11 @@ def test_doctor_bing_only(monkeypatch, capsys):
     fake_bing(monkeypatch)
     code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0 and BING_KEY not in out + err
-    assert "key accepted, 2 verified sites, 1 not verified" in out
-    assert "URL submissions left today for a.dev: 7" in out
-    assert "missing  google" in out
-    assert "a.dev  Bing: yes  Search Console: -  sitemap: found  tracked: yes" in out
-    assert "next: run indexwatch sync" in out
+    assert "Bing     connected      2 verified sites, 1 not verified" in out
+    assert "(key from BING_API_KEY)" in out and "URL submissions" not in out
+    assert "Google   not connected" in out
+    assert cells(out, "a.dev") == ["a.dev", "yes", "-", "found"]
+    assert "Next: run indexwatch sync" in out
 
 
 def test_doctor_google_only_and_no_property(monkeypatch, capsys, tmp_path):
@@ -79,8 +85,8 @@ def test_doctor_google_only_and_no_property(monkeypatch, capsys, tmp_path):
         "works, but sees no property" in out
         and "robot@proj.iam.gserviceaccount.com" in out
     )
-    assert "missing  bing" in out
-    assert "next: add robot@proj.iam.gserviceaccount.com as a user" in out
+    assert "Bing     not connected" in out
+    assert "Next: add robot@proj.iam.gserviceaccount.com as a user" in out
 
 
 def test_doctor_both_working(monkeypatch, capsys, tmp_path):
@@ -106,19 +112,17 @@ def test_doctor_both_working(monkeypatch, capsys, tmp_path):
 
     code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0 and BING_KEY not in out + err and PEM not in out + err
-    assert "1 snapshot, the last one finished 2026-11-14 09:31 UTC" in out
-    assert "sees 2 properties:\n" in out and "sc-domain:a.dev (full)\n" in out
-    assert "https://z.dev/ (restricted)\n" in out
-    assert "writing (indexwatch submit --apply) is possible" in out
-    assert (
-        "a.dev  Bing: yes  Search Console: sc-domain:a.dev  sitemap: found  tracked: yes"
-        in out
-    )
-    assert "b.dev  Bing: yes  Search Console: none" in out
-    assert "z.dev  Bing: no  Search Console: https://z.dev/" in out
+    assert "1 snapshot     the last one finished 2026-11-14 09:31 UTC" in out
+    assert "2 properties: " in out and "sc-domain:a.dev (full)" in out
+    assert "https://z.dev/ (restricted)" in out
+    assert "can submit sitemaps (indexwatch submit --apply)" in out
+    assert cells(out, "a.dev") == ["a.dev", "yes", "sc-domain:a.dev", "found"]
+    assert "tracked" not in out  # every site is tracked
+    assert cells(out, "b.dev")[:3] == ["b.dev", "yes", "no property"]
+    assert cells(out, "z.dev")[:3] == ["z.dev", "no", "https://z.dev/"]
     assert (
         out.strip().splitlines()[-1]
-        == "next: add b.dev as a property in Search Console, with robot@proj.iam.gserviceaccount.com as a user"
+        == "Next: add b.dev as a property in Search Console, with robot@proj.iam.gserviceaccount.com as a user"
     )
 
     code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
@@ -162,16 +166,16 @@ def test_doctor_does_not_count_a_bing_site_of_the_other_scheme(monkeypatch, caps
     assert doc["next"].startswith("add a.dev in Bing Webmaster Tools")
 
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
-    assert "a.dev  Bing: no  Search Console: sc-domain:a.dev" in out
+    assert cells(out, "a.dev")[:3] == ["a.dev", "no", "yes"]
 
 
 def test_doctor_rejected_key_exits_1(monkeypatch, capsys):
     monkeypatch.setenv("BING_API_KEY", BING_KEY)
     fake_bing(monkeypatch, state="rejected")
     code, out, err = run_cli(monkeypatch, capsys, "doctor")
-    assert code == 1 and "problem  bing" in out and "is not accepted" in out
+    assert code == 1 and "Bing     problem" in out and "is not accepted" in out
     assert (
-        "next: unset BING_API_KEY, or put a working key in it" in out
+        "Next: unset BING_API_KEY, or put a working key in it" in out
         and BING_KEY not in out + err
     )
 
@@ -184,7 +188,7 @@ def test_doctor_unreadable_credentials_exit_1(monkeypatch, capsys):
     conf_dir().mkdir(parents=True)
     (conf_dir() / "credentials.json").write_text("garbage")
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
-    assert code == 1 and "problem  google" in out and "cannot be read" in out
+    assert code == 1 and "Google   problem" in out and "cannot be read" in out
 
 
 def test_doctor_network_failure_exits_3(monkeypatch, capsys):
@@ -210,9 +214,9 @@ def test_doctor_finishes_when_the_google_check_raises(monkeypatch, capsys):
         pass
 
     for exc, want, code in (
-        (ValueError("Could not deserialize key data"), "problem  google", 1),
-        (KeyError("refresh_token"), "problem  google", 1),
-        (TransportError("no route"), "problem  google", 3),
+        (ValueError("Could not deserialize key data"), "Google   problem", 1),
+        (KeyError("refresh_token"), "Google   problem", 1),
+        (TransportError("no route"), "Google   unreachable", 3),
     ):
 
         def boom(write=False, exc=exc):
@@ -222,7 +226,7 @@ def test_doctor_finishes_when_the_google_check_raises(monkeypatch, capsys):
         output.FAILS.clear()
         got, out, err = run_cli(monkeypatch, capsys, "doctor")
         assert got == code and want in out and "Traceback" not in err
-        assert "ok       bing" in out and "sites (" in out and "\nnext: " in out
+        assert "Bing     connected" in out and "Sites (" in out and "\nNext: " in out
 
     assert "could not reach Google" in out
 
@@ -239,8 +243,8 @@ def test_doctor_finishes_when_the_bing_check_raises(monkeypatch, capsys):
     sa_key(conf_dir() / "credentials.json")
 
     code, out, err = run_cli(monkeypatch, capsys, "doctor")
-    assert code == 1 and "problem  bing" in out and "odd answer" in out
-    assert "works, but sees no property" in out and "\nnext: " in out
+    assert code == 1 and "Bing     problem" in out and "odd answer" in out
+    assert "works, but sees no property" in out and "\nNext: " in out
     assert BING_KEY not in out + err
 
 
@@ -255,7 +259,7 @@ def test_doctor_names_the_browser_login_not_a_service_account(monkeypatch, capsy
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     nxt = out.strip().splitlines()[-1]
     assert (
-        nxt.startswith("next: add the browser login's account")
+        nxt.startswith("Next: add the browser login's account")
         and "service account" not in nxt
     )
 
@@ -263,7 +267,7 @@ def test_doctor_names_the_browser_login_not_a_service_account(monkeypatch, capsy
 def test_an_env_file_that_is_not_utf8_is_a_doctor_problem(monkeypatch, capsys):
     path = latin1_env()
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
-    assert code == 1 and "problem  bing" in out and str(path) in out
+    assert code == 1 and "Bing     problem" in out and str(path) in out
     assert "no key" not in out
 
 
@@ -394,11 +398,11 @@ def test_doctor_lists_a_host_with_google_impressions_that_is_not_tracked(
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0  # the exit code does not change
     assert (
-        f"missing  google   wiki.a.dev has 2 URLs with Google impressions in the last 28 days; {TRACK}"
-        in out
+        f"  wiki.a.dev has 2 URLs with Google impressions in the last 28 days; {TRACK}"
+        in out.splitlines()
     )
     assert out.strip().splitlines()[-1] == (
-        'next: track wiki.a.dev, which has Google impressions: add [sites."wiki.a.dev"] to the config'
+        'Next: track wiki.a.dev, which has Google impressions: add [sites."wiki.a.dev"] to the config'
     )
     assert out.count("with Google impressions") == 1  # the tracked host is not named
 
@@ -478,7 +482,7 @@ def test_a_search_data_failure_is_one_line_and_a_network_one_is_exit_3(
     fails(ValueError("insufficient permission"))
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0
-    assert "problem  google   search data not read: sc-domain:a.dev: " in out
+    assert "  search data not read: sc-domain:a.dev: " in out
     assert "insufficient permission" in out and "Traceback" not in out
 
     down = ValueError("HTTP 503")

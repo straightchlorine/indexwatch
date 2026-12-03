@@ -8,11 +8,71 @@ from dataclasses import dataclass, field
 from rich.cells import cell_len
 from rich.text import Span, Text
 
-from indexwatch import config, output, snapshots, store, urltools
+from indexwatch import config, diagnosis, output, snapshots, store, urltools
 
 NARROW = 110  # below this many columns the less important columns are dropped
 NOT_CHECKED = "not checked"
 NOT_CONNECTED = "not connected"
+
+# Fixed values, not names: the person's terminal theme remaps named colours. Used by the header, the frame and tui.py.
+COLORS = {
+    "label": "#ff9f43",  # the labels of the info block, the logo, the active crumb, the sort arrow
+    "key": "#4aa3ff",  # a key in the hints and in the help
+    "frame": "#4a90d9",  # the border of the main frame and of the help
+    "name": "#5fd7ff",  # the view in the frame title
+    "count": "#ffdfaf",  # the number of rows in the frame title
+    "subject": "#ff5fd7",  # the site or the page in the frame title
+    "cursor": "#5fd7ff",  # the row under the cursor
+    "command": "#5fd7ff",  # the border of the command line
+    "filter": "#2e8b57",  # the border of the filter line
+    "chip": "#4682b4",  # a crumb that is not the view on screen
+    "warn": "#ffaf5f",
+    "error": "#ff5f5f",
+    "good": "#5fd75f",
+    "ok_bg": "#2e7d32",  # the background of "sync finished"
+    "fail_bg": "#c62828",  # the background of "sync failed"
+    "muted": "#8a8a8a",
+}
+COLORS["chip_active"] = COLORS["label"]
+
+HINTS = {  # view: [(key, what it does)]
+    "sites": [
+        ("enter", "open"),
+        ("/", "filter"),
+        (":", "view"),
+        ("r", "sync"),
+        ("?", "help"),
+        ("q", "quit"),
+    ],
+    "pages": [
+        ("enter", "open"),
+        ("esc", "back"),
+        ("/", "filter"),
+        ("G/B/I/U", "sort"),
+        ("?", "help"),
+    ],
+    "page": [
+        ("esc", "back"),
+        ("o", "open"),
+        ("g", "Google"),
+        ("b", "Bing"),
+        ("?", "help"),
+    ],
+    "changes": [
+        ("enter", "open page"),
+        ("esc", "back"),
+        ("/", "filter"),
+        ("o", "open"),
+        ("?", "help"),
+    ],
+    "issues": [
+        ("enter", "open"),
+        ("esc", "back"),
+        ("/", "filter"),
+        ("o", "open"),
+        ("?", "help"),
+    ],
+}
 
 SORTS = {  # key: (label, sort key, reversed on the first press)
     "G": ("Google", lambda p: {0: 0, None: 1, 1: 2}[p["g_indexed"]], False),
@@ -234,21 +294,29 @@ def sites_rows(data, narrow):
     changes = data.changes
     per = {s["host"]: s for s in changes["sites"]} if changes else {}
 
-    cols = [
-        ("site", False, None),
-        ("pages", True, 8),
-        ("Google indexed", False, 32),
-        ("Bing known", False, 32),
+    all_rows = [*data.status["sites"], data.status["total"]]
+    hide = {
+        e
+        for e in ("google", "bing")
+        if all(e in row_not_connected(data, r) for r in all_rows)
+    }
+
+    cols = [("site", False, None), ("pages", True, 8)]
+    cols += [
+        (output.tag(e, w), False, 32)
+        for e, w in (("google", "indexed"), ("bing", "known"))
+        if e not in hide
     ]
     cols.append(("err/warn", True, 9))
     if not narrow:
-        cols += [("Google impr", True, 14), ("Bing impr", True, 14)]
-    cols.append(("changes since previous", False, 24))
+        cols += [
+            (output.tag(e, "impr"), True, 14)
+            for e in ("google", "bing")
+            if e not in hide
+        ]
+    cols.append(("changes" if narrow else "changes since previous", False, None))
 
-    rows = [
-        site_row(data, r, per, narrow)
-        for r in [*data.status["sites"], data.status["total"]]
-    ]
+    rows = [site_row(data, r, per, narrow, hide) for r in all_rows]
 
     note = "" if rows[:-1] else "no sites in this snapshot"
     if changes is None and not note:
@@ -259,26 +327,34 @@ def sites_rows(data, narrow):
     return cols, rows, note
 
 
-def site_row(data, r, per, narrow):
-    """The row of a site of the status, or of its total."""
+def row_not_connected(data, r):
+    """The engines without credentials for a row of the status: the whole account for the total."""
+    if r is data.status["total"]:
+        return data.status["not_connected"]
+    return data.sites.get(r["host"], {}).get("not_connected", [])
+
+
+def zero_dim(n, right=True):
+    """A count as a cell, dim when it is 0."""
+    return txt(n, right, output.STYLE["muted"] if n == 0 else "")
+
+
+def site_row(data, r, per, narrow, hide=()):
+    """The row of a site of the status, or of its total; `hide` names the engines whose columns are not drawn."""
     total = r is data.status["total"]
     host = r["host"]
-    nc = (
-        data.status["not_connected"]
-        if total
-        else data.sites.get(host, {}).get("not_connected", [])
-    )
+    nc = row_not_connected(data, r)
     f = data.counts if total else r["findings"]
+    engines = [e for e in ("google", "bing") if e not in hide]
     cells = [
         txt("total" if total else host, style=output.STYLE["strong"] if total else ""),
         txt(r["pages"], True),
-        engine_cell(r, "google", nc),
-        engine_cell(r, "bing", nc),
-        txt(f"{f['error']}/{f['warning']}", True),
+        *(engine_cell(r, e, nc) for e in engines),
+        err_warn_cell(f["error"], f["warning"]),
     ]
 
     if not narrow:
-        cells += [impressions_cell(r, "google", nc), impressions_cell(r, "bing", nc)]
+        cells += [impressions_cell(r, e, nc) for e in engines]
     cells.append(
         txt(site_changes(data.changes, per, host, total) if data.changes else "")
     )
@@ -290,6 +366,15 @@ def site_row(data, r, per, narrow):
         host=None if total else host,
         pinned=total,
     )
+
+
+def err_warn_cell(errors, warnings):
+    """errors/warnings, each part dim when it is 0."""
+    cell = Text(justify="right", no_wrap=True)
+    for n, sep in ((errors, "/"), (warnings, "")):
+        cell.append(str(n), style=output.STYLE["muted"] if n == 0 else "")
+        cell.append(sep)
+    return cell
 
 
 def engine_cell(r, e, nc):
@@ -347,36 +432,51 @@ def pages_rows(data, host, sort, narrow):
         reverse=rev,
     )
 
-    cols = [("path", False, None), ("Google", False, 16 if narrow else 22)]
-    if not narrow:
-        cols.append(("Google crawl", False, 12))
-    cols.append(("Bing", False, 13))
-    if not narrow:
-        cols.append(("Bing crawl", False, 12))
-    cols += [
-        ("G impr" if narrow else "Google impr", True, 12),
-        ("finds", True, 5),
-        ("chg", False, 3),
-    ]
+    google, bing = "google" not in nc, "bing" not in nc
+
+    cols = [("path", False, None)]
+    if google:
+        cols.append(("Google", False, 16 if narrow else 22))
+        if not narrow:
+            cols.append(("Google crawl", False, 12))
+    if bing:
+        cols.append(("Bing", False, 13))
+        if not narrow:
+            cols.append(("Bing crawl", False, 12))
+    if google:
+        cols.append((output.tag("google", "impr"), True, 12))
+    cols += [("finds", True, 5), ("changed", False, 7)]
 
     rows = []
     for p in pages:
-        g = state_cell(
-            p, "g_indexed", "indexed", p["g_state"] or "not indexed", "google", nc
-        )
-        cells = [txt(path_of(p["url"])), g]
-        if not narrow:
-            cells.append(day_cell(p["g_crawled"]))
-        cells.append(state_cell(p, "b_known", "known", "unknown", "bing", nc))
-        if not narrow:
-            cells.append(day_cell(p["b_crawled"]))
+        cells = [txt(path_of(p["url"]))]
+        if google:
+            cells.append(
+                state_cell(
+                    p,
+                    "g_indexed",
+                    "indexed",
+                    diagnosis.short_state(p["g_state"])
+                    if p["g_state"]
+                    else "not indexed",
+                    "google",
+                    nc,
+                )
+            )
+            if not narrow:
+                cells.append(day_cell(p["g_crawled"]))
+        if bing:
+            cells.append(state_cell(p, "b_known", "known", "unknown", "bing", nc))
+            if not narrow:
+                cells.append(day_cell(p["b_crawled"]))
 
         n = len(data.by_place.get(urltools.bare(p["url"]), []))
         impr = p["g_impressions"]
+        if google:
+            cells.append(txt("-" if impr is None else impr, True))
         cells += [
-            txt("-" if impr is None else impr, True),
-            txt(n, True),
-            txt("*" if p["url"] in data.changed else ""),
+            zero_dim(n),
+            txt("yes" if p["url"] in data.changed else ""),
         ]
 
         rows.append(
@@ -392,7 +492,7 @@ def state_cell(p, key, yes, no, engine, nc):
         return txt(
             NOT_CONNECTED if engine in nc else NOT_CHECKED, style=output.STYLE["muted"]
         )
-    return txt(yes if v else no, style=output.STYLE["good" if v else "bad"])
+    return txt(yes if v else no, style=output.STYLE["good" if v else "unsure"])
 
 
 def day_cell(v):
@@ -458,8 +558,8 @@ def issues_rows(data, narrow, opened=None):
     them (a filter is typed). Only the groups that are open get member rows built."""
     cols = [
         ("", False, 1),
-        ("severity", False, 8),
-        ("site", False, 14 if narrow else 24),
+        ("sev", False, 4),
+        ("site", False, 14 if narrow else None),
         ("group", False, None),
         ("count", True, 6),
         ("change", False, 6),
@@ -500,7 +600,7 @@ def group_row(g, open_, indent):
         g["id"],
         [
             txt("-" if open_ else "+"),
-            txt(g["severity"], style=output.STYLE[g["severity"]]),
+            txt(output.LABELS[g["severity"]], style=output.STYLE[g["severity"]]),
             txt(g["site"] or "-"),
             txt(f"{indent}{label}"),
             txt(g["count"], True),
@@ -526,7 +626,7 @@ def member_row(data, g, i, m, indent):
         f"{g['id']}:{i}",
         [
             txt(""),
-            txt(g["severity"], style=output.STYLE[g["severity"]]),
+            txt(output.LABELS[g["severity"]], style=output.STYLE[g["severity"]]),
             txt(""),
             txt(f"{indent}  {where}" + (f"  {m['detail']}" if m["detail"] else "")),
             txt(""),
@@ -566,32 +666,54 @@ def filter_rows(rows, text, empty):
 
 
 def fit_cells(cols, rows, columns):
-    """The cells of the rows, cut to the width of their column; the flexible column gets what the others leave."""
+    """The cells of the rows, cut to the width of their column. A column without a cap is flexible: the last one gets
+    what the others leave (not less than its header, or 12 cells when it is not the last column), and is cut in the
+    middle with "...". An earlier one keeps its longest text, up to 40 cells. Any other text that must be cut loses
+    its end to "…"."""
+    count = len(cols)
+    flexible = [i for i, (_, _, cap) in enumerate(cols) if cap is None]
+    heads = [
+        Text.from_markup(title).cell_len for title, _, _ in cols
+    ]  # a title is markup (an engine tag)
+    natural = [
+        max([heads[i], *(cell_len(r.cells[i].plain) for r in rows)])
+        for i in range(count)
+    ]
     widths = [
-        0
-        if cap is None
-        else min(
-            cap, max([cell_len(title), *(cell_len(r.cells[i].plain) for r in rows)])
+        natural[i] if cap is None else min(cap, natural[i])
+        for i, (_, _, cap) in enumerate(cols)
+    ]
+
+    if flexible:
+        last, early = flexible[-1], flexible[:-1]
+        room = (
+            columns
+            - 2 * count
+            - 2
+            - sum(w for i, w in enumerate(widths) if i not in flexible)
         )
-        for i, (title, _, cap) in enumerate(cols)
-    ]
+        floor = heads[last] if last == count - 1 else max(12, heads[last])
 
-    flex = max(12, columns - sum(widths) - 2 * len(cols) - 2)
-    caps = [flex if cap is None else cap for _, _, cap in cols]
+        budget = room - floor
+        for i in early:
+            widths[i] = min(natural[i], 40, max(heads[i], budget))
+            budget -= widths[i]
 
-    return [
-        [
-            c
-            if cell_len(c.plain) <= caps[i]
-            else txt(
-                cut(c.plain, caps[i], cols[i][2] is None),
-                c.justify == "right",
-                c.style,
-            )
-            for i, c in enumerate(r.cells)
-        ]
-        for r in rows
-    ]
+        widths[last] = max(floor, room - sum(widths[i] for i in early))
+
+    def fit(i, c):
+        if cell_len(c.plain) <= widths[i]:
+            return c
+
+        text = c.plain
+        if flexible and i == flexible[-1]:
+            cut_text = cut(text, widths[i], True)
+        else:
+            cut_text = take(text, max(widths[i] - 1, 0)) + "…"
+
+        return txt(cut_text, c.justify == "right", c.style)
+
+    return [[fit(i, c) for i, c in enumerate(r.cells)] for r in rows]
 
 
 # ---------------------------------------------------------------- the page view, the header, a finished sync
@@ -674,7 +796,7 @@ def google_lines(out, p, url, link, answer=None):
             out,
             "state",
             f"not indexed: {p['g_state'] or 'no state given'}",
-            output.STYLE["bad"],
+            output.STYLE["unsure"],
         )
 
     page_line(out, "last crawl", checked_day(p["g_crawled"], p["g_checked"]))
@@ -708,7 +830,9 @@ def bing_lines(out, p):
     elif b:
         page_line(out, "known since", p["b_seen"] or "-", output.STYLE["good"])
     else:
-        page_line(out, "known", "no, Bing does not know this page", output.STYLE["bad"])
+        page_line(
+            out, "known", "no, Bing does not know this page", output.STYLE["unsure"]
+        )
 
     page_line(out, "last crawl", checked_day(p["b_crawled"], p["b_checked"]))
     page_line(out, "we checked", p["b_checked"] or NOT_CHECKED)
@@ -730,8 +854,8 @@ def audit_lines(out, p):
     page_line(out, "we checked", p["a_checked"] or NOT_CHECKED)
 
 
-def crumbs(stack, data):
-    """The path of the views that are open, for the header."""
+def crumb_names(stack, data):
+    """The names of the views that are open, outermost first: one chip each in the crumbs line."""
     names = []
     for f in stack:
         if f["kind"] == "pages":
@@ -744,38 +868,150 @@ def crumbs(stack, data):
         else:
             names.append(f["kind"])
 
-    return " > ".join(names)
+    return [output.printable(n) for n in names]
 
 
-def header_text(data, stack, progress, columns):
-    """The two header lines: the open views and the running sync, then the snapshot and what is not connected."""
-    t, s = data.status, data.snap
-    first = Text(
-        output.printable(f"indexwatch  {crumbs(stack, data)}"),
-        style=output.STYLE["strong"],
-    )
-    if progress:
-        room = max(columns - cell_len(first.plain) - len("   sync: ") - 2, 10)
-        first.append(f"   sync: {cut(progress, room)}", style=output.STYLE["head"])
+def crumbs(stack, data):
+    """The path of the views that are open, as text."""
+    return " > ".join(crumb_names(stack, data))
 
-    line = (
-        f"snapshot {s['id']} taken {store.minute(s['finished'])} UTC "
-        f"({snapshots.ago(s['finished'])}); Google traffic to {t['through']['google'] or '-'}, "
-        f"Bing traffic to {t['through']['bing'] or '-'}"
-    )
-    second = Text(line)
-    for n in t["not_connected"]:
-        second.append(f"; {n.capitalize()} {NOT_CONNECTED}", style=output.STYLE["bad"])
 
+def crumb_text(stack, data):
+    """The crumbs line: a chip for each open view, the last one (the view on screen) in the active colour."""
+    names, line = crumb_names(stack, data), Text(no_wrap=True)
+    for i, name in enumerate(names):
+        color = COLORS["chip_active" if i == len(names) - 1 else "chip"]
+        line.append(f" <{name}> ", style=f"bold black on {color}")
+        line.append(" ")
+
+    return line
+
+
+def warning_rows(data):
+    """[(label, value)] of what is wrong with the data on screen: engines without credentials, a sync that left a snapshot open."""
+    rows = [(n.capitalize(), NOT_CONNECTED) for n in data.status["not_connected"]]
     if data.newer:
-        second.append(
-            f"; snapshot {data.newer} is being taken by a running sync"
-            if t["sync_running"]
-            else f"; a sync was interrupted (snapshot {data.newer}): r continues it",
-            style=output.STYLE["unsure"],
+        rows.append(
+            (
+                "Sync",
+                f"running (snapshot {data.newer})"
+                if data.status["sync_running"]
+                else f"interrupted (snapshot {data.newer}), press r",
+            )
         )
 
-    return Text("\n").join([first, second])
+    return rows
+
+
+def info_rows(data):
+    """[(label, value text)] of the info block: the snapshot, when it was taken, the traffic dates, the sites, then
+    the warnings. They share the five rows of the header: with more than one warning, the last row holds them all."""
+    s, t = data.snap, data.status
+    traffic = Text()
+    for i, (engine, letter) in enumerate((("google", "G"), ("bing", "B"))):
+        traffic.append(f"{'  ' if i else ''}{letter}", style=output.TAG_STYLES[engine])
+        traffic.append(f" {t['through'][engine] or '-'}")
+
+    rows = [
+        ("Snapshot", Text(f"{s['id']} ({snapshots.ago(s['finished'])})")),
+        ("Taken", Text(f"{store.minute(s['finished'])} UTC")),
+        ("Traffic", traffic),
+        ("Sites", Text(f"{len(t['sites'])} tracked")),
+    ]
+
+    warnings = warning_rows(data)
+    if len(warnings) == 1:
+        rows.append((warnings[0][0], Text(warnings[0][1], style=COLORS["warn"])))
+    elif warnings:
+        joined = "; ".join(f"{label} {value}" for label, value in warnings)
+        rows.append(("Warnings", Text(joined, style=COLORS["warn"])))
+
+    return rows
+
+
+def info_text(data, width):
+    """The info block: label and value on each row, the labels in the label colour, the values bold, each row cut to `width`."""
+    rows = info_rows(data)
+    pad = max(cell_len(label) for label, _ in rows) + 3
+    lines = []
+    for label, value in rows:
+        line = Text(no_wrap=True)
+        line.append(f"{label}:".ljust(pad), style=COLORS["label"])
+        value.stylize(output.STYLE["strong"], 0, len(value))
+        line.append_text(value)
+        line.truncate(width, overflow="ellipsis")
+        lines.append(line)
+
+    return Text("\n").join(lines)
+
+
+def info_width(data, columns):
+    """The width of the info block: 38, wider for a long warning (up to 46), and narrower on a small terminal."""
+    rows = info_rows(data)
+    pad = max(cell_len(label) for label, _ in rows) + 3
+    wanted = max(cell_len(value.plain) for _, value in rows) + pad
+    return max(30, min(max(38, min(wanted, 46)), columns - 28))
+
+
+def hint_text(kind, width, rows=5, gap=3):
+    """The key hints of a view as `<key> label`: down a column of at most `rows` hints, then the next column, the
+    keys of a column padded to its widest. Cut to `width`."""
+    hints = HINTS[kind]
+    columns = [hints[i : i + rows] for i in range(0, len(hints), rows)]
+    lines = [Text(no_wrap=True) for _ in range(min(rows, len(hints)))]
+
+    for n, column in enumerate(columns):
+        keys = [f"<{k}>" for k, _ in column]
+        key_width = max(cell_len(k) for k in keys) + 1
+        label_width = max(cell_len(label) for _, label in column)
+        last = n == len(columns) - 1
+
+        for line, key, (_, label) in zip(lines, keys, column, strict=False):
+            line.append(key.ljust(key_width), style=f"bold {COLORS['key']}")
+            line.append(
+                label.ljust(0 if last else label_width + gap),
+                style=output.STYLE["muted"],
+            )
+
+    for line in lines:
+        line.truncate(width, overflow="ellipsis")
+
+    return Text("\n").join(lines)
+
+
+def frame_title(data, frame, rows):
+    """The title in the border of the main frame: the view, what it is about and how many rows it shows (the total
+    row and the members of a group are not counted), then the filter, in reverse. The frame pads it with a space on
+    each side."""
+    kind, arg = frame["kind"], frame["arg"]
+    shown = [r for r in rows if not r.pinned and (r.head or kind != "issues")]
+    count = len(shown)
+
+    title = Text()
+    title.append(
+        {"sites": "Sites", "pages": "Pages", "page": "Page"}.get(kind, kind.title()),
+        style=f"bold {COLORS['name']}",
+    )
+
+    if kind == "page":
+        title.append(f"({output.printable(cut(path_of(arg), 40, True))})")
+    elif kind == "pages":
+        title.append("(")
+        title.append(output.printable(arg), style=f"bold {COLORS['subject']}")
+        title.append(")")
+
+    if kind != "page":
+        unit = " groups" if kind == "issues" else ""
+        title.append("[")
+        title.append(f"{count}{unit}", style=f"bold {COLORS['count']}")
+        title.append("]")
+
+    if frame["filter"]:
+        title.append(" </")
+        title.append(output.printable(frame["filter"]), style="reverse")
+        title.append(">")
+
+    return title
 
 
 def home_url(data, host):

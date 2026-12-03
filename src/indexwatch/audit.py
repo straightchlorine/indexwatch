@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+import time
 import urllib.parse
 from html.parser import HTMLParser
 
@@ -791,9 +792,12 @@ def cross_findings(pages):
 def audit_findings(urls, guess_api=True):
     """Audit the live HTML of urls and return the page, host and cross-page findings."""
     f, extras, facts = [], new_extras(), {}
-    with output.err.status("auditing pages") as st:
+    start = time.monotonic()
+    with output.status("auditing pages") as st:
         for n, u in enumerate(urls, 1):
-            st.update(f"auditing pages {n}/{len(urls)}")
+            st.update(
+                f"auditing pages {n}/{len(urls)}" + output.pace(start, n - 1, len(urls))
+            )
             if got := audit_page(u):
                 facts[u] = got[0]
                 f += got[1]
@@ -801,7 +805,7 @@ def audit_findings(urls, guess_api=True):
                     note_page(extras, u, got[2])
 
     f += og_findings(extras) + cross_findings(facts)
-    with output.err.status("checking robots.txt and icons"):
+    with output.status("checking robots.txt and icons"):
         for base in dict.fromkeys(urltools.origin(u) for u in urls):
             f += site_host_findings(base, extras, guess_api)
 
@@ -880,10 +884,12 @@ def sitemap_findings(sm, rows):
             LASTMOD_FINDINGS[code][0],
             "Page",
             where,
-            f"{k} of {len(rows)} URLs {LASTMOD_FINDINGS[code][1]}",
+            f"{k} of {len(rows)} URLs "
+            + (text if k > 1 else "has" + text.removeprefix("have")),
             LASTMOD_FINDINGS[code][2],
         )
         for code, k in n.items()
+        for text in [LASTMOD_FINDINGS[code][1]]
     ]
 
 
@@ -988,8 +994,8 @@ def show_check(d):
         output.out.print(
             f"[strong]{output.short(s['site'])}[/]: "
             + (
-                f"{pages}, [error]{output.plural(c['error'], 'error')}[/], "
-                f"[warning]{output.plural(c['warning'], 'warning')}[/], [info]{output.plural(c['info'], 'note')}[/]"
+                f"{pages}, {output.count(c['error'], 'error', 'error')}, "
+                f"{output.count(c['warning'], 'warning', 'warning')}, {output.count(c['info'], 'note', 'info')}"
                 if s["reachable"]
                 else "[bad]could not connect, nothing checked[/]"
             )
@@ -999,7 +1005,12 @@ def show_check(d):
         if s["findings"]:
             output.out.print()
             output.out.print(
-                output.findings_table(s["findings"], title=urltools.bare(s["site"]))
+                output.findings_table(
+                    s["findings"],
+                    title=urltools.bare(s["site"]) if len(d["sites"]) > 1 else None,
+                    site=urltools.bare(s["site"]),
+                    source=False,  # every finding of check is a Page one
+                )
             )
 
     output.out.print(f"\n{escape(check_next(d))}")

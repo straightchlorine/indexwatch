@@ -19,7 +19,7 @@ from helpers import (
     two_syncs,
 )
 
-from indexwatch import config, store
+from indexwatch import config, diagnosis, store
 
 pytestmark = pytest.mark.usefixtures("engines_connected")
 
@@ -53,14 +53,16 @@ def test_status_one_screen_from_the_latest_snapshot(
     code, out, _ = run_cli(monkeypatch, capsys, "status")
     lines = out.splitlines()
     assert code == 0
-    assert re.match(r"snapshot 2 taken .* UTC \((just now|.+ ago)\); ", lines[0])
-    assert "Google traffic to 2026-11-14, Bing traffic to 2026-11-14" in lines[0]
+    assert re.match(r"Snapshot 2, .* UTC \((just now|.+ ago)\)$", lines[0])
+    assert lines[1] == "traffic data: Google to 2026-11-14, Bing to 2026-11-14"
     assert "not connected" not in lines[0]
-    assert any(x.startswith("|a.dev") and "2/3" in x for x in lines)
-    assert any(x.startswith("|total") for x in lines)
-    assert "not indexed in Google (1):" in out
-    assert "a.dev/a  Crawled - currently not indexed" in out
-    assert "unknown to Bing" not in out
+    head = next(i for i, x in enumerate(lines) if x.startswith("| site"))
+    assert "G indexed" in lines[head] and "B known" in lines[head]  # one-line headers
+    assert any(x.startswith("| a.dev") and "2/3" in x for x in lines)
+    assert any(x.startswith("| total") for x in lines)
+    assert "Pages missing from Google or Bing (1)" in out
+    row = next(x for x in lines if x.startswith("| a.dev/a"))
+    assert "| crawled " in row and "unknown" not in row
 
 
 def test_status_with_one_engine_not_connected(cfg, monkeypatch, capsys, tmp_path, today):
@@ -76,7 +78,9 @@ def test_status_with_one_engine_not_connected(cfg, monkeypatch, capsys, tmp_path
     assert d["sites"][0]["bing_impressions"] is None and d["bing_unknown"] == []
 
     out = run_cli(monkeypatch, capsys, "status")[1]
-    assert "Bing traffic to -; Bing not connected" in out.splitlines()[0]
+    lines = out.splitlines()
+    assert lines[0].endswith("; Bing not connected")
+    assert lines[1] == f"traffic data: Google to {d['through']['google']}, Bing to -"
     assert "Google not connected" not in out
 
 
@@ -98,7 +102,7 @@ def test_status_says_when_the_newest_snapshot_is_unfinished(
     assert out[0] == (
         "snapshot 2 was interrupted; showing the latest finished one. Run indexwatch sync to continue."
     )
-    assert out[1].startswith("snapshot 1 taken ")
+    assert out[1].startswith("Snapshot 1, ")
 
 
 def test_pages_of_a_host_an_engine_does_not_know_are_not_in_it_not_unchecked(
@@ -126,15 +130,15 @@ def test_pages_of_a_host_an_engine_does_not_know_are_not_in_it_not_unchecked(
     assert (d["total"]["bing_not_in"], d["total"]["google_not_in"]) == (3, 3)
 
     out = run_cli(monkeypatch, capsys, "status")[1].splitlines()
-    row_a = next(x for x in out if x.startswith("|a.dev"))
-    row_b = next(x for x in out if x.startswith("|b.dev"))
-    total = next(x for x in out if x.startswith("|total"))
+    row_a = next(x for x in out if x.startswith("| a.dev"))
+    row_b = next(x for x in out if x.startswith("| b.dev"))
+    total = next(x for x in out if x.startswith("| total"))
 
     assert (
         "1/1+1?" in row_a
     )  # a page of a known host that was not looked up yet is unchecked
-    assert row_b.count("not in Bing") == 1 and row_b.count("not in Google") == 1
-    assert "1/1+1? (3 not in Bing)" in total and "2/2 (3 not in Google)" in total
+    assert row_b.count("no site") == 1 and row_b.count("no property") == 1
+    assert "1/1+1? (+3 no site)" in total and "2/2 (+3 no property)" in total
     assert "+4?" not in total and "?" not in row_b
 
 
@@ -147,7 +151,9 @@ def test_status_with_no_snapshot_at_all(cfg, monkeypatch, capsys, tmp_path):
     assert code == 0 and d["snapshot"] is None and d["exit"] == 0
 
 
-def test_status_cuts_the_lists_at_ten_lines(cfg, monkeypatch, capsys, tmp_path):
+def test_status_cuts_the_missing_table_at_fifteen_rows(
+    cfg, monkeypatch, capsys, tmp_path
+):
     conf(cfg, tmp_path)
     gone = {
         "g_indexed": 0,
@@ -159,23 +165,25 @@ def test_status_cuts_the_lists_at_ten_lines(cfg, monkeypatch, capsys, tmp_path):
         tmp_path,
         T3,
         {
-            "a.dev": {f"/{n:02d}": gone for n in range(12)}
+            "a.dev": {f"/{n:02d}": gone for n in range(20)}
             | {"/ok": {"g_indexed": 1, "b_known": 1}}
         },
     )
 
     out = run_cli(monkeypatch, capsys, "status")[1].splitlines()
-    i = out.index("not indexed in Google (12):")
-    assert out[i + 1 : i + 10] == [
-        f"  a.dev/{n:02d}  Discovered - currently not indexed" for n in range(9)
-    ]
-    assert out[i + 10] == "  and 3 more"
-
-    j = out.index("unknown to Bing (12):")
-    assert out[j + 10] == "  and 3 more" and len(out[j:]) == 11
+    assert (
+        "Pages missing from Google or Bing (20)"
+        in out[next(i for i, x in enumerate(out) if "Pages missing" in x)]
+    )
+    rows = [x for x in out if x.startswith("| a.dev/")]
+    assert len(rows) == 15 and rows[0].startswith("| a.dev/00")
+    assert rows[-1].startswith("| a.dev/14")
+    assert all("discovered" in x and "unknown" in x for x in rows)
+    assert "and 5 more; indexwatch ui lists every page" in out
+    assert not any(x.startswith("| a.dev/ok") for x in out)
 
     code, d, _ = status(monkeypatch, capsys)
-    assert len(d["google_not_indexed"]) == len(d["bing_unknown"]) == 12  # JSON is whole
+    assert len(d["google_not_indexed"]) == len(d["bing_unknown"]) == 20  # JSON is whole
 
 
 def test_issues_reads_the_stored_findings_without_network(
@@ -229,7 +237,7 @@ def test_issues_reads_the_stored_findings_without_network(
     out = run_cli(monkeypatch, capsys, "issues")[1]
     assert out.startswith("findings of snapshot 2, finished 2026-11-16 08:00 UTC")
     assert (
-        "\nb.dev\n" in out and "  /y" in out and "/old" not in out
+        "\nb.dev ---" in out and "  /y" in out and "/old" not in out
     )  # the host is the heading
 
 
@@ -264,3 +272,58 @@ def test_issues_with_no_snapshot(cfg, monkeypatch, capsys, tmp_path):
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
     d = json.loads(out)
     assert code == 0 and d["snapshot"] is None and d["findings"] == []
+
+
+def test_status_missing_table_mixes_sites_sorted_by_host_then_url(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    gone = {
+        "g_indexed": 0,
+        "g_state": "Discovered - currently not indexed",
+        "b_known": 0,
+    }
+    put_snapshot(tmp_path, T3, {f"s{n:02d}.dev": {"/": gone} for n in range(12)})
+
+    out = run_cli(monkeypatch, capsys, "status")[1].splitlines()
+    assert any("Pages missing from Google or Bing (12)" in x for x in out)
+    rows = [x for x in out if x.startswith("| s") and "unknown" in x]
+
+    assert [x.split("|")[1].strip() for x in rows] == [
+        f"s{n:02d}.dev/" for n in range(12)
+    ]
+    assert not any(x.startswith("and ") for x in out)  # 12 fit in 15 rows
+    assert (
+        "and 2 more; indexwatch ui lists every page" not in out
+    )  # nothing is cut below the limit
+
+
+def test_status_next_is_sync_for_an_old_snapshot_else_issues_when_there_are_findings(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    put_snapshot(tmp_path, T3, {"a.dev": {"/": {"g_indexed": 1}}})
+    old = run_cli(monkeypatch, capsys, "status")[1].splitlines()
+    assert old[-1] == "Next: indexwatch sync"
+
+    now = datetime.datetime.now(datetime.UTC).strftime(store.STAMP)
+    put_snapshot(
+        tmp_path,
+        now,
+        {"a.dev": {"/": {"g_indexed": 1}}},
+        {"a.dev": [("title-missing", "warning", "a.dev/")]},
+    )
+    fresh = run_cli(monkeypatch, capsys, "status")[1].splitlines()
+    assert fresh[-1] == "Next: indexwatch issues"
+
+
+def test_a_google_state_has_a_short_name_and_a_new_one_stays_as_google_wrote_it():
+    assert diagnosis.short_state("Crawled - currently not indexed") == "crawled"
+    assert diagnosis.short_state("URL is unknown to Google") == "unknown"
+    assert (
+        diagnosis.short_state("A state Google adds next year")
+        == "A state Google adds next year"
+    )
+    assert set(diagnosis.SHORT_STATES) == set(
+        diagnosis.GOOGLE_STATES
+    )  # every known state has one

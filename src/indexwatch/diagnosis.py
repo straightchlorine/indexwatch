@@ -187,6 +187,40 @@ UNKNOWN_STATE = State(
 )
 # An indexed page whose label GOOGLE_STATES does not list.
 QUIET_STATE = State(None, None, "", "", "")
+# A short name of each state, for a cell under a header that already says Google and "indexed" or "not indexed".
+SHORT_STATES = {
+    "Submitted and indexed": "indexed",
+    "Indexed, not submitted in sitemap": "indexed, not in sitemap",
+    "Indexed, though blocked by robots.txt": "indexed, robots.txt blocks",
+    "Page indexed without content": "indexed, no content",
+    "URL is unknown to Google": "unknown",
+    "Discovered - currently not indexed": "discovered",
+    "Crawled - currently not indexed": "crawled",
+    "Server error (5xx)": "5xx",
+    "Redirect error": "redirect error",
+    "Blocked by robots.txt": "robots.txt",
+    "Excluded by 'noindex' tag": "noindex",
+    "Soft 404": "soft 404",
+    "Blocked due to unauthorized request (401)": "401",
+    "Not found (404)": "404",
+    "Blocked due to access forbidden (403)": "403",
+    "Blocked due to other 4xx issue": "4xx",
+    "Blocked by page removal tool": "removal tool",
+    "Alternate page with proper canonical tag": "alternate",
+    "Duplicate without user-selected canonical": "duplicate",
+    "Duplicate, Google chose different canonical than user": "other canonical",
+    "Page with redirect": "redirect",
+    "Page removed because of legal complaint": "legal removal",
+    "Crawl anomaly": "crawl anomaly",
+}
+
+
+def short_state(state):
+    """The short name of a Google state: "crawled" for "Crawled - currently not indexed"; a state Google adds later
+    stays as Google wrote it."""
+    return SHORT_STATES.get(state, state) if state else "no reason given"
+
+
 # The first four labels of GOOGLE_STATES are the indexed ones.
 INDEXED = tuple(list(GOOGLE_STATES)[:4])
 
@@ -503,24 +537,26 @@ def rule_sitemap_read(url, idx, page, site):
         return None
 
     read, last = (site["gsc"][sm].get("downloaded") or "")[:10], changed(page)
-    where = urltools.bare(sm)
+    # the page's own site needs no naming: /sitemap.xml
+    where = (
+        path_query(sm) if urltools.host(sm) == urltools.host(url) else urltools.bare(sm)
+    )
     if not read:
         return (
-            f"listed in {where}, which Google has not read yet",
+            f"in {where}, which Google has not read yet",
             "recrawl",
             f"{RECRAWL}, and link to it from a page Google has indexed",
         )
 
     if last and read < str(last):
         return (
-            f"listed in {where}, which Google last read on {read}, before the page changed on {last}",
+            f"in {where}, read {read}, before the page changed {last}",
             "recrawl",
             f"resubmit the sitemap (indexwatch submit --apply --force), then {RECRAWL}",
         )
 
     return (
-        f"listed in {where}, which Google read on {read}"
-        + (f"; last changed {last}" if last else ""),
+        f"in {where}, read {read}" + (f"; page changed {last}" if last else ""),
         "recrawl",
         f"{RECRAWL}, and link to it from a page Google has indexed",
     )
@@ -539,7 +575,7 @@ def rule_crawled_before_change(url, idx, page, site):
         and state_of(idx) in CONTENT_STATES
     ):
         return (
-            f"crawled {crawled(idx)}, before your last change on {last}",
+            f"crawled {crawled(idx)}, before the page changed {last}",
             "recrawl",
             f"{RECRAWL} so Google reads the current version",
         )
@@ -550,7 +586,7 @@ def rule_crawled_before_change(url, idx, page, site):
 def rule_never_crawled(url, idx, page, site):
     """Google knows the URL but has never crawled it."""
     if page and state_of(idx) == DISCOVERED and not crawled(idx):
-        return "Google has not crawled it yet", None, None
+        return "not crawled yet", None, None
     return None
 
 
@@ -604,24 +640,18 @@ def rule_twin_no_hreflang(url, idx, page, site):
     path, twin = found
     mine, theirs = hreflang_of(page), hreflang_of(twin)
     lang = ((theirs or {}).get("lang") or "").upper() or "other"
-    head = f"the {lang} version {path} is indexed"
+    head = f"{lang} version {path} is indexed"
     if mine is None or theirs is None:
         return head, None, None
 
     ab, ba = declared_to(mine, twin["url"]), declared_to(theirs, url)
     if ab and ba:
         how = (
-            "the hreflang links are in place"
-            if ab == ba == "page"
-            else "the pair is declared in the sitemap"
+            "hreflang in place" if ab == ba == "page" else "pair declared in the sitemap"
         )
         return f"{head}; {how}", None, None
 
-    how = (
-        "and there is no hreflang link between the two"
-        if not (ab or ba)
-        else "and the hreflang link goes only one way"
-    )
+    how = "no hreflang between them" if not (ab or ba) else "hreflang only one way"
     return (
         f"{head}, {how}",
         "hreflang",
@@ -739,7 +769,7 @@ def rule_only_sitemap_links(url, idx, page, site):
         and refs
         and all(is_sitemap(r, idx, site) for r in refs)
     ):
-        return "only the sitemap links here", "links", LINKS_FIX
+        return "linked only from the sitemap", "links", LINKS_FIX
 
     return None
 
@@ -755,7 +785,7 @@ def rule_one_referrer(url, idx, page, site):
     ):
         same = urltools.host(refs[0]) == urltools.host(url)
         return (
-            f"only {path_query(refs[0]) if same else urltools.bare(refs[0])} links here, as far as Google knows",
+            f"linked only from {path_query(refs[0]) if same else urltools.bare(refs[0])}",
             "links",
             LINKS_FIX,
         )

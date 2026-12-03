@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import queue
+import re
 import sqlite3
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import webbrowser
 import pytest
 from helpers import indexed, run_cli
 from rich.cells import cell_len
+from textual.content import Content
 from textual.widgets import DataTable
 
 from indexwatch import cli, output, store, tui, tui_data
@@ -185,6 +187,32 @@ def shown(app, sel):
     return str(app.query_one(sel).render())
 
 
+def plain(markup):
+    """The text of a border title or subtitle, which Textual keeps as markup."""
+    return Content.from_markup(markup or "").plain
+
+
+def note(app):
+    """The note of the selected row, or of an empty view: the subtitle of the frame."""
+    return plain(app.query_one("#frame").border_subtitle)
+
+
+def title(app):
+    """The title in the top border of the frame, as drawn (the line of the last rounded corner on the screen)."""
+    top = [x for x in screen_lines(app) if x.startswith("╭")][-1]
+    return top.strip("╭╮─ ")
+
+
+def crumbs(app):
+    """The names on the chips of the crumbs line."""
+    return re.findall(r"<([^<>]*)>", shown(app, "#crumbs"))
+
+
+def titles(app):
+    """The headers of the table."""
+    return [c.label.plain for c in app.query_one("#table").columns.values()]
+
+
 def rows(app):
     t = app.query_one("#table", DataTable)
     return [[c.plain for c in t.get_row_at(i)] for i in range(t.row_count)]
@@ -239,15 +267,15 @@ async def test_sites_view_rows_and_header(db):
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await pilot.pause()
-        assert [c.label.plain for c in app.query_one("#table").columns.values()] == [
-            "site",
-            "pages",
-            "Google indexed",
-            "Bing known",
-            "err/warn",
-            "Google impr",
-            "Bing impr",
-            "changes since previous",
+        assert titles(app) == [
+            "SITE",
+            "PAGES",
+            "G INDEXED",
+            "B KNOWN",
+            "ERR/WARN",
+            "G IMPR",
+            "B IMPR",
+            "CHANGES SINCE PREVIOUS",
         ]
 
         assert rows(app) == [
@@ -275,13 +303,15 @@ async def test_sites_view_rows_and_header(db):
             ],
         ]
 
-        first, second = shown(app, "#head").splitlines()
-        assert first == "indexwatch  sites"
-        assert second.startswith("snapshot 3 taken 2026-11-14 08:30 UTC (")
-        assert second.endswith(
-            "Google traffic to 2026-11-12, Bing traffic to 2026-11-13"
-        )
-        assert "Enter open" in shown(app, "#foot")
+        snapshot_line, taken, traffic, sites = shown(app, "#info").splitlines()
+        assert re.fullmatch(r"Snapshot: +3 \(.+ ago\)", snapshot_line.strip())
+        assert re.fullmatch(r"Taken: +2026-11-14 08:30 UTC", taken.strip())
+        assert re.fullmatch(r"Traffic: +G 2026-11-12 +B 2026-11-13", traffic.strip())
+        assert re.fullmatch(r"Sites: +3 tracked", sites.strip())
+
+        assert "<enter> open" in shown(app, "#hints")
+        assert crumbs(app) == ["sites"] and title(app) == "Sites[3]"
+        assert "indexwatch" in shown(app, "#logo")
 
 
 @pytest.mark.asyncio
@@ -289,7 +319,7 @@ async def test_pages_sort_filter_and_page_history(db):
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await press(pilot, "enter")  # a.dev
-        assert shown(app, "#head").startswith("indexwatch  sites > a.dev")
+        assert crumbs(app) == ["sites", "a.dev"]
 
         assert rows(app)[0] == [
             "/",
@@ -331,9 +361,7 @@ async def test_pages_sort_filter_and_page_history(db):
 
         await press(pilot, *["down"] * paths(app).index("/a"))
         await type_filter(pilot, "zzz")
-        assert paths(app) == [] and "nothing matches the filter 'zzz'" in shown(
-            app, "#note"
-        )
+        assert paths(app) == [] and "nothing matches the filter 'zzz'" in note(app)
 
         await press(pilot, "escape")  # closes the line and clears the filter
         assert len(paths(app)) == 5 and not app.query_one("#line").display
@@ -341,7 +369,7 @@ async def test_pages_sort_filter_and_page_history(db):
         # into a page
         assert cursor(app) == "https://a.dev/a"  # the cursor stayed on the row
         await press(pilot, "enter")
-        assert shown(app, "#head").startswith("indexwatch  sites > a.dev > /a")
+        assert crumbs(app) == ["sites", "a.dev", "/a"]
 
         body = shown(app, "#body")
         assert "state         not indexed: Crawled - currently not indexed" in body
@@ -363,10 +391,10 @@ async def test_pages_sort_filter_and_page_history(db):
         ]
 
         await press(pilot, "escape")
-        assert shown(app, "#head").startswith("indexwatch  sites > a.dev\n")
+        assert crumbs(app) == ["sites", "a.dev"]
         assert cursor(app) == "https://a.dev/a"  # where you were
         await press(pilot, "escape")
-        assert shown(app, "#head").startswith("indexwatch  sites\n")
+        assert crumbs(app) == ["sites"]
         assert paths(app)[0] == "a.dev"
 
 
@@ -404,9 +432,7 @@ async def test_changes_view_and_enter(db):
         await type_in(pilot, "colon", "changes")
         await press(pilot, "enter")
 
-        assert shown(app, "#head").startswith(
-            "indexwatch  sites > changes (snapshot 2 to 3)"
-        )
+        assert crumbs(app) == ["sites", "changes (snapshot 2 to 3)"]
         assert rows(app) == [
             ["Google lost", "a.dev", "/a", "(Crawled - currently not indexed)"],
             ["Bing lost", "a.dev", "/install/", ""],
@@ -418,19 +444,17 @@ async def test_changes_view_and_enter(db):
         ]
 
         await press(pilot, "down", "down", "enter")  # a page that is gone
-        assert shown(app, "#head").startswith("indexwatch  sites > changes")
+        assert crumbs(app)[:2] == ["sites", "changes (snapshot 2 to 3)"]
         assert "not a page of the latest snapshot" in shown(app, "#msg")
 
         await press(pilot, "up", "up", "enter")
-        assert shown(app, "#head").startswith(
-            "indexwatch  sites > changes (snapshot 2 to 3) > /a"
-        )
+        assert crumbs(app) == ["sites", "changes (snapshot 2 to 3)", "/a"]
         await press(pilot, "escape")
-        assert shown(app, "#head").startswith("indexwatch  sites > changes")
+        assert crumbs(app)[:2] == ["sites", "changes (snapshot 2 to 3)"]
 
         await type_in(pilot, "colon", "sites")
         await press(pilot, "enter")
-        assert shown(app, "#head").startswith("indexwatch  sites\n")
+        assert crumbs(app) == ["sites"]
 
 
 @pytest.mark.asyncio
@@ -441,10 +465,10 @@ async def test_issues_view_and_enter(db):
         await press(pilot, "enter")
 
         assert rows(app) == [  # the groups, closed
-            ["+", "error", "a.dev", "Crawled - currently not indexed: /a", "1", "new"],
+            ["+", "ERR", "a.dev", "Crawled - currently not indexed: /a", "1", "new"],
             [
                 "+",
-                "warning",
+                "WARN",
                 "a.dev",
                 "title outside 50-60 characters: /install/",
                 "1",
@@ -452,22 +476,22 @@ async def test_issues_view_and_enter(db):
             ],
             [
                 "+",
-                "warning",
+                "WARN",
                 "a.dev",
                 "title outside 50-60 characters: /new",
                 "1",
                 "new",
             ],
-            ["+", "info", "b.dev", "no lastmod", "1", "new"],
+            ["+", "INFO", "b.dev", "no lastmod", "1", "new"],
         ]
 
-        assert "fix it" in shown(app, "#note")  # the group's action
+        assert "fix it" in note(app)  # the group's action
         await press(pilot, "enter")  # open the first group
         assert [r[0] for r in rows(app)] == ["-", "", "+", "+", "+"]
         assert rows(app)[1][3] == "  /a  Crawled - currently not indexed"
 
         await press(pilot, "down", "enter")
-        assert shown(app, "#head").startswith("indexwatch  sites > issues > /a")
+        assert crumbs(app) == ["sites", "issues", "/a"]
 
         await press(pilot, "escape", "up", "enter")  # close the group again
         assert [r[0] for r in rows(app)] == ["+"] * 4
@@ -476,7 +500,7 @@ async def test_issues_view_and_enter(db):
         assert "not a page of the latest snapshot" in shown(
             app, "#msg"
         )  # the site b.dev
-        assert shown(app, "#head").startswith("indexwatch  sites > issues\n")
+        assert crumbs(app) == ["sites", "issues"]
 
 
 @pytest.mark.asyncio
@@ -494,7 +518,7 @@ async def test_command_line_and_help(db):
         assert isinstance(app.screen, tui.HelpScreen)
         help_text = str(app.screen.query_one("Static").render())
         assert (
-            "Enter" in help_text
+            "<enter>" in help_text
             and "Columns" in help_text
             and "not connected" in help_text
         )
@@ -596,13 +620,9 @@ async def test_r_runs_one_sync_shows_progress_and_reloads(db, procs, tmp_path):
         await press(pilot, "r")  # one at a time
         assert len(procs) == 1 and "already running" in shown(app, "#msg")
 
-        proc.lines.put("Google: inspected 10 pages\n")
-        await settle(pilot, lambda: "Google: inspected 10 pages" in shown(app, "#head"))
-        assert (
-            shown(app, "#head")
-            .splitlines()[0]
-            .endswith("sync: Google: inspected 10 pages")
-        )
+        proc.lines.put("Google: 10 pages\n")
+        await settle(pilot, lambda: "Google: 10 pages" in shown(app, "#logo"))
+        assert shown(app, "#logo").splitlines()[4].strip() == "Google: 10 pages"
 
         conn = store.open_db(tmp_path / "data")  # what the child would have written
         snapshot(conn, 4, {"a.dev": ({"/": page()}, DATA, [])})
@@ -610,9 +630,10 @@ async def test_r_runs_one_sync_shows_progress_and_reloads(db, procs, tmp_path):
 
         proc.finish(1, {"changes": {"counts": {"total": 3}}})
         await settle(pilot, lambda: app.proc is None)
-        await settle(pilot, lambda: "snapshot 4 taken 2026-11-15" in shown(app, "#head"))
+        await settle(pilot, lambda: "2026-11-15" in shown(app, "#info"))
         assert "sync finished: 3 changes" in shown(app, "#msg")
-        assert "sync:" not in shown(app, "#head")
+        assert shown(app, "#logo").splitlines()[4].strip() == "sync finished"
+        assert "Google: 10 pages" not in shown(app, "#logo")
         assert keys(rows(app)) == ["a.dev", "total"]
 
         await press(pilot, "r")  # and a new one may start
@@ -647,13 +668,13 @@ async def test_one_snapshot_only(cfg, tmp_path):
     async with app.run_test(**kw) as pilot:
         await pilot.pause()
         assert rows(app)[0][-1] == "" and rows(app)[-1][-1] == ""  # no changes column
-        assert "only one snapshot so far" in shown(app, "#note")
+        assert "only one snapshot so far" in note(app)
 
         await type_in(pilot, "colon", "changes")
         await press(pilot, "enter")
         assert rows(
             app
-        ) == [] and "only one snapshot so far: nothing to compare" in shown(app, "#note")
+        ) == [] and "only one snapshot so far: nothing to compare" in note(app)
 
         await press(pilot, "escape")
         await press(pilot, "enter")
@@ -666,13 +687,13 @@ async def test_an_engine_that_is_not_connected(cfg, tmp_path):
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await pilot.pause()
+        assert "B KNOWN" not in titles(app) and "B IMPR" not in titles(app)
         site = rows(app)[0]
-        assert site[3] == "not connected" and site[6] == "not connected"
         assert site[2] == "3/4+1?"
-        assert "Bing not connected" in shown(app, "#head")
+        assert re.search(r"Bing: +not connected", shown(app, "#info"))
 
         await press(pilot, "enter")
-        assert rows(app)[0][3] == "not connected"
+        assert "BING" not in titles(app) and "GOOGLE" in titles(app)
 
         await press(pilot, "enter")
         assert "state         not connected" in shown(app, "#body")
@@ -688,7 +709,9 @@ async def test_the_interrupted_sync_is_in_the_header(db, tmp_path):
     app, kw = app_of()
     async with app.run_test(**kw) as pilot:
         await pilot.pause()
-        assert "a sync was interrupted (snapshot 4)" in shown(app, "#head")
+        assert re.search(
+            r"Sync: +interrupted \(snapshot 4\), press r", shown(app, "#info")
+        )
 
 
 @pytest.mark.asyncio
@@ -703,9 +726,9 @@ async def test_a_sync_running_elsewhere_is_not_called_interrupted(db, tmp_path):
         app, kw = app_of()
         async with app.run_test(**kw) as pilot:
             await pilot.pause()
-            head = shown(app, "#head")
-            assert "snapshot 4 is being taken by a running sync" in head
-            assert "interrupted" not in head
+            info = shown(app, "#info")
+            assert re.search(r"Sync: +running \(snapshot 4\)", info)
+            assert "interrupted" not in info
     finally:
         held.close()
 
@@ -715,39 +738,36 @@ async def test_a_site_with_no_pages_and_a_long_url_at_80_columns(db):
     app, kw = app_of((80, 24))
     async with app.run_test(**kw) as pilot:
         await pilot.pause()
-        titles = [c.label.plain for c in app.query_one("#table").columns.values()]
-        assert titles == [
-            "site",
-            "pages",
-            "Google indexed",
-            "Bing known",
-            "err/warn",
-            "changes since previous",
+        assert titles(app) == [
+            "SITE",
+            "PAGES",
+            "G INDEXED",
+            "B KNOWN",
+            "ERR/WARN",
+            "CHANGES",
         ]
         assert max(len(x) for x in screen_lines(app)) <= 80
 
         await press(pilot, "down", "down", "enter")  # empty.dev
-        assert rows(app) == [] and "this site has no pages" in shown(app, "#note")
+        assert rows(app) == [] and "this site has no pages" in note(app)
 
         await press(pilot, "escape", "up", "up", "enter")  # a.dev
-        assert [c.label.plain for c in app.query_one("#table").columns.values()] == [
-            "path",
-            "Google",
-            "Bing",
-            "G impr",
-            "finds",
-            "chg",
+        assert titles(app) == [
+            "PATH ↑",
+            "GOOGLE",
+            "BING",
+            "G IMPR",
+            "FINDS",
+            "CHANGED",
         ]
 
         long = rows(app)[2][0]
-        assert (
-            long.startswith("/docs/") and long.endswith("/index.html") and "..." in long
-        )
+        assert long.startswith("/docs/") and long.endswith("ndex.html") and "..." in long
         assert max(len(x) for x in screen_lines(app)) <= 80
 
         await press(pilot, "down", "down")
-        assert LONG in shown(app, "#note")  # the full URL, for the selected row
-        assert shown(app, "#note").startswith("https://a.dev" + LONG[:20])
+        assert LONG in note(app)  # the full URL, for the selected row
+        assert note(app).startswith("https://a.dev" + LONG[:20])
 
 
 # ---------------------------------------------------------------- starting it
@@ -769,7 +789,7 @@ def test_ui_and_no_arguments_with_no_snapshot(cfg, tmp_path, monkeypatch, capsys
 
 def test_no_arguments_with_no_terminal_prints_status(db, monkeypatch, capsys):
     code, out, _ = run_cli(monkeypatch, capsys)
-    assert code == 0 and out.startswith("snapshot 3 taken 2026-11-14 08:30 UTC")
+    assert code == 0 and out.startswith("Snapshot 3, 2026-11-14 08:30 UTC")
     assert "a.dev" in out
     code, out, err = run_cli(monkeypatch, capsys, "ui")
     assert code == 2 and "needs a terminal" in err
@@ -851,12 +871,11 @@ async def test_the_childs_last_line_is_cleaned_and_cut_to_the_width(db, procs):
     async with app.run_test(**kw) as pilot:
         await press(pilot, "r")
         procs[0].lines.put("\x1b]0;PWNED\x07\x1b[31mred\x1b[0m\r" + "z" * 4000 + "\n")
-        await settle(pilot, lambda: "zzzz" in shown(app, "#head"))
+        await settle(pilot, lambda: "..." in shown(app, "#logo"))
 
-        head = shown(app, "#head").splitlines()
-        assert len(head) == 2 and len(head[0]) <= 100
-        assert "\x1b" not in head[0] and "\x07" not in head[0] and "\r" not in head[0]
-        assert head[0].endswith("...")
+        status = shown(app, "#logo").splitlines()[4]
+        assert cell_len(status) <= tui.LOGO_WIDTH and status.endswith("...")
+        assert "\x1b" not in status and "\x07" not in status and "\r" not in status
         assert not any("\x1b" in line for line in screen_lines(app))
 
 
@@ -1138,10 +1157,10 @@ async def test_stored_text_with_control_characters_is_clean_on_screen(cfg, tmp_p
     async with app.run_test(**kw) as pilot:
         await press(pilot, "enter")
         assert all("\x1b" not in c and "\x07" not in c for r in rows(app) for c in r)
-        assert "\x1b" not in shown(app, "#note")
+        assert "\x1b" not in note(app)
 
         await press(pilot, "enter")
-        assert "\x1b" not in shown(app, "#body") + shown(app, "#head")
+        assert "\x1b" not in shown(app, "#body") + shown(app, "#crumbs")
         assert not any("\x1b" in line for line in screen_lines(app))
 
 
@@ -1163,18 +1182,15 @@ async def test_the_layout_follows_the_new_size_at_once(db):
     async with app.run_test(**kw) as pilot:
         await press(pilot, "enter")
 
-        def titles():
-            return [c.label.plain for c in app.query_one("#table").columns.values()]
-
-        assert "Google crawl" in titles()
+        assert "GOOGLE CRAWL" in titles(app)
 
         await pilot.resize_terminal(80, 40)
         await pilot.pause()
-        assert "Google crawl" not in titles() and "G impr" in titles()
+        assert "GOOGLE CRAWL" not in titles(app) and "G IMPR" in titles(app)
 
         await pilot.resize_terminal(140, 40)
         await pilot.pause()
-        assert "Google crawl" in titles() and "Google impr" in titles()
+        assert "GOOGLE CRAWL" in titles(app) and "G IMPR" in titles(app)
 
 
 @pytest.mark.asyncio
@@ -1183,23 +1199,25 @@ async def test_the_error_and_warning_counts_fit_on_the_sites_view(db, size):
     app, kw = app_of(size)
     async with app.run_test(**kw) as pilot:
         await pilot.pause()
-        head = next(x for x in screen_lines(app) if "pages" in x)
-        assert "err/warn" in head
-        titles = [c.label.plain for c in app.query_one("#table").columns.values()]
-        assert titles.index("err/warn") < titles.index("changes since previous")
-        assert titles.index("err/warn") == 4  # before the columns that data can widen
+        head = next(x for x in screen_lines(app) if "PAGES" in x)
+        assert "ERR/WARN" in head
+        names = titles(app)
+        assert names.index("ERR/WARN") < names.index(
+            next(n for n in names if n.startswith("CHANGES"))
+        )
+        assert names.index("ERR/WARN") == 4  # before the columns that data can widen
 
 
 @pytest.mark.asyncio
 async def test_the_help_fits_80_columns_scrolls_and_q_closes_it(db):
-    assert max(cell_len(x) for x in tui.HELP.splitlines()) <= 76
+    assert max(cell_len(x) for x in tui.HELP.splitlines()) <= 74
 
     app, kw = app_of((80, 24))
     async with app.run_test(**kw) as pilot:
         await press(pilot, "question_mark")
         assert app.screen.query("VerticalScroll")
         screen = "\n".join(screen_lines(app))
-        for line in tui.HELP.splitlines()[:12]:
+        for line in tui.HELP.replace("[b]", "").replace("[/b]", "").splitlines()[:12]:
             assert line.strip() in screen
 
         await press(pilot, "q")
@@ -1236,7 +1254,7 @@ async def test_the_sites_total_counts_the_findings_the_issues_view_lists(cfg, tm
         await type_in(pilot, "colon", "issues")
         await press(pilot, "enter")
         listed = [r[1] for r in rows(app)]
-        assert listed.count("warning") == 1 and "info" in listed
+        assert listed.count("WARN") == 1 and "INFO" in listed
 
 
 # ---------------------------------------------------------------- grouped issues
@@ -1440,9 +1458,9 @@ async def test_report_groups_are_listed_after_the_findings_and_their_urls_are_th
 
         got = rows(app)
         assert [r[:3] for r in got] == [
-            ["+", "error", "a.dev"],  # the root cause; its two findings are inside it
-            ["+", "warning", PROP],
-            ["+", "info", PROP],  # validated: nothing to do
+            ["+", "ERR", "a.dev"],  # the root cause; its two findings are inside it
+            ["+", "WARN", PROP],
+            ["+", "INFO", PROP],  # validated: nothing to do
         ]
         assert got[1][3:] == [f"{CRAWLED} (Failed)", "12", ""]
         assert got[2][3:] == ["Soft 404 (Passed)", "3", ""]
@@ -1464,7 +1482,7 @@ async def test_report_groups_are_listed_after_the_findings_and_their_urls_are_th
         assert "not a page of the latest snapshot" in shown(app, "#msg")
 
         await press(pilot, "up", "enter")  # a page of the snapshot
-        assert shown(app, "#head").startswith("indexwatch  sites > issues > /a")
+        assert crumbs(app) == ["sites", "issues", "/a"]
         await press(pilot, "escape", "up", "enter")  # close the group
         assert [r[0] for r in rows(app)] == ["+"] * 3
 
@@ -1565,3 +1583,210 @@ async def test_the_page_view_has_the_detail_and_the_fix_of_a_finding(cfg, tmp_pa
             f"warning google-not-indexed  {CRAWLED}\n    3 pages link here\n    fix: link to it from the home page\n"
             in body
         )
+
+
+@pytest.mark.asyncio
+async def test_header_warnings_and_hints_fit_80_columns(db, tmp_path):
+    conn = store.open_db(tmp_path / "data")
+    conn.execute("INSERT INTO snapshot(started) VALUES ('2026-11-15T09:00:00Z')")
+    conn.commit()
+    conn.close()
+
+    app, kw = app_of((80, 24))
+    async with app.run_test(**kw) as pilot:
+        await pilot.pause()
+        lines = shown(app, "#info").splitlines()
+        assert len(lines) == 5 and "press r" in lines[4]
+        assert lines[2].lstrip().startswith("Traffic:")
+        assert all(cell_len(x) <= 80 for x in lines)
+
+        assert not app.query_one("#logo").display
+        header = "\n".join(screen_lines(app)[:5])
+        assert "press r" in header and "<q> quit" in header
+
+        for kind, hints in tui_data.HINTS.items():
+            text = tui_data.hint_text(kind, 80 - 4 - 46).plain
+            words = " ".join(text.split())  # the keys of a column are padded
+            assert all(f"<{k}> {label}" in words for k, label in hints), kind
+
+
+@pytest.mark.asyncio
+async def test_a_finished_sync_is_green_and_a_failed_one_red(db):
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await pilot.pause()
+        said = []
+        app.say = lambda message="", style="unsure": said.append(style)
+        app.synced(0, "{}")
+        app.synced(2, "{}")
+        assert said == ["good", "bad"]
+
+
+# ---------------------------------------------------------------- the k9s-style frame
+@pytest.mark.asyncio
+async def test_the_title_counts_the_rows_after_the_filter_and_shows_the_filter(db):
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await press(pilot, "enter")
+        assert title(app) == "Pages(a.dev)[5]"
+
+        await type_filter(pilot, "crawled")
+        assert title(app) == "Pages(a.dev)[1] </crawled>"
+
+        await press(pilot, "escape")
+        assert title(app) == "Pages(a.dev)[5]"
+
+        await press(pilot, "enter", "enter")
+        assert title(app) == "Page(/)"
+        await press(pilot, "escape", "escape")
+        assert title(app) == "Sites[3]"  # the total row is not counted
+
+        await type_in(pilot, "colon", "changes")
+        await press(pilot, "enter")
+        assert title(app) == "Changes[7]"
+        await type_in(pilot, "colon", "issues")
+        await press(pilot, "enter")
+        assert title(app) == "Issues[4 groups]"
+
+
+@pytest.mark.asyncio
+async def test_the_crumbs_are_one_chip_for_each_open_view_and_the_last_is_active(db):
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await press(pilot, "enter", "enter")
+        assert crumbs(app) == ["sites", "a.dev", "/"]
+
+        line = tui_data.crumb_text(app.stack, app.data)
+        colors = [str(x.style).rsplit(" ", 1)[-1] for x in line.spans]
+        assert colors == [tui_data.COLORS["chip"]] * 2 + [tui_data.COLORS["chip_active"]]
+        assert all(str(x.style).startswith("bold black on ") for x in line.spans)
+
+        await press(pilot, "escape")
+        assert crumbs(app) == ["sites", "a.dev"]
+
+
+@pytest.mark.asyncio
+async def test_the_sorted_column_has_an_arrow_that_follows_the_key(db):
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await press(pilot, "enter")
+        assert [t for t in titles(app) if "↑" in t or "↓" in t] == ["PATH ↑"]
+
+        await press(pilot, "U")
+        assert [t for t in titles(app) if "↑" in t or "↓" in t] == ["PATH ↓"]
+
+        await press(pilot, "G")
+        assert [t for t in titles(app) if "↑" in t or "↓" in t] == ["GOOGLE ↑"]
+
+        await press(pilot, "I")  # impressions start with the most
+        assert [t for t in titles(app) if "↑" in t or "↓" in t] == ["G IMPR ↓"]
+
+        await press(pilot, "escape")
+        assert not [t for t in titles(app) if "↑" in t or "↓" in t]
+
+
+@pytest.mark.asyncio
+async def test_the_note_is_in_the_bottom_border_of_the_frame(db):
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await press(pilot, "enter", "down")
+        assert note(app) == "https://a.dev/a"
+        assert any(
+            x.startswith("╰") and "https://a.dev/a" in x for x in screen_lines(app)
+        )
+
+
+@pytest.mark.asyncio
+async def test_below_100_columns_the_logo_is_gone_and_the_flash_line_shows_the_progress(
+    db, procs
+):
+    app, kw = app_of((99, 30))
+    async with app.run_test(**kw) as pilot:
+        assert not app.query_one("#logo").display
+
+        await press(pilot, "r")
+        procs[0].lines.put("Google: inspected 10 pages\n")
+        await settle(pilot, lambda: "Google: inspected 10 pages" in shown(app, "#msg"))
+        assert shown(app, "#msg") == "sync started  sync: Google: inspected 10 pages"
+
+        await pilot.resize_terminal(100, 30)
+        await pilot.pause()
+        assert app.query_one("#logo").display
+        assert "sync:" not in shown(app, "#msg")
+        assert "Google: inspected 10 pages"[:19] in shown(app, "#logo")
+
+
+@pytest.mark.asyncio
+async def test_the_sync_status_is_green_when_it_finished_and_red_when_it_failed(
+    db, procs
+):
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await press(pilot, "r")
+        procs[0].finish(0, {"changes": {"counts": {"total": 1}}})
+        await settle(pilot, lambda: app.proc is None)
+        await pilot.pause()
+
+        assert app.result == (
+            "sync finished",
+            f"bold white on {tui_data.COLORS['ok_bg']}",
+        )
+        assert shown(app, "#logo").splitlines()[4] == " sync finished "
+
+        await press(pilot, "r")
+        assert app.result is None  # a new sync starts from nothing
+        procs[1].finish(2, {"errors": ["boom"]})
+        await settle(pilot, lambda: app.proc is None)
+        await pilot.pause()
+
+        assert app.result == (
+            "sync failed",
+            f"bold white on {tui_data.COLORS['fail_bg']}",
+        )
+        assert shown(app, "#logo").splitlines()[4] == " sync failed "
+
+
+@pytest.mark.asyncio
+async def test_the_command_line_and_the_filter_open_a_prompt_that_closes_again(db):
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        prompt = app.query_one("#prompt")
+        assert not prompt.display
+
+        await press(pilot, "colon")
+        assert prompt.display and not prompt.has_class("filter")
+        assert shown(app, "#mark") == "> "
+
+        await press(pilot, "escape", "slash")
+        assert prompt.display and prompt.has_class("filter")
+        assert shown(app, "#mark") == "/ "
+
+        await press(pilot, "escape")
+        assert not prompt.display and not app.query_one("#line").display
+
+
+@pytest.mark.asyncio
+async def test_the_cursor_row_is_black_on_cyan_and_there_are_no_stripes(db):
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await pilot.pause()
+        table = app.query_one("#table", DataTable)
+        assert not table.zebra_stripes
+
+        cursor_style = table.get_component_rich_style("datatable--cursor")
+        assert cursor_style.bgcolor.name == "#5fd7ff"
+        assert cursor_style.color.name in ("#000000", "black") and cursor_style.bold
+
+
+@pytest.mark.asyncio
+async def test_the_help_has_a_titled_frame_and_its_keys_in_bold_blue(db):
+    app, kw = app_of((80, 24))
+    async with app.run_test(**kw) as pilot:
+        await press(pilot, "question_mark")
+        assert any(x.startswith("╭") and "Help" in x for x in screen_lines(app))
+
+        text = tui.help_text()
+        keyed = {
+            text.plain[s.start : s.end] for s in text.spans if "4aa3ff" in str(s.style)
+        }
+        assert {"<enter>", "<esc>", "</>", "<:>", "<G/B/I/U>", "<q>"} <= keyed

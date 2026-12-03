@@ -3,6 +3,7 @@
 import argparse
 import datetime
 import sqlite3
+import time
 from dataclasses import dataclass, field
 
 from indexwatch import (
@@ -216,9 +217,14 @@ def read_sitemaps(run, host, base, alternates):
 
 
 def audit_pages(run, host, read):
+    start = time.monotonic()
     for n, u in enumerate(read.urls, 1):
-        if n % BATCH == 1:
-            output.progress(f"{host}: auditing pages {n}/{len(read.urls)}")
+        # a live status line takes every page; a pipe gets one line per batch
+        if n % BATCH == 1 or output.STATUS is not None:
+            output.progress(
+                f"{host}: auditing pages {n}/{len(read.urls)}"
+                + output.pace(start, n - 1, len(read.urls))
+            )
 
         if got_page := audit.audit_page(u, read.alternates.get(u, ())):
             facts, read.page_findings[u], p = got_page
@@ -671,6 +677,7 @@ def look_up_bing(run, bing):
     ]
     rows.sort(key=lambda p: p["b_checked"] or "")
     stop, reasons = bing_api.LookupStop(), []
+    start = time.monotonic()
     for n, p in enumerate(rows, 1):
         if stop.why:  # a later run continues
             bing.now[p["host"]]["left"] += 1
@@ -678,7 +685,7 @@ def look_up_bing(run, bing):
             continue
         if n % 10 == 1:
             output.progress(
-                f"Bing: looking up pages {n}/{len(rows)} (about {(len(rows) - n) * 3 // 60 + 1} min left)"
+                f"Bing: looking up pages {n}/{len(rows)}{output.pace(start, n - 1, len(rows))}"
             )
 
         code, d = bing_api.url_info(

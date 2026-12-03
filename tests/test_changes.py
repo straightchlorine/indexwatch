@@ -420,7 +420,7 @@ def test_changes_text_is_short_and_worst_news_first(cfg, monkeypatch, capsys, tm
     lines = out.splitlines()
     assert code == 1
     assert lines[0] == (
-        "changes from 2026-11-10 08:00 to 2026-11-16 08:00 UTC (6 days apart): 4 changes on 1 site"
+        "changes from 2026-11-10 08:00 to 2026-11-16 08:00 UTC (6 days apart): 4 changes"
     )
 
     body = [x.strip() for x in lines[2:]]
@@ -428,8 +428,9 @@ def test_changes_text_is_short_and_worst_news_first(cfg, monkeypatch, capsys, tm
     kinds = [x.split("  ")[0] for x in body[1:4]]
     assert kinds == ["Google lost", "removed", "new finding"]  # bad news first
     assert body[4].startswith("Google gained")
+    assert body[-2:] == ["", "Next: indexwatch issues"]
     assert (
-        body[-1]
+        body[-3]
         == "traffic       Google impressions 10 -> 14 (+4), clicks 2 -> 3 (+1); Bing impressions 5 (same), clicks 1 (same)"
     )
     assert "b.dev" not in out  # a site without changes is left out
@@ -457,7 +458,9 @@ def test_changes_nothing_changed_is_one_line_and_exit_0(
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
     assert code == 0
     assert out.splitlines() == [
-        "changes from 2026-11-10 08:00 to 2026-11-16 08:00 UTC (6 days apart): nothing changed"
+        "changes from 2026-11-10 08:00 to 2026-11-16 08:00 UTC (6 days apart): nothing changed",
+        "",
+        "Next: indexwatch sync",
     ]
 
 
@@ -604,7 +607,9 @@ def test_changes_since_a_number_of_days_or_a_date(cfg, monkeypatch, capsys, tmp_
     assert d["from"]["id"] == 1 and "oldest" in d["note"]
 
     out = run_cli(monkeypatch, capsys, "changes", "--since", "30")[1]
-    assert out.splitlines()[0].startswith("no snapshot is as old as 30")
+    assert out.splitlines()[0] == (
+        "no snapshot is 30 days older than the latest; compared with the oldest, snapshot 1"
+    )
     code, out, err = run_cli(monkeypatch, capsys, "changes", "--since", "soon")
     assert code == 2 and "number of days or a date" in err
 
@@ -803,7 +808,9 @@ def test_the_errors_of_a_new_site_count_as_appeared_and_make_the_change_worse(
     assert d["counts"]["findings_appeared"] == 1 and d["counts"]["sites"] == 1
 
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
-    assert code == 1 and "sitemap-missing  b.dev/s.xml" in out
+    assert (
+        code == 1 and "ERR  no sitemap in robots.txt and no /sitemap.xml  /s.xml" in out
+    )
     assert "sites new in the later snapshot, not compared: b.dev" in out
 
 

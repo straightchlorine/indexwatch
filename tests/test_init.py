@@ -86,9 +86,14 @@ def test_first_run_with_both_environment_variables(monkeypatch, capsys, tmp_path
     assert (conf_dir() / ".env").read_text() == f"BING_API_KEY={KEY}\n"
     assert (conf_dir() / "credentials.json").read_bytes() == key.read_bytes()
 
-    assert "Config created" in out and "Sites added (3): a.dev, b.dev, c.dev" in out
-    assert "Bing: the key in BING_API_KEY works" in out
-    assert "Google: the key in GOOGLE_APPLICATION_CREDENTIALS works" in out
+    assert (
+        "Config   created" in out
+        and "Sites    3 added        a.dev, b.dev, c.dev" in out
+    )
+    assert "Bing     connected      the key in BING_API_KEY works" in out
+    assert (
+        "Google   connected      the key in GOOGLE_APPLICATION_CREDENTIALS works" in out
+    )
     assert out.strip().splitlines()[-1] == "Next: indexwatch sync"
 
     for text in (out, err):
@@ -113,8 +118,8 @@ def test_a_second_run_changes_nothing(monkeypatch, capsys, tmp_path):
     stamps = {n: (conf_dir() / n).stat().st_mtime_ns for n in names}
 
     code, out, _ = run_init(monkeypatch, capsys)
-    assert code == 0 and "already complete, nothing changed" in out
-    assert "Sites added" not in out and "Kept" in out
+    assert code == 0 and "Config   unchanged" in out
+    assert "added:" not in out and "is kept" in out
 
     assert {n: (conf_dir() / n).read_bytes() for n in names} == before
     assert {n: (conf_dir() / n).stat().st_mtime_ns for n in names} == stamps
@@ -158,7 +163,7 @@ def test_an_existing_config_keeps_every_line(monkeypatch, capsys, tmp_path):
     code, out, _ = run_init(
         monkeypatch, capsys, "c.dev", "--data-dir", str(tmp_path / "data")
     )
-    assert code == 0 and "Config updated" in out and "Settings added: data_dir" in out
+    assert code == 0 and "Config   updated" in out and "settings added: data_dir" in out
     assert mode(config_file()) == 0o644
 
     text = config_file().read_text()
@@ -268,7 +273,10 @@ def test_a_stored_key_that_differs_from_the_environment_is_kept(monkeypatch, cap
     code, out, err = run_init(monkeypatch, capsys)
     assert code == 0
     assert (conf_dir() / ".env").read_text() == "OTHER=1\nBING_API_KEY=stored-key\n"
-    assert "stored key is kept" in out and "indexwatch connect bing --replace" in out
+    assert (
+        "Bing     key kept       BING_API_KEY has a different key" in out
+        and "indexwatch connect bing --replace" in out
+    )
     assert KEY not in out + err and "stored-key" not in out + err
 
     code, out, _ = run_init(monkeypatch, capsys, "--json")
@@ -354,7 +362,7 @@ def test_a_config_elsewhere_points_at_the_secrets_of_the_default_folder(
     assert [p.name for p in conf_dir().iterdir()] == ["config.toml"]  # nothing is copied
     assert "default-key" not in config_file().read_text() + out + err
     assert f"the config points at the key in {default / '.env'}" in out
-    assert f"A Google login is stored in {default / 'google-token.json'}" in out
+    assert f"a Google login is stored in {default / 'google-token.json'}" in out
 
     code, out, _ = run_init(monkeypatch, capsys, "--json")
     doc = json.loads(out)
@@ -410,7 +418,7 @@ def test_data_dir_and_url_list_are_written_as_absolute_paths(
     code, out, _ = run_init(
         monkeypatch, capsys, "--data-dir", "try/data", "--url-list", "try/urls.txt"
     )
-    assert code == 0 and "Settings added: data_dir, url_list" in out
+    assert code == 0 and "settings added: data_dir, url_list" in out
 
     cf = parsed()
     assert cf["data_dir"] == str(tmp_path / "try" / "data")
@@ -448,9 +456,9 @@ def test_with_no_engine_and_no_host_it_still_writes_a_config(monkeypatch, capsys
     assert config_file().read_text().startswith("# Config written by")
     assert parsed() == {}
 
-    assert "Bing: not connected. Run: indexwatch connect bing" in out
-    assert "Google: not connected. Run: indexwatch connect google" in out
-    assert "No sites yet" in out
+    assert "Bing     not connected  run: indexwatch connect bing" in out
+    assert "Google   not connected  run: indexwatch connect google" in out
+    assert "none yet" in out
     assert out.strip().splitlines()[-1] == "Next: indexwatch doctor"
     assert not data_dir().exists()
 
@@ -458,7 +466,7 @@ def test_with_no_engine_and_no_host_it_still_writes_a_config(monkeypatch, capsys
 def test_a_host_alone_is_enough(monkeypatch, capsys):
     code, out, _ = run_init(monkeypatch, capsys, "Example.com.")
     assert code == 0 and list(parsed()["sites"]) == ["example.com"]
-    assert "Sites added (1): example.com" in out
+    assert "Sites    1 added        example.com" in out
 
 
 # ---------------------------------------------------------------- an invalid result
@@ -538,4 +546,4 @@ def test_a_failed_site_listing_is_exit_3_and_the_config_is_still_written(
 
     code, out, err = run_init(monkeypatch, capsys)
     assert code == 3 and calls and "Google sites.list" in err
-    assert set(parsed()["sites"]) == {"a.dev"} and "Config created" in out
+    assert set(parsed()["sites"]) == {"a.dev"} and "Config   created" in out

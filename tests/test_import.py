@@ -282,8 +282,9 @@ def test_importing_the_real_overview_stores_it_and_prints_the_table(
         monkeypatch, capsys, "import", str(zipped(tmp_path, OVERVIEW))
     )
     assert code == 0
+    assert f"Imported  {OVERVIEW}.zip  (report 1)" in out
     assert (
-        f"imported {OVERVIEW}.zip as report 1: overview of sc-domain:example.dev, exported 2026-11-27, data to 2026-11-23"
+        "overview of sc-domain:example.dev, exported 2026-11-27, data to 2026-11-23"
         in out
     )
     assert "Crawled - currently not indexed" in out and "1102" in out and "Failed" in out
@@ -311,7 +312,7 @@ def test_the_same_export_again_is_already_imported_whatever_its_form(
     )
     assert (
         code == 0
-        and f"{OVERVIEW}: already imported on {again['imported']} (report 1): nothing new"
+        and f"{OVERVIEW} was already imported on {again['imported']} (report 1). Nothing new."
         in out
     )
     assert db(tmp_path, "SELECT count(*) AS n FROM report") == [{"n": 1}]
@@ -343,6 +344,24 @@ def test_a_new_overview_shows_the_change_since_the_one_before(
         2,
         1,
     ]  # the newest export first
+
+
+def test_the_change_column_is_only_there_when_a_row_has_a_change(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    _, out, _ = run_cli(monkeypatch, capsys, "import", str(folder(tmp_path, OVERVIEW)))
+    assert "validation" in out and "change" not in out
+    assert "\nNext:" not in out  # an overview has no URLs to inspect
+
+    second = folder(tmp_path, "example.dev-Coverage-2026-12-04")
+    text = (second / "Critical issues.csv").read_text(encoding="utf-8")
+    (second / "Critical issues.csv").write_text(
+        text.replace(",1102", ",1000"), encoding="utf-8"
+    )
+
+    _, out, _ = run_cli(monkeypatch, capsys, "import", str(second))
+    assert "change" in out
 
 
 def test_a_reason_that_did_not_move_says_same_in_the_import_and_the_issues_tables(
@@ -907,9 +926,11 @@ def test_without_a_path_and_without_an_export_it_says_where_it_looked(
     code, d, err = do(monkeypatch, capsys)
     assert code == 2 and d["errors"]
     assert (
-        f"no Search Console export found in {tmp_path / 'dl'}, {tmp_path / 'mine'}. Download one in Search Console (Indexing > Pages > Export > Download CSV), or give its path: indexwatch import PATH"
+        f"No Search Console export found in {tmp_path / 'dl'}, {tmp_path / 'mine'}."
         in err
     )
+    assert "Indexing > Pages, then Export > Download CSV" in err
+    assert "\n       indexwatch import PATH\n" in err  # the command on its own line
     assert not (tmp_path / "data" / "history.db").exists()
 
 
@@ -1647,15 +1668,9 @@ def test_issues_text_has_the_report_section_after_the_findings(
     assert "(exported 2026-12-04, data to 2026-11-23)" in out
 
     lines = out.splitlines()
-    head = next(
-        i
-        for i, x in enumerate(lines)
-        if "validation" in x and "inspected since import" in x
-    )
+    head = next(i for i, x in enumerate(lines) if "validation" in x and "pages" in x)
     row = next(x for x in lines[head:] if CRAWLED in x)
-    assert (
-        "Google systems" in row and "Failed" in row and "1000" in row and "-102" in row
-    )
+    assert "| Google " in row and "Failed" in row and "1000" in row and "-102" in row
 
     cells = next(x for x in lines[head:] if "Blocked by robots.txt" in x).split("|")
     assert [c.strip() for c in cells[1:-1]][:6] == [
@@ -1667,8 +1682,8 @@ def test_issues_text_has_the_report_section_after_the_findings(
         "new",
     ]
 
-    assert "Not indexed: 13174 on 2026-11-23 (28 days before: 25)" in out
-    assert "Indexed: 18547 on 2026-11-23 (28 days before: 107)" in out
+    assert "13174 not indexed on 2026-11-23 (28 days before: 25)" in out
+    assert "18547 indexed on 2026-11-23 (28 days before: 107)" in out
     assert "\x1b" not in out and "‘" not in out and "–" not in out
 
 
@@ -1811,8 +1826,8 @@ def test_the_status_footer_names_the_numbers_of_the_report(
     do(monkeypatch, capsys, str(folder(tmp_path, "a.dev-Coverage-2026-11-27")))
     _, out, _ = run_cli(monkeypatch, capsys, "status")
     assert (
-        "Search Console report (exported 2026-11-27, data to 2026-11-23): "
-        "13174 not indexed, 18547 indexed: indexwatch issues"
+        "Search Console report: 13174 not indexed, 18547 indexed "
+        "(exported 2026-11-27, data to 2026-11-23)"
     ) in out
 
     _, out, _ = run_cli(monkeypatch, capsys, "status", "--json")
@@ -1830,8 +1845,14 @@ def test_the_status_footer_names_the_numbers_of_the_report(
     (other / "Chart.csv").write_text("Date,Not indexed,Indexed\r\n2026-11-01,3,4\r\n")
     do(monkeypatch, capsys, str(other))
     _, out, _ = run_cli(monkeypatch, capsys, "status")
-    assert "Search Console report of sc-domain:b.dev (exported" in out
-    assert "Search Console report of sc-domain:a.dev (exported" in out
+    assert (
+        "Search Console report of sc-domain:b.dev: 3 not indexed, 4 indexed (exported"
+        in out
+    )
+    assert (
+        "Search Console report of sc-domain:a.dev: 13174 not indexed, 18547 indexed (exported"
+        in out
+    )
 
 
 def test_the_lines_of_a_chart():
@@ -1896,3 +1917,16 @@ def test_the_reports_table_has_a_coloured_severity_column(monkeypatch):
     snapshots.show_reports({"groups": [g], "imports": [imp]})
     text = con.export_text(styles=True)
     assert "\x1b[31mERR\x1b[0m" in text and "\x1b[31mFailed\x1b[0m" in text
+
+
+def test_the_report_table_leaves_out_the_columns_that_say_nothing(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    with_snapshot(tmp_path)
+    do(monkeypatch, capsys, str(folder(tmp_path, "a.dev-Coverage-2026-11-27")))
+
+    out = run_cli(monkeypatch, capsys, "issues")[1]
+
+    assert "validation" in out
+    assert "change" not in out and "inspected since import" not in out

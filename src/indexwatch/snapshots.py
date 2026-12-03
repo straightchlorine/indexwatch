@@ -5,7 +5,16 @@ import urllib.parse
 
 from rich.markup import escape
 
-from indexwatch import config, google_api, output, report_view, store, urltools, web
+from indexwatch import (
+    config,
+    diagnosis,
+    google_api,
+    output,
+    report_view,
+    store,
+    urltools,
+    web,
+)
 
 
 def not_connected_findings(names):
@@ -322,10 +331,24 @@ def clip(text, n=40):
     return text if len(text) <= n else text[: n - 3] + "..."
 
 
-def change_text(kind, e):
-    """Return the part of a change line after the label."""
+def finding_label(severity, code):
+    """Return the markup of a finding's severity label and its readable text, as the issues view shows them."""
+    return f"[{severity}]{output.LABELS[severity]:<4}[/] {escape(output.CODES.get(code, code))}"
+
+
+def place_in(where, host):
+    """Return a place without its host, "/" for the home page of `host`; a place of another host stays whole."""
+    return "/" if host and where == host else output.short_place(where, host)
+
+
+def change_text(kind, e, host=""):
+    """Return the part of a change line after the label; a place on `host` is shown without it."""
     if kind.startswith("findings_"):
-        return f"{e['severity']} {escape(e['code'])}  {escape(e['where'])}"
+        text = f"{finding_label(e['severity'], e['code'])}  {escape(place_in(e['where'], host))}"
+        # findings of one code differ by their own text: "Page with redirect", "Excluded by 'noindex' tag"
+        if e.get("finding") and e["finding"] != output.CODES.get(e["code"]):
+            text += f"  [muted]({output.safe(diagnosis.short_state(e['finding']))})[/]"
+        return text
 
     text = output.short(e["url"])
     if kind in ("google_lost", "google_gained"):
@@ -346,10 +369,14 @@ def change_text(kind, e):
     return text
 
 
-def change_lines(kind, entries):
-    """Return the text of each change line of a kind, condensing many findings of one code into one line."""
+SEVERITY_STYLE = {"error": "bad", "warning": "unsure", "info": "muted"}
+
+
+def change_lines(kind, entries, host=""):
+    """Return (severity, text) of each change line of a kind, condensing many findings of one code into one line. The
+    severity is None for a change that is not a finding."""
     if not kind.startswith("findings_"):
-        return [change_text(kind, e) for e in entries]
+        return [(None, change_text(kind, e, host)) for e in entries]
 
     same = {}
     for e in entries:
@@ -368,10 +395,13 @@ def change_lines(kind, entries):
         for pattern, group in by.items():
             if pattern and len(group) > CONDENSE:
                 lines.append(
-                    f"{severity} {escape(code)}  {len(group)} findings like {output.safe(pattern)}"
+                    (
+                        severity,
+                        f"{finding_label(severity, code)}  {len(group)} findings like {output.safe(pattern)}",
+                    )
                 )
             else:
-                lines += [change_text(kind, e) for e in group]
+                lines += [(severity, change_text(kind, e, host)) for e in group]
 
     return lines
 
@@ -398,20 +428,59 @@ def traffic_differs(t):
     return any(v["diff"] for engine in t.values() for v in engine.values())
 
 
-def show_changes(d):
+def since_note(d, since):
+    """Return the note on a --since that no snapshot is old enough for, worded with the days asked for."""
+    if since is None or not (since.isascii() and since.isdigit()):
+        return d["note"]
+
+    return (
+        f"no snapshot is {output.plural(int(since), 'day')} older than the latest; "
+        f"compared with the oldest, snapshot {d['from']['id']}"
+    )
+
+
+def changes_next(d, after_sync=False):
+    """Return the closing line of `changes`, or "" when there is nothing to suggest. After a sync, "nothing changed"
+    suggests nothing: running sync again would not help."""
+    if d["worse"]:
+        return output.next_line(output.cmd("indexwatch issues"))
+
+    if (
+        not after_sync
+        and not d["counts"]["total"]
+        and not any(traffic_differs(s["traffic"]) for s in d["sites"])
+    ):
+        return output.next_line(output.cmd("indexwatch sync"))
+
+    return ""
+
+
+def show_changes(d, since=None, after_sync=False):
     if d["to"] is None:
         output.out.print(NO_SNAPSHOT)
         return
 
     if d["from"] is None:
-        output.out.print(
-            f"only one snapshot so far (finished {store.minute(d['to']['finished'])} UTC): "
-            "nothing to compare with yet. Run indexwatch sync again in a day or two."
-        )
+        if after_sync:
+            output.out.print(
+                "This is the first snapshot, so there is nothing to compare with yet."
+            )
+            output.out.print(
+                output.next_line(output.cmd("indexwatch status"))
+                + " [muted](and sync again in a day or two to see what changed)[/]"
+            )
+        else:
+            output.out.print(
+                f"Only one snapshot so far (finished {store.minute(d['to']['finished'])} UTC): nothing to compare with yet."
+            )
+            output.out.print(
+                output.next_line(output.cmd("indexwatch sync"))
+                + " [muted](in a day or two)[/]"
+            )
         return
 
     if d["note"]:
-        output.out.print(f"[muted]{escape(d['note'])}[/]")
+        output.out.print(f"[muted]{escape(since_note(d, since))}[/]")
 
     when = [store.minute(x["finished"]) for x in (d["from"], d["to"])]
     c = d["counts"]
@@ -433,8 +502,8 @@ def show_changes(d):
         )
     else:
         output.out.print(
-            f"{head}: {output.plural(c['total'], 'change')} "
-            f"on {output.plural(c['sites'], 'site')}"
+            f"{head}: {output.plural(c['total'], 'change')}"
+            + (f" on {c['sites']} sites" if c["sites"] > 1 else "")
         )
 
     for s in d["sites"]:
@@ -442,10 +511,16 @@ def show_changes(d):
         if not s["count"] and not moved_traffic:
             continue
 
-        output.out.print(f"\n[strong]{escape(s['host'] or '(not tied to a site)')}[/]")
+        output.out.print(f"\n[strong]{escape(s['host'] or '(no site)')}[/]")
         for kind, label, color in KINDS:
-            for text in change_lines(kind, s[kind]):
-                output.out.print(f"  [{color}]{label:<13}[/] {text}")
+            for severity, text in change_lines(kind, s[kind], s["host"]):
+                # a new finding is as loud as its severity: a new note is no alarm
+                style = (
+                    SEVERITY_STYLE[severity]
+                    if kind == "findings_appeared" and severity
+                    else color
+                )
+                output.out.print(f"  [{style}]{label:<13}[/] {text}")
 
         if moved_traffic:
             output.out.print(
@@ -460,6 +535,9 @@ def show_changes(d):
             output.out.print(
                 f"[muted]{what}, not compared: {escape(', '.join(hosts))}[/]"
             )
+
+    if closing := changes_next(d, after_sync):
+        output.out.print(closing)
 
 
 def since_cutoff(text, newest):
@@ -503,7 +581,9 @@ def cmd_changes(a):
     finally:
         conn.close()
 
-    return output.finish(a, d, show_changes, 1 if d["worse"] else 0)
+    return output.finish(
+        a, d, lambda d: show_changes(d, a.since), 1 if d["worse"] else 0
+    )
 
 
 def latest_snapshot(conn):
@@ -514,11 +594,16 @@ def latest_snapshot(conn):
     return done, newer and newer["id"]
 
 
-def ago(stamp):
-    secs = (
+def seconds_since(stamp):
+    """Return how many seconds ago a store stamp was."""
+    return (
         datetime.datetime.now(datetime.UTC)
         - datetime.datetime.strptime(stamp, store.STAMP).replace(tzinfo=datetime.UTC)
     ).total_seconds()
+
+
+def ago(stamp):
+    secs = seconds_since(stamp)
     for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
         if secs >= size:
             n = int(secs // size)
@@ -621,6 +706,23 @@ def show_status(d):
     output.out.print(status_table(d))
     show_status_footer(d)
 
+    if closing := status_next(d):
+        output.out.print(closing)
+
+
+STALE_DAYS = 2  # a snapshot older than this many days is better refreshed than read
+
+
+def status_next(d):
+    """Return the closing line of `status`: sync when the snapshot is stale, else issues when there are findings."""
+    if seconds_since(d["snapshot"]["finished"]) > STALE_DAYS * 86400:
+        return output.next_line(output.cmd("indexwatch sync"))
+
+    if d["general_findings"] or any(d["total"]["findings"].values()):
+        return output.next_line(output.cmd("indexwatch issues"))
+
+    return ""
+
 
 def show_status_header(d):
     """Print the unfinished-snapshot notice, the line about the shown snapshot, and the engines not connected."""
@@ -634,11 +736,13 @@ def show_status_header(d):
 
     s, t = d["snapshot"], d["through"]
     output.out.print(
-        f"snapshot {s['id']} taken {store.minute(s['finished'])} UTC ({ago(s['finished'])}); "
-        f"Google traffic to {t['google'] or '-'}, Bing traffic to {t['bing'] or '-'}"
+        f"[strong]Snapshot {s['id']}[/], {store.minute(s['finished'])} UTC ({ago(s['finished'])})"
         + "".join(
             f"; [bad]{n.capitalize()} not connected[/]" for n in d["not_connected"]
         )
+    )
+    output.out.print(
+        f"[muted]traffic data: Google to {t['google'] or '-'}, Bing to {t['bing'] or '-'}[/]"
     )
 
     for n in d["not_connected"]:
@@ -648,71 +752,99 @@ def show_status_header(d):
 def coverage(r, e):
     """Return the markup of how many pages engine `e` answered about, such as "3/4+1? (2 not in Bing)"."""
     asked, absent = r[f"{e}_looked_up"], r[f"{e}_not_in"]
-    name = e.capitalize()
+    # the column names the engine: a site it does not have is "no property" (Search Console) or "no site" (Bing)
+    missing = "no property" if e == "google" else "no site"
     if not asked:
-        return f"[muted]not in {name}[/]" if absent else ""
+        return f"[unsure]{missing}[/]" if absent else ""
 
     n = r[f"{e}_{'indexed' if e == 'google' else 'known'}"]
     return output.frac(n, asked, r["pages"] - asked - absent) + (
-        f" [muted]({absent} not in {name})[/]" if absent else ""
+        f" [muted](+{absent} {missing})[/]" if absent else ""
     )
+
+
+STATUS_COLUMNS = (  # the header of each column after the site, and whether the column is right-aligned
+    ("pages", True),
+    (output.tag("google", "indexed"), False),
+    (output.tag("bing", "known"), False),
+    (output.tag("google", "impr"), True),
+    (output.tag("google", "clicks"), True),
+    (output.tag("bing", "impr"), True),
+    (output.tag("bing", "clicks"), True),
+    ("err", True),
+    ("warn", True),
+    ("info", True),
+)
 
 
 def status_table(d):
     """Return the status table with one row per site and a total."""
     tb = output.table(
         "site",
-        "pages",
-        "Google indexed",
-        "Bing known",
-        "Google impr",
-        "Google clicks",
-        "Bing impr",
-        "Bing clicks",
-        "err",
-        "warn",
-        "info",
-        right=(
-            "pages",
-            "Google impr",
-            "Google clicks",
-            "Bing impr",
-            "Bing clicks",
-            "err",
-            "warn",
-            "info",
-        ),
+        *(c for c, _ in STATUS_COLUMNS),
+        right=tuple(c for c, right in STATUS_COLUMNS if right),
     )
 
     for r in [*d["sites"], d["total"]]:
         f = r["findings"]
-        num = {
-            k: "-" if r[k] is None else str(r[k])
+        traffic = [
+            "-" if r[k] is None else output.num(r[k])
             for k in (f"{e}_{m}" for e, m, _ in TRAFFIC)
-        }
+        ]
 
         tb.add_row(
             escape(r["host"]) if r is not d["total"] else "[strong]total[/]",
-            str(r["pages"]),
+            output.num(r["pages"]),
             coverage(r, "google") or "-",
             coverage(r, "bing") or "-",
-            num["google_impressions"],
-            num["google_clicks"],
-            num["bing_impressions"],
-            num["bing_clicks"],
-            f"[error]{f['error']}[/]" if f["error"] else "0",
-            f"[warning]{f['warning']}[/]" if f["warning"] else "0",
-            str(f["info"]),
+            *traffic,
+            output.num(f["error"], "error"),
+            output.num(f["warning"], "warning"),
+            output.num(f["info"]),
         )
 
     return tb
 
 
+MISSING_ROWS = (
+    15  # rows of the missing-pages table; the rest are counted, and ui lists every page
+)
+
+
+def missing_table(d):
+    """One row per page that Google does not index or Bing does not know, with why in the engine's column; None when
+    there is no such page."""
+    google = {r["url"]: r["state"] for r in d["google_not_indexed"]}
+    bing = {r["url"] for r in d["bing_unknown"]}
+    urls = sorted(google.keys() | bing, key=lambda u: (urltools.host(u), u))
+    if not urls:
+        return None
+
+    t = output.table(
+        "page",
+        output.tag("google", "not indexed"),
+        output.tag("bing"),
+    )
+    for u in urls[:MISSING_ROWS]:
+        t.add_row(
+            output.short(u),
+            # plain: the title already says these pages are missing, a colour per cell adds nothing
+            escape(diagnosis.short_state(google[u])) if u in google else "",
+            "unknown" if u in bing else "",
+        )
+
+    return t, len(urls)
+
+
 def show_status_footer(d):
     """Print the count of findings with no site, the Search Console reports, and pages Google or Bing lack."""
+    if d["general_findings"] or d["search_console"]:
+        output.out.print()
+
     if d["general_findings"]:
+        n = d["general_findings"]
         output.out.print(
-            f"[muted]{d['general_findings']} more findings belong to no site: indexwatch issues[/]"
+            f"[muted]{output.plural(n, 'finding')} {'belongs' if n == 1 else 'belong'} to no site[/]"
         )
 
     for r in d["search_console"]:
@@ -729,26 +861,22 @@ def show_status_footer(d):
                 if len(d["search_console"]) > 1
                 else ""
             )
+            + (f": {', '.join(numbers)}" if numbers else "")
             + f" (exported {output.safe(r['exported'])}"
             + (f", data to {output.safe(r['through'])}" if r["through"] else "")
-            + ")"
-            + (f": {', '.join(numbers)}" if numbers else "")
-            + ": indexwatch issues[/]"
+            + ")[/]"
         )
 
-    for title, rows, key in (
-        ("not indexed in Google", d["google_not_indexed"], "state"),
-        ("unknown to Bing", d["bing_unknown"], None),
-    ):
-        if rows:
-            output.out.print(f"\n{title} ({len(rows)}):")
-            for r in rows[:9] if len(rows) > 10 else rows:
-                output.out.print(
-                    f"  {output.short(r['url'])}"
-                    + (f"  [muted]{escape(reason(r[key]))}[/]" if key else "")
-                )
-            if len(rows) > 10:
-                output.out.print(f"  and {len(rows) - 9} more")
+    if got := missing_table(d):
+        t, n = got
+        more = n - MISSING_ROWS
+        # a heading of its own: a table title wraps when the table is narrower than it
+        output.out.print(f"\n[strong]Pages missing from Google or Bing ({n})[/]")
+        output.out.print(t)
+        if more > 0:
+            output.out.print(
+                f"[muted]and {more} more; {escape('indexwatch ui')} lists every page[/]"
+            )
 
 
 def cmd_status(a):
@@ -870,12 +998,26 @@ def show_issues(d, full=False):
         output.out.print(NO_SNAPSHOT)
         return
 
+    steady = (
+        f", nothing changed since snapshot {d['compared_with']}"
+        if d["compared_with"] and unchanged(d["groups"])
+        else ""
+    )
     output.out.print(
-        f"[muted]findings of snapshot {d['snapshot']['id']}, finished {store.minute(d['snapshot']['finished'])} UTC[/]"
+        f"[muted]findings of snapshot {d['snapshot']['id']}, finished {store.minute(d['snapshot']['finished'])} UTC{steady}[/]"
     )
 
-    output.show_findings(d, full)
+    output.show_findings(d, full, closing=False)
     show_reports(d, full)
+
+    if d["findings"] and output.some_hidden(d, full):
+        output.out.print(output.next_line(output.cmd("indexwatch issues --all")))
+
+
+def unchanged(groups):
+    """Return True when every finding group has the same count as in the earlier snapshot, and there is one."""
+    found = [g for g in groups if g["kind"] != "report"]
+    return bool(found) and all(g["change"] == 0 for g in found)
 
 
 VALIDATION_STYLES = {
@@ -895,30 +1037,39 @@ def validation_cell(validation):
 
 def report_table(groups):
     """Return the Rich table of a property's report groups, one row per reason."""
+    changes = [output.trend(g["previous"], g["change"]) or "-" for g in groups]
+    refreshes = [
+        "-"
+        if (r := g["refresh"]) is None
+        else f"{r['inspected']} of {r['urls']}: [good]{r['fixed']} fixed[/], "
+        f"{r['changed']} changed, [bad]{r['still']} still[/]"
+        for g in groups
+    ]
+
+    # A column that says "-" on every row has nothing to show.
+    extra = [
+        (name, cells)
+        for name, cells in (("change", changes), ("inspected since import", refreshes))
+        if set(cells) != {"-"}
+    ]
     t = output.table(
         "reason",
         "severity",
         "source",
         "validation",
         "pages",
-        "change",
-        "inspected since import",
+        *(name for name, _ in extra),
         right=("pages", "change"),
     )
 
-    for g in groups:
-        r, c = g["refresh"], g["change"]
+    for n, g in enumerate(groups):
         t.add_row(
             output.safe(g["reason"]),
             f"[{g['severity']}]{output.LABELS[g['severity']]}[/]",
-            output.safe(g["source"]),
+            output.safe(output.source_name(g["source"])),
             validation_cell(g["validation"]),
             str(g["count"]),
-            output.trend(g["previous"], c) or "-",
-            "-"
-            if r is None
-            else f"{r['inspected']} of {r['urls']}: [good]{r['fixed']} fixed[/], "
-            f"{r['changed']} changed, [bad]{r['still']} still[/]",
+            *(cells[n] for _, cells in extra),
         )
 
     return t
@@ -950,7 +1101,7 @@ def show_report(prop, groups, imports, full):
 
     for c in top["chart"]:
         output.out.print(
-            f"[muted]{output.safe(c['name'])}: {c['value']} on {output.safe(c['day'])}"
+            f"[muted]{c['value']} {output.safe(c['name'].lower())} on {output.safe(c['day'])}"
             + ("" if c["earlier"] is None else f" (28 days before: {c['earlier']})")
             + "[/]"
         )

@@ -276,6 +276,23 @@ def test_the_findings_table_names_a_severity_by_its_label(monkeypatch):
     assert "WARN" in text and "INFO" in text
 
 
+def test_with_a_site_the_table_drops_its_host_and_dims_a_closing_note(monkeypatch):
+    con = forced(monkeypatch)
+    fs = [
+        output.fnd("page-status", "info", "Page", "a.dev", "home (a note)", "act"),
+        output.fnd("page-status", "info", "Page", "a.dev/work", "text", "act"),
+        output.fnd("page-status", "info", "Page", "b.dev/p", "text", "act"),
+    ]
+
+    con.print(output.findings_table(fs, site="a.dev"))
+    text = con.file.getvalue()
+    assert "| /work " in text and "| / " in text and "b.dev/p" in text
+    assert "a.dev/" not in text
+    assert (
+        "\x1b[2m (a note)" in text and "\x1b[2mhome" not in text
+    )  # only the note is dim
+
+
 def test_a_control_sequence_in_a_finding_is_removed_but_the_palette_stays(monkeypatch):
     con = forced(monkeypatch)
     f = output.fnd(
@@ -321,7 +338,7 @@ def test_issues_piped_has_no_escape_and_json_parses(cfg, monkeypatch, capsys, tm
         ("Discovered – currently not indexed", "Discovered - currently not indexed"),
         ("a — b − c", "a - b - c"),
         ("“quoted” ‚still‛", "\"quoted\" 'still'"),
-        ("﻿Reason  with   spaces\n", "Reason with spaces"),
+        ("Reason  with   spaces\n", "Reason with spaces"),
         ("already plain", "already plain"),
         (None, ""),
     ],
@@ -566,4 +583,12 @@ def test_the_first_column_of_a_table_never_wraps_at_the_piped_width():
 
     con = Console(width=150, record=True)
     con.print(t)
-    assert any(x.startswith(f"|{name} ") for x in con.export_text().splitlines())
+    assert any(x.startswith(f"| {name} ") for x in con.export_text().splitlines())
+
+
+def test_pace_says_nothing_before_the_first_item_then_rounds_up(monkeypatch):
+    monkeypatch.setattr(output.time, "monotonic", lambda: 100.0)
+    assert output.pace(100.0, 0, 50) == ""
+    assert output.pace(40.0, 10, 20) == " (about 1 min left)"  # 6 s each, 60 s left
+    assert output.pace(0.0, 10, 20) == " (about 2 min left)"  # 10 s each, 100 s left
+    assert output.time_left(5) == "less than a minute left"

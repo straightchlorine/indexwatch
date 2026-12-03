@@ -141,3 +141,39 @@ def test_submit_exit_2_when_the_asked_for_or_every_engine_is_missing(
     with pytest.raises(SystemExit) as e:
         submit.cmd_submit(sub_args())  # Bing only, and Bing is not connected
     assert e.value.code == 2
+
+
+def test_submit_text_has_one_banner_one_closing_line_and_no_result_in_a_dry_run(
+    cfg, monkeypatch, capsys
+):
+    cfg("")
+    submit_setup(monkeypatch, FakeBing())
+
+    assert submit.cmd_submit(sub_args(json=False)) == 0
+    out = capsys.readouterr().out
+    assert out.count("DRY RUN") == 1 and "nothing is submitted." in out
+    assert out.startswith(
+        "DRY RUN: nothing is submitted. Sitemaps count as stale after 30 days.\n\nBING\n"
+    )
+    assert out.endswith("\nNext: indexwatch submit --apply\n")
+    assert "(writing needs Full permission" not in out
+
+
+def test_bing_submit_text_with_nothing_stale_prints_one_fresh_line_and_no_next(
+    cfg, monkeypatch, capsys
+):
+    cfg("")
+    submit_setup(monkeypatch, FakeBing())
+    monkeypatch.setattr(submit, "sitemap_reason", lambda a, feed: None)
+
+    assert submit.cmd_bing_submit(sub_args(json=False, urls=False, reserve=5)) == 0
+    out = capsys.readouterr().out
+    assert "Every sitemap is fresh. Nothing to submit." in out and "Next:" not in out
+
+
+def test_bing_submit_text_ends_with_the_bing_apply_command(cfg, monkeypatch, capsys):
+    cfg("")
+    submit_setup(monkeypatch, FakeBing())
+
+    assert submit.cmd_bing_submit(sub_args(json=False, urls=False, reserve=5)) == 0
+    assert capsys.readouterr().out.endswith("\nNext: indexwatch bing submit --apply\n")

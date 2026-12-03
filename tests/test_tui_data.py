@@ -64,12 +64,12 @@ def test_the_sites_view_cells_carry_the_palette_values_not_its_names():
     assert not styles & set(output.STYLE) - set(output.STYLE.values())
 
 
-def test_the_sites_view_says_not_in_bing_for_a_host_bing_does_not_know():
+def test_the_sites_view_says_no_site_for_a_host_bing_does_not_know():
     row = {"pages": 5, "bing_known": 0, "bing_looked_up": 0, "bing_not_in": 5}
-    assert tui_data.engine_cell(row, "bing", ["bing"]).plain == "not in Bing"
+    assert tui_data.engine_cell(row, "bing", ["bing"]).plain == "no site"
 
     total = {"pages": 9, "bing_known": 3, "bing_looked_up": 4, "bing_not_in": 5}
-    assert tui_data.engine_cell(total, "bing", []).plain == "3/4 (5 not in Bing)"
+    assert tui_data.engine_cell(total, "bing", []).plain == "3/4 (+5 no site)"
 
     nothing = {"pages": 5, "bing_known": 0, "bing_looked_up": 0, "bing_not_in": 0}
     assert tui_data.engine_cell(nothing, "bing", ["bing"]).plain == "not connected"
@@ -140,3 +140,115 @@ def test_the_site_column_takes_the_width_of_the_longest_host_when_there_is_room(
     assert sites_view(hosts, 150)[:2] == hosts
     assert sites_view(hosts, 80)[0] != hosts[0]  # on a narrow terminal it is cut
     assert all(cell_len(x) <= 80 for x in sites_view(hosts, 80))
+
+
+def frame(kind, arg=None, text=""):
+    return {"kind": kind, "arg": arg, "filter": text}
+
+
+def test_the_hints_fill_a_column_of_five_then_start_the_next_and_pad_the_keys():
+    lines = tui_data.hint_text("sites", 80).plain.splitlines()
+    assert len(lines) == 5
+    assert lines[0].startswith("<enter> open") and lines[1].startswith("</>     filter")
+    assert (
+        lines[0].rstrip().endswith("<q> quit") and lines[1].rstrip() == lines[1].rstrip()
+    )
+    assert all("<q>" not in x for x in lines[1:])
+
+    pages = tui_data.hint_text("pages", 80).plain.splitlines()
+    assert len(pages) == 5 and pages[3].startswith("<G/B/I/U> sort")
+
+    assert all(
+        cell_len(x) <= 12 for x in tui_data.hint_text("sites", 12).plain.splitlines()
+    )
+
+
+def test_the_hint_keys_are_bold_blue_and_the_labels_dim():
+    text = tui_data.hint_text("page", 80)
+    styles = {text.plain[s.start : s.end].strip(): str(s.style) for s in text.spans}
+    assert (
+        styles["<esc>"] == f"bold {tui_data.COLORS['key']}" and styles["back"] == "dim"
+    )
+
+
+def test_the_frame_title_counts_the_rows_shown_not_the_total_row():
+    sites = [
+        row("a.example.dev", "x"),
+        row("b.example.dev", "y"),
+        row("total", "t", True),
+    ]
+    title = tui_data.frame_title(None, frame("sites"), sites)
+    assert title.plain == "Sites[2]"
+
+    count = next(s for s in title.spans if title.plain[s.start : s.end] == "2")
+    assert str(count.style) == f"bold {tui_data.COLORS['count']}"
+    assert tui_data.frame_title(None, frame("changes"), sites[:1]).plain == "Changes[1]"
+
+
+def test_the_pages_title_names_the_site_and_the_filter_is_in_reverse():
+    rows = [row("1", "a"), row("2", "b")]
+    title = tui_data.frame_title(None, frame("pages", "docs.example.dev", "ab"), rows)
+    assert title.plain == "Pages(docs.example.dev)[2] </ab>"
+
+    styles = {title.plain[s.start : s.end]: str(s.style) for s in title.spans}
+    assert styles["docs.example.dev"] == f"bold {tui_data.COLORS['subject']}"
+    assert styles["ab"] == "reverse"
+
+
+def test_the_issues_title_counts_groups_and_not_their_member_rows():
+    group = tui_data.Row("g1", [Text("g")], group="g1", head=True)
+    member = tui_data.Row("g1:0", [Text("m")], group="g1")
+    title = tui_data.frame_title(None, frame("issues"), [group, member, member])
+    assert title.plain == "Issues[1 groups]"
+
+
+def test_the_page_title_has_its_path():
+    title = tui_data.frame_title(None, frame("page", "https://example.dev/docs/a"), [])
+    assert title.plain == "Page(/docs/a)"
+
+
+def sized(cols, texts, width):
+    rows = [tui_data.Row(str(i), [Text(t) for t in r]) for i, r in enumerate(texts)]
+    return [[c.plain for c in r] for r in tui_data.fit_cells(cols, rows, width)]
+
+
+def test_an_earlier_flexible_column_keeps_its_text_and_the_last_one_gets_the_rest():
+    cols = [("site", False, None), ("pages", True, 8), ("changes", False, None)]
+    host = "docs.honeywatch.example.dev"
+    got = sized(cols, [(host, "12", "2 lost, 1 new, 2 other")], 70)
+    assert got == [[host, "12", "2 lost, 1 new, 2 other"]]
+
+    got = sized(
+        cols, [(host, "12", "2 lost, 1 new, 2 other")], 50
+    )  # the changes give way first
+    assert (
+        got[0][0] == host
+        and cell_len(got[0][2]) <= 10
+        and got[0][2] != "2 lost, 1 new, 2 other"
+    )
+
+
+def test_a_host_that_must_be_cut_loses_its_end_with_an_ellipsis():
+    cols = [("site", False, None), ("pages", True, 8), ("changes", False, None)]
+    got = sized(cols, [("docs.honeywatch.example.dev", "12", "-")], 30)
+    assert (
+        got[0][0].endswith("…")
+        and got[0][0].startswith("docs.hon")
+        and "..." not in got[0][0]
+    )
+    assert cell_len(got[0][0]) <= 19
+
+
+def test_the_path_column_of_pages_is_cut_in_the_middle():
+    cols = [("path", False, None), ("changed", False, 7)]
+    path = "/docs/" + "x" * 60 + "/index.html"
+    got = sized(cols, [(path, "yes")], 40)
+    assert (
+        got[0][0].startswith("/docs/")
+        and got[0][0].endswith("index.html")
+        and "..." in got[0][0]
+    )
+
+
+def test_the_issues_severity_uses_the_labels_of_the_cli():
+    assert output.LABELS == {"error": "ERR", "warning": "WARN", "info": "INFO"}

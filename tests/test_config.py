@@ -133,7 +133,7 @@ def test_submit_bing_only_does_not_report_google_missing(
 
 @pytest.mark.parametrize(
     ("command", "owner", "hint"),
-    [("status", snapshots, ""), ("sync", sync, "run it again to continue")],
+    [("status", snapshots, ""), ("sync", sync, "run indexwatch sync again to continue")],
 )
 def test_interrupt_says_so_on_stderr(cfg, monkeypatch, capsys, command, owner, hint):
     cfg()
@@ -143,7 +143,7 @@ def test_interrupt_says_so_on_stderr(cfg, monkeypatch, capsys, command, owner, h
 
     monkeypatch.setattr(owner, f"cmd_{command}", stop)
     code, out, err = run_cli(monkeypatch, capsys, command)
-    assert code == 130 and out == "" and err.startswith("interrupted") and hint in err
+    assert code == 130 and out == "" and err.startswith("Interrupted.") and hint in err
 
     code, out, err = run_cli(monkeypatch, capsys, command, "--json")
     assert code == 130 and err == "" and json.loads(out)["errors"] == ["interrupted"]

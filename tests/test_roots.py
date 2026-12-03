@@ -339,7 +339,7 @@ def test_sync_makes_the_unsubmitted_sitemap_the_cause_of_its_pages(
     got = stored(tmp_path, 2)
     assert ("google-sitemap-unsubmitted", "a.dev/s.xml") not in got
     assert got[("google-not-indexed", "a.dev/a")]["detail"].startswith(
-        "listed in a.dev/s.xml, which Google read on 2026-11-17"
+        "in /s.xml, read 2026-11-17"
     )
     assert "under" not in got[("google-not-indexed", "a.dev/a")]
 
@@ -416,7 +416,7 @@ def test_two_failed_sitemap_lists_in_a_row_do_not_make_a_sitemap_unsubmitted(
         got = stored(tmp_path, snap)
         assert ("google-sitemap-unsubmitted", "a.dev/s.xml") not in got
         assert got[("google-not-indexed", "a.dev/a")]["detail"].startswith(
-            "listed in a.dev/s.xml, which Google read on 2026-11-10"
+            "in /s.xml, read 2026-11-10"
         )
         assert "under" not in got[("google-not-indexed", "a.dev/a")]
 
@@ -570,9 +570,9 @@ def test_a_pair_the_sitemap_declares_is_a_link_between_the_versions(
 
     got = stored(tmp_path)
     assert got[("google-not-indexed", "a.dev/en/p")]["detail"].startswith(
-        "the EN version /p is indexed; the pair is declared in the sitemap"
+        "EN version /p is indexed; pair declared in the sitemap"
     )
-    assert "no hreflang link" not in json.dumps(list(got.values()))
+    assert "no hreflang between" not in json.dumps(list(got.values()))
 
     en = db(tmp_path, "SELECT hreflang FROM page WHERE url='https://a.dev/en/p'")[0]
     assert json.loads(en["hreflang"])["sitemap"] == [
@@ -590,7 +590,7 @@ def test_a_sitemap_without_pairs_still_gets_the_hreflang_finding_with_both_ways_
     sync_json(monkeypatch, capsys)
 
     f = stored(tmp_path)[("google-not-indexed", "a.dev/en/p")]
-    assert "no hreflang link between the two" in f["detail"]
+    assert "no hreflang between them" in f["detail"]
     assert (
         "page head"
         in db(tmp_path, "SELECT action FROM finding WHERE place='a.dev/en/p'")[0][

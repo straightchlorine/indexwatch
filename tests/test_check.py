@@ -56,7 +56,7 @@ def test_check_json_shape_and_one_finding_per_sitemap_problem(
     assert site["sitemaps"] == [{"sitemap": "https://a.dev/s.xml", "urls": 4}]
 
     by = {x["code"]: x for x in site["findings"]}
-    assert by["lastmod-missing"]["finding"] == "1 of 4 URLs have no lastmod"
+    assert by["lastmod-missing"]["finding"] == "1 of 4 URLs has no lastmod"
     assert by["lastmod-bad"]["finding"].startswith("1 of 4 URLs")
     assert by["lastmod-future"]["finding"].startswith("1 of 4 URLs")
     assert [x["code"] for x in site["findings"]].count("lastmod-missing") == 1

@@ -79,7 +79,7 @@ def test_main_bad_config_json(monkeypatch, capsys, tmp_path):
 
 # ---------------------------------------------------------------- I, N
 def test_help_says_3_beats_1():
-    assert "3 takes precedence over 1" in cli.EPILOG
+    assert "3 wins over 1" in cli.EPILOG
 
 
 def test_main_survives_a_console_that_cannot_encode(cfg, monkeypatch):
@@ -273,6 +273,7 @@ def command_problems(text, top):
     """What is wrong with the commands and flags `text` names after "indexwatch": a command the parser does not
     have, or a flag the command does not take. The command ends at the first word that is none of those."""
     problems = []
+    text = re.sub(r"\[/?[a-z]*\]", "", text)  # rich style tags: [strong], [/]
     for found in COMMAND.finditer(text):
         node = top
         for word in found.group(1).split():
@@ -308,6 +309,7 @@ def test_the_checker_finds_commands_and_flags_that_do_not_exist():
     assert command_problems("run indexwatch bing submit --apply --force", top) == []
     assert command_problems("indexwatch connect bing|google", top) == []
     assert command_problems("indexwatch is writing the history", top) == []
+    assert command_problems("[strong]indexwatch connect bing --replace[/]", top) == []
     assert (
         command_problems("indexwatch connect bing, or indexwatch sync --fresh", top)
         == []
@@ -456,9 +458,7 @@ def test_the_epilog_has_import_import_refresh_and_issues_all():
     assert "Indexing > Pages" in lines["indexwatch import"]
     assert "fixed" in lines["indexwatch import --refresh"]
     assert "every finding" in lines["indexwatch issues --all"]
-    assert (
-        "import --refresh with URLs that still have the reported problem" in cli.EPILOG
-    )
+    assert "import --refresh with URLs still bad" in cli.EPILOG
     assert "NO_COLOR=1" in cli.EPILOG
 
 

@@ -181,7 +181,8 @@ def inspect_urls(urls, site, on_row=None):
     on_row(row) is called as each row is made. An answered row also has "answer", the ANSWER_KEYS parts of what Google gave."""
     svc, rows = gsc(), []
     spent = False
-    with output.err.status("inspecting URLs in Google") as st:
+    start = time.monotonic()
+    with output.status("Google: inspecting URLs") as st:
         for n, url in enumerate(urls, 1):
             if spent:
                 rows.append(
@@ -191,7 +192,10 @@ def inspect_urls(urls, site, on_row=None):
                     on_row(rows[-1])
                 continue
 
-            st.update(f"inspecting URLs in Google {n}/{len(urls)}")
+            st.update(
+                f"Google: inspecting URLs {n}/{len(urls)}"
+                + output.pace(start, n - 1, len(urls))
+            )
 
             try:
                 res = web.retry(

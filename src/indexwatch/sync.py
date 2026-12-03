@@ -54,21 +54,35 @@ def show_sites(d):
         )
         return
 
-    t = output.table("host", "tracked", "known to", "pages", right=("pages",))
+    show_tracked = any(not s["tracked"] for s in d["sites"])
+    cols = (
+        ("host", "tracked", "known to", "pages")
+        if show_tracked
+        else ("host", "known to", "pages")
+    )
+    t = output.table(*cols, right=("pages",))
     for s in d["sites"]:
-        t.add_row(
-            escape(s["host"]),
-            "yes" if s["tracked"] else "no",
-            ", ".join(s["engines"]) or "-",
-            "-" if s["pages"] is None else str(s["pages"]),
-        )
+        cells = [escape(s["host"])]
+        if show_tracked:
+            cells.append("[good]yes[/]" if s["tracked"] else "[unsure]no[/]")
+
+        cells.append("both" if len(s["engines"]) > 1 else ", ".join(s["engines"]) or "-")
+        cells.append("[muted]-[/]" if s["pages"] is None else str(s["pages"]))
+        t.add_row(*cells)
 
     output.out.print(t)
-    output.out.print(
-        "[muted]sites --only HOST... chooses the tracked sites, sites --all tracks every site again[/]"
-        if d["chosen"]
-        else "[muted]no choice made: every site is tracked. sites --only HOST... chooses.[/]"
-    )
+    if d["chosen"]:
+        only, every = "indexwatch sites --only HOST...", "indexwatch sites --all"
+        width = len(only) + 2
+        output.out.print(
+            f"\n{output.cmd(only)}{' ' * (width - len(only))}[muted]changes the choice[/]\n"
+            f"{output.cmd(every)}{' ' * (width - len(every))}[muted]tracks every site again[/]"
+        )
+    else:
+        output.out.print(
+            output.next_line(output.cmd("indexwatch sites --only HOST..."))
+            + "\n[muted](every site is tracked until you choose)[/]"
+        )
 
 
 def cmd_sites(a):
@@ -136,16 +150,25 @@ def run_sync(a, conn, found, bsites, bing_on, google_on, dfail=False):
             conn, snap, tracked
         )  # drops hosts untracked since the interrupted run
 
-    output.progress(
-        f"sync: {'continuing' if resumed else 'starting'} snapshot {snap}, "
-        f"{len(read_hosts)} of {len(tracked)} sites to read"
+    left, total = len(read_hosts), len(tracked)
+    reading = (
+        f"reading {output.plural(total, 'site')}"
+        if left == total
+        else f"reading the {left} of {total} sites not read yet"
+    )
+    output.err.print(
+        f"[strong]Snapshot {snap}[/]"
+        + (" was interrupted; picking it up: " if resumed else ": ")
+        + reading,
+        highlight=False,
     )
     run = gather.Run(a, conn, snap, resumed, by_host, tracked, read_hosts)
-    gather.read_sites(run)
-    bing = gather.read_bing(run, bsites, bing_on)
-    google = gather.read_google(run, google_on, dfail)
-    gather.inspect_google(run, google)
-    gather.look_up_bing(run, bing)
+    with output.live_progress():
+        gather.read_sites(run)
+        bing = gather.read_bing(run, bsites, bing_on)
+        google = gather.read_google(run, google_on, dfail)
+        gather.inspect_google(run, google)
+        gather.look_up_bing(run, bing)
 
     write_sites(run, bing, google)
     return finish_sync(run, google)
@@ -587,92 +610,142 @@ def skipped_work(run):
     return skipped
 
 
-def google_bits(g):
-    """(what Google read, what it did not know) of a site as text bits; g is the site's Google data, None when Google is not used."""
-    read, unknown = [], []
-    if g and g["known"]:
-        o = g.get("other") or {}
-        read.append(
-            f"Google inspected {g['inspected']}"
-            + (f", {g['left']} left ({g['stopped']})" if g["left"] else "")
-            + (f", [bad]{g['failed']} failed[/]" if g["failed"] else "")
-            + (f" and {o['inspected']} other URLs" if o.get("inspected") else "")
-            + (
-                f", {o['left']} other URLs left ({o['stopped']})"
-                if o.get("left")
-                else ""
-            )
-        )
-
-    if g is not None and g["known"] is None:
-        unknown.append("Google not read")
-    elif g is not None and not g["known"]:
-        unknown.append("not in Search Console")
-
-    return read, unknown
+# nothing needed asking again: every page was checked within max_age_days
+UP_TO_DATE = "[muted]up to date[/]"
 
 
-def bing_bits(b):
-    """(what Bing looked up, what it did not know) of a site as text bits; b is the site's Bing data, None when Bing is not used."""
-    read, unknown = [], []
-    if b and b["known"]:
-        read.append(
-            f"Bing looked up {b['looked_up']}"
-            + (
-                f", {b['left']} not checked ({bing_api.stop_note(b['stopped'])})"
-                if b["left"]
-                else ""
-            )
-            + (f", [bad]{b['failed']} failed[/]" if b["failed"] else "")
-        )
+def google_cell(g):
+    """The Google cell of a site in the sync table, as markup; g is the site's Google data, None when Google is not
+    used."""
+    if g is None:
+        return "[muted]-[/]"
+    if g["known"] is None:
+        return "[bad]not read[/]"
+    if not g["known"]:
+        return "[unsure]no property[/]"
 
-    if b is not None and not b["known"]:
-        unknown.append(
-            f"Bing has only {escape(b['other_site'])}, not the scheme of the pages"
-            if "other_site" in b
-            else "not known to Bing"
-        )
+    o = g.get("other") or {}
+    if not (
+        g["inspected"] or g["left"] or g["failed"] or o.get("inspected") or o.get("left")
+    ):
+        return UP_TO_DATE
 
-    return read, unknown
+    return (
+        output.num(g["inspected"])
+        + (f", [unsure]{g['left']} left[/]" if g["left"] else "")
+        + (f", [bad]{g['failed']} failed[/]" if g["failed"] else "")
+        + (f" [muted]+{o['inspected']} other URLs[/]" if o.get("inspected") else "")
+        + (f", [unsure]{o['left']} other URLs left[/]" if o.get("left") else "")
+    )
 
 
-def site_line(s):
-    """The line of one site in the sync summary, as markup."""
-    c = s.get("carried")
-    if c:
+def bing_cell(b):
+    """The Bing cell of a site in the sync table, as markup; b is the site's Bing data, None when Bing is not used."""
+    if b is None:
+        return "[muted]-[/]"
+    if not b["known"]:
         return (
-            f"[strong]{escape(s['host'])}[/]: {s.get('pages', 0)} pages carried forward "
-            + (f"from snapshot {c['from']}" if c["from"] else "(nothing to carry)")
-            + f": {escape(c['why'])}"
+            f"[unsure]only {escape(b['other_site'])}[/]"
+            if "other_site" in b
+            else "[unsure]unknown[/]"
         )
 
-    bits = [f"{s.get('pages', 0)} pages"]
-    if "audit" in s:
-        bits.append(f"audited {s['audit']['fetched']}")
-        if s["audit"]["incomplete"]:
-            bits.append(f"[bad]{s['audit']['incomplete']} not fetched[/]")
+    if not (b["looked_up"] or b["left"] or b["failed"]):
+        return UP_TO_DATE
 
-    g_read, g_unknown = google_bits(s.get("google"))
-    b_read, b_unknown = bing_bits(s.get("bing"))
-    bits += g_read + b_read + g_unknown + b_unknown
-    bits += [f"{n} not connected" for n in s.get("not_connected", [])]
+    return (
+        output.num(b["looked_up"])
+        + (f", [unsure]{b['left']} not checked[/]" if b["left"] else "")
+        + (f", [bad]{b['failed']} failed[/]" if b["failed"] else "")
+    )
 
-    return f"[strong]{escape(s['host'])}[/]: {', '.join(bits)}"
+
+def audit_cell(s):
+    if s.get("carried"):
+        return "[unsure]carried forward[/]"
+
+    a = s.get("audit")
+    if a is None:
+        return "[muted]-[/]"
+    return output.num(a["fetched"]) + (
+        f", [bad]{a['incomplete']} not fetched[/]" if a["incomplete"] else ""
+    )
+
+
+def sync_table(d, off):
+    """One row per site: its pages and what each step did with them. An engine in `off` (not connected) gets no
+    column."""
+    cols = ["site", "pages", "audited"]
+    cols += [c for c, n in (("Google", "google"), ("Bing", "bing")) if n not in off]
+    t = output.table(*cols, right=("pages",))
+    for s in d["sites"]:
+        carried = bool(s.get("carried"))
+        t.add_row(
+            escape(s["host"]),
+            output.num(s.get("pages", 0)),
+            audit_cell(s),
+            *(
+                []
+                if "google" in off
+                else ["[muted]-[/]" if carried else google_cell(s.get("google"))]
+            ),
+            *(
+                []
+                if "bing" in off
+                else ["[muted]-[/]" if carried else bing_cell(s.get("bing"))]
+            ),
+        )
+
+    return t
+
+
+def left_notes(d):
+    """The lines under the table: the sites carried forward and the work left for the next run, with why."""
+    notes = []
+    for s in d["sites"]:
+        if c := s.get("carried"):
+            notes.append(
+                f"{escape(s['host'])}: {s.get('pages', 0)} pages carried forward "
+                + (f"from snapshot {c['from']}" if c["from"] else "(nothing to carry)")
+                + f": {escape(c['why'])}"
+            )
+
+    for x in d["skipped"]:
+        if not x["what"].startswith(
+            "the whole site"
+        ):  # a carried site has its line above
+            notes.append(
+                f"{escape(x['host'])}: {escape(x['what'])} left for the next run [muted]({escape(x['why'])})[/]"
+            )
+
+    return notes
 
 
 def show_sync(d):
-    for s in d["sites"]:
-        output.out.print(site_line(s))
+    off = sorted({n for s in d["sites"] for n in s.get("not_connected", [])})
+    output.out.print(sync_table(d, off))  # the start line above names the snapshot
 
-    for u in d["untracked"]:
-        output.out.print("[unsure]not tracked:[/] " + escape(engines.untracked_text(u)))
+    if notes := left_notes(d):
+        output.out.print()
+        for n in notes:
+            output.out.print(n, soft_wrap=True)
 
-    for n in sorted({n for s in d["sites"] for n in s.get("not_connected", [])}):
-        output.out.print(
-            f"[muted]{n.capitalize()} is not connected: run indexwatch connect {n}[/]"
-        )
+    if off:
+        output.out.print()
+        for n in off:
+            output.out.print(
+                output.row(
+                    n.capitalize(),
+                    "not connected",
+                    "unsure",
+                    f"run: {output.cmd(f'indexwatch connect {n}')}",
+                )
+            )
 
-    output.out.print(
-        f"\nsnapshot {d['snapshot']} {'continued and ' if d['resumed'] else ''}finished; data in {escape(d['database'])}\n"
-    )
-    snapshots.show_changes(d["changes"])
+    if d["untracked"]:
+        output.out.print("\n[strong]Not tracked[/]")
+        for u in d["untracked"]:
+            output.out.print(f"  {escape(engines.untracked_text(u))}", soft_wrap=True)
+
+    output.out.print()
+    snapshots.show_changes(d["changes"], after_sync=True)
