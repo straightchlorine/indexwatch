@@ -1,74 +1,61 @@
-"""Tests for the connect commands, doctor, the Search Console property per site and writes.log.
+"""Tests for the connect commands, the Search Console property per site and writes.log.
 No network, no real keys, no real Google modules."""
 
-import http.client
-import io
 import json
 import os
 import stat
 import sys
 import types
 import urllib.error
-from pathlib import Path
+import urllib.request
 
 import pytest
-from test_cli import (  # noqa: F401  (fixtures and helpers of the main test file)
-    D0,
+from helpers import (
+    BING_KEY,
+    PEM,
+    READ,
+    SITEMAP_XML,
+    SITES,
+    WRITE,
+    Creds,
     FakeBing,
     FakeResp,
+    Svc,
     World,
-    conf,
+    conf_dir,
+    data_dir,
     db,
+    entries,
+    fake_google,
+    http_error,
+    latin1_env,
+    run,
+    run_list_sync,
+    sa_key,
+    sitemap_published,
+    stored_key,
     sub_args,
     submit_setup,
-    sync,
+    sync_json,
 )
-from test_cli import run_sync as run_list_sync
 
-from indexwatch import cli, connect, store
+from indexwatch import (
+    bing_api,
+    cli,
+    config,
+    connect,
+    doctor,
+    google_api,
+    output,
+    snapshots,
+    store,
+    submit,
+)
 
-KEY = "bing-secret-0123456789"
+pytestmark = pytest.mark.usefixtures("home")
+
+
 TOKEN_SECRET = "refresh-secret-abcdef"
-PEM = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC-secret-private-body"
-READ, WRITE = connect.READ, connect.WRITE
-
-
-@pytest.fixture(autouse=True)
-def home(tmp_path, monkeypatch):
-    """An empty home: config dir and data dir that do not exist yet, no keys, no network."""
-    for d in (cli.FAILS, cli.DEAD, cli.SKIPPED, cli.CFG):
-        d.clear()
-    cli._KEY = ""
-    for k in ("BING_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"):
-        monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("INDEXWATCH_CONFIG", str(tmp_path / "conf" / "config.toml"))
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
-    monkeypatch.setattr(cli.time, "sleep", lambda s: None)
-    monkeypatch.setattr(
-        cli.urllib.request,
-        "urlopen",
-        lambda *a, **k: pytest.fail("no network in this test"),
-    )
-    cli.load_config()
-    return tmp_path
-
-
-def conf_dir():
-    return cli.CFG["path"].parent
-
-
-def data_dir():
-    return Path(cli.CFG["data_dir"])
-
-
-def run(monkeypatch, capsys, *argv, stdin=None):
-    monkeypatch.setattr(sys, "argv", ["indexwatch", *argv])
-    if stdin is not None:
-        monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
-    with pytest.raises(SystemExit) as e:
-        cli.main()
-    cap = capsys.readouterr()
-    return e.value.code, cap.out, cap.err
 
 
 def mode(path):
@@ -111,43 +98,12 @@ PROPS = [
     ],
 )
 def test_property_for(url, props, want):
-    assert cli.property_for(url, props) == want
+    assert google_api.property_for(url, props) == want
 
 
 def test_the_config_property_covers_everything():
-    cli.CFG["property"] = "sc-domain:x.dev"
-    assert cli.property_of("https://other.org/", PROPS) == "sc-domain:x.dev"
-
-
-def entries(*pairs):
-    return [{"siteUrl": s, "permissionLevel": lv} for s, lv in pairs]
-
-
-class Svc:
-    """A fake Search Console service: sites, sitemaps and a record of the calls."""
-
-    def __init__(self, ent, maps=None):
-        self.ent, self.maps, self.calls = ent, maps or {}, []
-
-    def req(self, name, fn):
-        self.calls.append(name)
-        return types.SimpleNamespace(execute=fn)
-
-    def sites(self):
-        return types.SimpleNamespace(
-            list=lambda: self.req("sites", lambda: {"siteEntry": self.ent})
-        )
-
-    def sitemaps(self):
-        return types.SimpleNamespace(
-            list=lambda siteUrl: self.req(
-                "sitemaps " + siteUrl,
-                lambda: {"sitemap": [{"path": p} for p in self.maps.get(siteUrl, [])]},
-            ),
-            submit=lambda siteUrl, feedpath: self.req(
-                f"submit {siteUrl} {feedpath}", lambda: {}
-            ),
-        )
+    config.CFG["property"] = "sc-domain:x.dev"
+    assert google_api.property_of("https://other.org/", PROPS) == "sc-domain:x.dev"
 
 
 def test_unverified_properties_are_ignored_and_the_config_property_wins():
@@ -156,9 +112,9 @@ def test_unverified_properties_are_ignored_and_the_config_property_wins():
             ("sc-domain:a.dev", "siteOwner"), ("https://b.dev/", "siteUnverifiedUser")
         )
     )
-    assert cli.gsc_props(svc) == ["sc-domain:a.dev"]
-    cli.CFG["property"] = "sc-domain:z.dev"
-    assert cli.gsc_props(Svc([])) == ["sc-domain:z.dev"]
+    assert google_api.gsc_props(svc) == ["sc-domain:a.dev"]
+    config.CFG["property"] = "sc-domain:z.dev"
+    assert google_api.gsc_props(Svc([])) == ["sc-domain:z.dev"]
 
 
 def test_discovery_finds_properties_without_a_sitemap(monkeypatch):
@@ -171,8 +127,8 @@ def test_discovery_finds_properties_without_a_sitemap(monkeypatch):
         ),
         {"https://c.dev/": ["https://cdn.c.dev/s.xml"]},
     )
-    monkeypatch.setattr(cli, "gsc", lambda write=False: svc)
-    assert cli.google_hosts() == [
+    monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
+    assert google_api.google_hosts() == [
         "https://a.dev/",
         "https://b.dev/",
         "https://c.dev/",
@@ -182,8 +138,8 @@ def test_discovery_finds_properties_without_a_sitemap(monkeypatch):
 
 # ---------------------------------------------------------------- sync with two properties
 def engines_on(monkeypatch):
-    monkeypatch.setattr(cli, "bing_connected", lambda: True)
-    monkeypatch.setattr(cli, "google_connected", lambda: True)
+    monkeypatch.setattr(config, "bing_connected", lambda: True)
+    monkeypatch.setattr(config, "google_connected", lambda: True)
 
 
 def two_property_service(w, entries_):
@@ -220,8 +176,8 @@ def test_sync_reads_traffic_once_per_property_and_budgets_each(
     svc, seen = two_property_service(
         w, entries(("sc-domain:a.dev", "siteFullUser"), ("sc-domain:b.dev", "siteOwner"))
     )
-    monkeypatch.setattr(cli, "gsc", lambda write=False: svc)
-    code, doc, _ = sync(monkeypatch, capsys)
+    monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
+    code, doc, _ = sync_json(monkeypatch, capsys)
     assert code == 0 and doc["errors"] == []
     # two queries per property (by page, by date), not per host or per page
     assert sorted(seen["query"]) == ["sc-domain:a.dev"] * 2 + ["sc-domain:b.dev"] * 2
@@ -249,10 +205,10 @@ def test_what_one_property_used_today_does_not_cost_another(
     svc, seen = two_property_service(
         w, entries(("sc-domain:a.dev", "siteFullUser"), ("sc-domain:b.dev", "siteOwner"))
     )
-    monkeypatch.setattr(cli, "gsc", lambda write=False: svc)
-    sync(monkeypatch, capsys, "a.dev")
+    monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
+    sync_json(monkeypatch, capsys, "a.dev")
     seen["inspect"].clear()
-    code, doc, _ = sync(monkeypatch, capsys, "b.dev")
+    code, doc, _ = sync_json(monkeypatch, capsys, "b.dev")
     assert code == 0 and len(seen["inspect"]) == 3
     assert {s for s, _ in seen["inspect"]} == {"sc-domain:b.dev"}
 
@@ -264,8 +220,8 @@ def test_a_site_without_a_property_is_not_in_search_console(
     engines_on(monkeypatch)
     w = World(monkeypatch, hosts=("a.dev", "c.dev"))
     svc, seen = two_property_service(w, entries(("sc-domain:a.dev", "siteFullUser")))
-    monkeypatch.setattr(cli, "gsc", lambda write=False: svc)
-    code, doc, _ = sync(monkeypatch, capsys)
+    monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
+    code, doc, _ = sync_json(monkeypatch, capsys)
     assert code == 0 and doc["errors"] == []  # not an error
     g = {s["host"]: s["google"] for s in doc["sites"]}
     assert g["c.dev"] == {"known": False, "property": None}
@@ -290,11 +246,11 @@ def test_private_files_have_mode_0600_from_the_start_and_the_directory_0700(
 
         monkeypatch.setattr(os, "replace", spy)
         target = tmp_path / "new" / "sub" / "secret.txt"
-        connect.write_private(target, b"x")
+        config.write_private(target, b"x")
         assert seen == [0o600] and mode(target) == 0o600
         assert mode(target.parent) == 0o700
         target.chmod(0o644)  # an old, wider file is replaced by a 0600 one
-        connect.write_private(target, b"y")
+        config.write_private(target, b"y")
         assert target.read_bytes() == b"y" and mode(target) == 0o600
         assert [p.name for p in target.parent.iterdir()] == ["secret.txt"]
     finally:
@@ -305,7 +261,7 @@ def test_write_private_reports_a_failure_in_plain_words(tmp_path, capsys):
     blocker = tmp_path / "file"
     blocker.write_text("x")
     with pytest.raises(SystemExit) as e:
-        connect.write_private(blocker / "x", b"y")
+        config.write_private(blocker / "x", b"y")
     assert e.value.code == 2 and "cannot write" in capsys.readouterr().err
 
 
@@ -314,45 +270,36 @@ def bing_urlopen(monkeypatch, sites, calls=None):
     def uo(req, timeout=None):
         if calls is not None:
             calls.append(req.full_url)
-        assert req.full_url.startswith(cli.BING)
+        assert req.full_url.startswith(bing_api.BING)
         return FakeResp(req.full_url, [], json.dumps({"d": sites}).encode())
 
-    monkeypatch.setattr(cli.urllib.request, "urlopen", uo)
+    monkeypatch.setattr(urllib.request, "urlopen", uo)
 
 
 def bing_rejects(monkeypatch, status=400):
     def uo(req, timeout=None):
         body = json.dumps({"Message": f"InvalidApiKey {req.full_url}"}).encode()
-        raise urllib.error.HTTPError(
-            req.full_url, status, "x", http.client.HTTPMessage(), io.BytesIO(body)
-        )
+        raise http_error(req.full_url, status, body=body)
 
-    monkeypatch.setattr(cli.urllib.request, "urlopen", uo)
-
-
-SITES = [
-    {"Url": "https://a.dev/", "IsVerified": True},
-    {"Url": "https://b.dev/", "IsVerified": True},
-    {"Url": "https://c.dev/", "IsVerified": False},
-]
+    monkeypatch.setattr(urllib.request, "urlopen", uo)
 
 
 def test_connect_bing_asks_verifies_and_stores(monkeypatch, capsys):
     bing_urlopen(monkeypatch, SITES)
     asked = []
     monkeypatch.setattr(
-        connect.getpass, "getpass", lambda prompt="": asked.append(prompt) or KEY
+        connect.getpass, "getpass", lambda prompt="": asked.append(prompt) or BING_KEY
     )
     code, out, err = run(monkeypatch, capsys, "connect", "bing")
     assert code == 0 and len(asked) == 1
     env = conf_dir() / ".env"
-    assert env.read_text() == f"BING_API_KEY={KEY}\n"
+    assert env.read_text() == f"BING_API_KEY={BING_KEY}\n"
     assert mode(env) == 0o600 and mode(conf_dir()) == 0o700
     assert "https://www.bing.com/webmasters" in out and "API Access" in out
     assert "Verified sites (2)" in out and "https://a.dev/" in out
     assert "Not verified yet (1)" in out and "https://c.dev/" in out
     assert "Import from Google Search Console" in out
-    assert KEY not in out + err and "InvalidApiKey" not in out
+    assert BING_KEY not in out + err and "InvalidApiKey" not in out
 
 
 def test_connect_bing_key_stdin_and_json(monkeypatch, capsys):
@@ -361,53 +308,59 @@ def test_connect_bing_key_stdin_and_json(monkeypatch, capsys):
         connect.getpass, "getpass", lambda *a: pytest.fail("must not ask")
     )
     code, out, err = run(
-        monkeypatch, capsys, "connect", "bing", "--key-stdin", "--json", stdin=KEY + "\n"
+        monkeypatch,
+        capsys,
+        "connect",
+        "bing",
+        "--key-stdin",
+        "--json",
+        stdin=BING_KEY + "\n",
     )
     doc = json.loads(out)
     assert code == 0 and doc["exit"] == 0 and doc["command"] == "connect bing"
     assert doc["verified"] == ["https://a.dev/", "https://b.dev/"]
     assert doc["unverified"] == ["https://c.dev/"]
-    assert KEY not in out + err and KEY in (conf_dir() / ".env").read_text()
+    assert BING_KEY not in out + err and BING_KEY in (conf_dir() / ".env").read_text()
 
 
 def test_connect_bing_rejected_key_stores_nothing(monkeypatch, capsys):
     bing_rejects(monkeypatch)
-    monkeypatch.setattr(connect.getpass, "getpass", lambda *a: KEY)
+    monkeypatch.setattr(connect.getpass, "getpass", lambda *a: BING_KEY)
     code, out, err = run(monkeypatch, capsys, "connect", "bing", "--json")
     doc = json.loads(out)
     assert code == 2 and doc["exit"] == 2 and "did not accept" in err
     assert not conf_dir().exists()  # not even the directory
     for text in (out, err, json.dumps(doc)):
-        assert KEY not in text
+        assert BING_KEY not in text
 
 
 def test_a_rejected_key_never_appears_in_an_exception_text(monkeypatch):
     bing_rejects(monkeypatch)
-    monkeypatch.setattr(connect.getpass, "getpass", lambda *a: KEY)
+    monkeypatch.setattr(connect.getpass, "getpass", lambda *a: BING_KEY)
     a = types.SimpleNamespace(key_stdin=False, replace=False, json=False)
     with pytest.raises(SystemExit) as e:
         connect.cmd_connect_bing(a)
-    assert e.value.code == 2 and KEY not in e.value.text
-    assert cli.redact(f"x {KEY} y") == "x *** y"
+    assert e.value.code == 2 and BING_KEY not in e.value.text
+    assert output.redact(f"x {BING_KEY} y") == "x *** y"
 
 
 def test_connect_bing_network_failure_stores_nothing_exit_3(monkeypatch, capsys):
     def boom(req, timeout=None):
         raise urllib.error.URLError(f"cannot reach {req.full_url}")
 
-    monkeypatch.setattr(cli.urllib.request, "urlopen", boom)
-    monkeypatch.setattr(connect.getpass, "getpass", lambda *a: KEY)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    monkeypatch.setattr(connect.getpass, "getpass", lambda *a: BING_KEY)
     code, out, err = run(monkeypatch, capsys, "connect", "bing")
-    assert code == 3 and not conf_dir().exists() and KEY not in out + err
+    assert code == 3 and not conf_dir().exists() and BING_KEY not in out + err
 
 
 def test_connect_bing_working_key_stops_unless_replace(monkeypatch, capsys):
-    monkeypatch.setenv("BING_API_KEY", KEY)
+    monkeypatch.setenv("BING_API_KEY", BING_KEY)
     bing_urlopen(monkeypatch, SITES)
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: pytest.fail("no ask"))
     code, out, err = run(monkeypatch, capsys, "connect", "bing")
     assert code == 0 and "already connected" in out and "--replace" in out
-    assert KEY not in out + err and not conf_dir().exists()
+    assert BING_KEY not in out + err and not conf_dir().exists()
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: "other-key-999")
     code, out, err = run(monkeypatch, capsys, "connect", "bing", "--replace")
     assert code == 0 and "other-key-999" in (conf_dir() / ".env").read_text()
@@ -417,7 +370,7 @@ def test_connect_bing_working_key_stops_unless_replace(monkeypatch, capsys):
 def test_connect_bing_keeps_other_lines_and_replaces_the_old_key(monkeypatch, capsys):
     conf_dir().mkdir(parents=True)
     (conf_dir() / ".env").write_text("OTHER=1\nBING_API_KEY=old\n")
-    monkeypatch.setattr(cli, "bing", lambda *a, **k: (200, SITES))
+    monkeypatch.setattr(bing_api, "bing", lambda *a, **k: (200, SITES))
     code, _, _ = run(
         monkeypatch,
         capsys,
@@ -434,7 +387,7 @@ def test_connect_bing_keeps_other_lines_and_replaces_the_old_key(monkeypatch, ca
 def test_connect_bing_rejected_existing_key_asks_for_a_new_one(monkeypatch, capsys):
     monkeypatch.setenv("BING_API_KEY", "stale")
     answers = iter([(400, "bad"), (200, SITES)])
-    monkeypatch.setattr(cli, "bing", lambda *a, **k: next(answers))
+    monkeypatch.setattr(bing_api, "bing", lambda *a, **k: next(answers))
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: "fresh-key")
     code, out, _ = run(monkeypatch, capsys, "connect", "bing")
     assert code == 0 and "not accepted" in out
@@ -442,95 +395,6 @@ def test_connect_bing_rejected_existing_key_asks_for_a_new_one(monkeypatch, caps
 
 
 # ---------------------------------------------------------------- fake Google modules
-class Creds:
-    def __init__(self, **kw):
-        self.__dict__.update(kw)
-
-
-def fake_google(monkeypatch, svc=None, flow_creds=None):
-    """The Google modules as fakes; returns a record of what was asked of them."""
-    rec = types.SimpleNamespace(
-        sa=[], sa_info=[], user=[], built=[], flow=[], refreshed=[], user_creds=None
-    )
-    mods = {}
-    for name in (
-        "google",
-        "google.auth",
-        "google.auth.transport",
-        "google.auth.transport.requests",
-        "google.oauth2",
-        "google.oauth2.service_account",
-        "google.oauth2.credentials",
-        "googleapiclient",
-        "googleapiclient.discovery",
-        "google_auth_oauthlib",
-        "google_auth_oauthlib.flow",
-    ):
-        mods[name] = types.ModuleType(name)
-        monkeypatch.setitem(sys.modules, name, mods[name])
-
-    def from_sa(path, scopes):
-        rec.sa.append((str(path), scopes))
-        return Creds(kind="service_account", path=str(path), scopes=scopes)
-
-    def from_user(path, scopes=None):
-        rec.user.append(str(path))
-        info = json.loads(Path(path).read_text())
-        creds = rec.user_creds or Creds(
-            token=info.get("token"), expired=False, scopes=info.get("scopes")
-        )
-        creds.kind = "user"
-        return creds
-
-    def from_sa_info(info, scopes):
-        rec.sa_info.append((info["client_email"], scopes))
-        return Creds(kind="service_account", info=info, scopes=scopes)
-
-    mods["google.oauth2.service_account"].Credentials = types.SimpleNamespace(
-        from_service_account_file=from_sa, from_service_account_info=from_sa_info
-    )
-    mods["google.oauth2.credentials"].Credentials = types.SimpleNamespace(
-        from_authorized_user_file=from_user
-    )
-    mods["google.auth.transport.requests"].Request = lambda: "request"
-
-    def build(name, version, credentials=None, cache_discovery=True):
-        rec.built.append(credentials)
-        return svc
-
-    mods["googleapiclient.discovery"].build = build
-
-    class Flow:
-        def __init__(self, path, scopes):
-            rec.flow.append({"path": str(path), "scopes": scopes})
-
-        @classmethod
-        def from_client_secrets_file(cls, path, scopes):
-            return cls(path, scopes)
-
-        def authorization_url(self, **kw):
-            return "https://accounts.example/auth?x=1", "state"
-
-        def run_local_server(self, **kw):
-            self.authorization_url()
-            rec.flow[-1].update(kw)
-            return flow_creds
-
-    mods["google_auth_oauthlib.flow"].InstalledAppFlow = Flow
-    return rec
-
-
-def sa_key(path, email="robot@proj.iam.gserviceaccount.com"):
-    path.write_text(
-        json.dumps(
-            {
-                "type": "service_account",
-                "client_email": email,
-                "private_key": f"-----BEGIN PRIVATE KEY-----\n{PEM}\n-----END PRIVATE KEY-----\n",
-            }
-        )
-    )
-    return path
 
 
 class FlowCreds:
@@ -721,7 +585,7 @@ def test_the_oauth_library_has_what_connect_uses():
 # ---------------------------------------------------------------- how gsc() finds credentials
 def test_credentials_are_looked_up_env_then_file_then_token(monkeypatch, tmp_path):
     rec = fake_google(monkeypatch, Svc([]))
-    cli.load_config()
+    config.load_config()
     env_key = sa_key(tmp_path / "env.json")
     file_key = (
         sa_key(conf_dir() / "credentials.json") if conf_dir().mkdir() is None else None
@@ -729,19 +593,32 @@ def test_credentials_are_looked_up_env_then_file_then_token(monkeypatch, tmp_pat
     token = conf_dir() / "google-token.json"
     token.write_text(json.dumps({"token": "t", "scopes": [READ]}))
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(env_key))
-    assert cli.google_source() == ("environment", env_key) and cli.google_connected()
-    cli.gsc()
+    assert (
+        config.google_source() == ("environment", env_key) and config.google_connected()
+    )
+    google_api.gsc()
     assert rec.sa[-1][0] == str(env_key) and not rec.user
     monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS")
-    assert cli.google_source() == ("file", file_key)
-    cli.gsc()
+    assert config.google_source() == ("file", file_key)
+    google_api.gsc()
     assert rec.sa[-1][0] == str(file_key) and not rec.user
     file_key.unlink()
-    assert cli.google_source() == ("token", token) and cli.google_connected()
-    cli.gsc()
+    assert config.google_source() == ("token", token) and config.google_connected()
+    google_api.gsc()
     assert rec.user == [str(token)] and len(rec.sa) == 2
     token.unlink()
-    assert cli.google_source() is None and not cli.google_connected()
+    assert config.google_source() is None and not config.google_connected()
+
+
+def test_missing_google_libraries_stop_gsc_before_it_reads_the_key(
+    monkeypatch, tmp_path, capsys, bare_env
+):
+    key = sa_key(tmp_path / "env.json")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(key))
+    monkeypatch.setitem(sys.modules, "googleapiclient.discovery", None)
+    with pytest.raises(output.Die):
+        google_api.gsc()
+    assert "Google is not connected" in capsys.readouterr().err
 
 
 def test_an_expired_token_is_refreshed_and_written_back(monkeypatch):
@@ -766,14 +643,14 @@ def test_an_expired_token_is_refreshed_and_written_back(monkeypatch):
             )
 
     rec.user_creds = Expired(token="old", expired=True, scopes=[READ])
-    cli.gsc()
+    google_api.gsc()
     assert rec.refreshed == ["request"]
     assert json.loads(token.read_text())["token"] == "new-access"
     assert mode(token) == 0o600
     assert [p.name for p in conf_dir().iterdir()] == ["google-token.json"]
     rec.refreshed.clear()
     rec.user_creds = Creds(token="fine", expired=False, scopes=[READ])
-    cli.gsc()
+    google_api.gsc()
     assert rec.refreshed == []  # a valid token is not refreshed or rewritten
 
 
@@ -791,7 +668,7 @@ def test_a_revoked_token_asks_for_a_new_login(monkeypatch, capsys):
 
     rec.user_creds = Dead(token=None, expired=True, scopes=[READ])
     with pytest.raises(SystemExit) as e:
-        cli.gsc()
+        google_api.gsc()
     err = capsys.readouterr().err
     assert e.value.code == 2 and "connect google --oauth" in err and "7 days" in err
     assert TOKEN_SECRET not in err + e.value.text
@@ -803,7 +680,7 @@ def test_submit_apply_with_a_read_only_token_ends_with_a_message(monkeypatch, ca
     (conf_dir() / "google-token.json").write_text(
         json.dumps({"token": "t", "scopes": [READ]})
     )
-    monkeypatch.setattr(cli, "bing_connected", lambda: False)
+    monkeypatch.setattr(config, "bing_connected", lambda: False)
     code, out, err = run(monkeypatch, capsys, "submit", "--apply", "--json")
     assert code == 2 and "can only read" in err and "--write" in err
     assert json.loads(out)["exit"] == 2
@@ -812,129 +689,6 @@ def test_submit_apply_with_a_read_only_token_ends_with_a_message(monkeypatch, ca
 
 
 # ---------------------------------------------------------------- doctor
-def fake_bing(monkeypatch, state="ok", sites=SITES, quota=7):
-    def bing(method, body=None, tries=4, base=2.0, key=None, **params):
-        if method == "GetUserSites":
-            return (200, sites) if state == "ok" else (400, "InvalidApiKey")
-        assert method == "GetUrlSubmissionQuota"
-        return 200, {"DailyQuota": quota, "MonthlyQuota": 100}
-
-    monkeypatch.setattr(cli, "bing", bing)
-    monkeypatch.setattr(cli, "sitemaps_of", lambda site: [site + "sitemap.xml"])
-
-
-def test_doctor_with_nothing_set_up(monkeypatch, capsys):
-    code, out, err = run(monkeypatch, capsys, "doctor")
-    assert code == 0 and err == ""
-    assert "missing  bing" in out and "indexwatch connect bing" in out
-    assert "missing  google" in out and "indexwatch connect google" in out
-    assert "none, the defaults are used" in out and "no snapshot yet" in out
-    assert out.strip().splitlines()[-1].startswith("next: run indexwatch connect bing")
-    assert not data_dir().exists() and not conf_dir().exists()  # it never writes
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
-    doc = json.loads(out)
-    assert code == 0 and doc["exit"] == 0 and doc["bing"]["state"] == "missing"
-    assert doc["google"]["state"] == "missing" and doc["sites"] == []
-
-
-def test_doctor_bing_only(monkeypatch, capsys):
-    monkeypatch.setenv("BING_API_KEY", KEY)
-    fake_bing(monkeypatch)
-    code, out, err = run(monkeypatch, capsys, "doctor")
-    assert code == 0 and KEY not in out + err
-    assert "key accepted, 2 verified sites, 1 not verified" in out
-    assert "URL submissions left today for a.dev: 7" in out
-    assert "missing  google" in out
-    assert "a.dev  Bing: yes  Search Console: -  sitemap: found  tracked: yes" in out
-    assert "next: run indexwatch sync" in out
-
-
-def test_doctor_google_only_and_no_property(monkeypatch, capsys, tmp_path):
-    fake_google(monkeypatch, Svc([]))
-    conf_dir().mkdir(parents=True)
-    sa_key(conf_dir() / "credentials.json")
-    code, out, _ = run(monkeypatch, capsys, "doctor")
-    assert code == 0  # nothing configured is broken
-    assert (
-        "works, but sees no property" in out
-        and "robot@proj.iam.gserviceaccount.com" in out
-    )
-    assert "missing  bing" in out
-    assert "next: add robot@proj.iam.gserviceaccount.com as a user" in out
-
-
-def test_doctor_both_working(monkeypatch, capsys, tmp_path):
-    monkeypatch.setenv("BING_API_KEY", KEY)
-    fake_bing(monkeypatch)
-    fake_google(
-        monkeypatch,
-        Svc(
-            entries(
-                ("sc-domain:a.dev", "siteFullUser"),
-                ("https://z.dev/", "siteRestrictedUser"),
-            ),
-            {"sc-domain:a.dev": ["https://a.dev/s.xml"]},
-        ),
-    )
-    conf_dir().mkdir(parents=True)
-    sa_key(conf_dir() / "credentials.json")
-    conn = store.open_db(data_dir())
-    snap, _ = store.open_snapshot(conn, "2026-11-14T09:30:00Z")
-    store.finish_snapshot(conn, snap, "2026-11-14T09:31:00Z")
-    conn.close()
-    code, out, err = run(monkeypatch, capsys, "doctor")
-    assert code == 0 and KEY not in out + err and PEM not in out + err
-    assert "1 snapshot, the last one finished 2026-11-14 09:31 UTC" in out
-    assert "sees 2 properties:\n" in out and "sc-domain:a.dev (full)\n" in out
-    assert "https://z.dev/ (restricted)\n" in out
-    assert "writing (indexwatch submit --apply) is possible" in out
-    assert (
-        "a.dev  Bing: yes  Search Console: sc-domain:a.dev  sitemap: found  tracked: yes"
-        in out
-    )
-    assert "b.dev  Bing: yes  Search Console: none" in out
-    assert "z.dev  Bing: no  Search Console: https://z.dev/" in out
-    assert (
-        out.strip().splitlines()[-1]
-        == "next: add b.dev as a property in Search Console, with robot@proj.iam.gserviceaccount.com as a user"
-    )
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
-    doc = json.loads(out)
-    assert doc["data"]["snapshots"] == 1 and doc["bing"]["quota"]["daily"] == 7
-    assert [s["host"] for s in doc["sites"]] == ["a.dev", "b.dev", "z.dev"]
-    assert doc["google"]["write"] is True and doc["next"].startswith("add b.dev")
-
-
-def test_doctor_rejected_key_exits_1(monkeypatch, capsys):
-    monkeypatch.setenv("BING_API_KEY", KEY)
-    fake_bing(monkeypatch, state="rejected")
-    code, out, err = run(monkeypatch, capsys, "doctor")
-    assert code == 1 and "problem  bing" in out and "is not accepted" in out
-    assert (
-        "next: unset BING_API_KEY, or put a working key in it" in out
-        and KEY not in out + err
-    )
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
-    assert code == 1 and json.loads(out)["bing"]["state"] == "rejected"
-
-
-def test_doctor_unreadable_credentials_exit_1(monkeypatch, capsys):
-    fake_google(monkeypatch, Svc([]))
-    conf_dir().mkdir(parents=True)
-    (conf_dir() / "credentials.json").write_text("garbage")
-    code, out, _ = run(monkeypatch, capsys, "doctor")
-    assert code == 1 and "problem  google" in out and "cannot be read" in out
-
-
-def test_doctor_network_failure_exits_3(monkeypatch, capsys):
-    monkeypatch.setenv("BING_API_KEY", KEY)
-
-    def boom(req, timeout=None):
-        raise urllib.error.URLError("down")
-
-    monkeypatch.setattr(cli.urllib.request, "urlopen", boom)
-    code, out, err = run(monkeypatch, capsys, "doctor", "--json")
-    assert code == 3 and json.loads(out)["exit"] == 3 and KEY not in out + err
 
 
 # ---------------------------------------------------------------- writes.log
@@ -946,9 +700,9 @@ def log_lines():
 
 def test_bing_submit_apply_is_logged(monkeypatch):
     submit_setup(monkeypatch, FakeBing())
-    monkeypatch.setenv("BING_API_KEY", KEY)
+    monkeypatch.setenv("BING_API_KEY", BING_KEY)
     a = sub_args(cmd="bing", sub="submit", apply=True, urls=False, reserve=5)
-    cli.cmd_bing_submit(a)
+    submit.cmd_bing_submit(a)
     lines = log_lines()
     assert lines and all(x["command"] == "bing submit" for x in lines)
     assert all(set(x) == {"time", "command", "target", "result"} for x in lines)
@@ -958,13 +712,13 @@ def test_bing_submit_apply_is_logged(monkeypatch):
     )
     assert (
         lines[0]["result"] == "submitted"
-        and KEY not in (data_dir() / "writes.log").read_text()
+        and BING_KEY not in (data_dir() / "writes.log").read_text()
     )
 
 
 def test_a_dry_run_writes_no_log(monkeypatch):
     submit_setup(monkeypatch, FakeBing())
-    cli.cmd_bing_submit(sub_args(cmd="bing", sub="submit", urls=False, reserve=5))
+    submit.cmd_bing_submit(sub_args(cmd="bing", sub="submit", urls=False, reserve=5))
     assert not (data_dir() / "writes.log").exists()
 
 
@@ -974,9 +728,9 @@ def test_submit_apply_logs_bing_and_google(monkeypatch):
     svc = Svc(
         entries(("sc-domain:a.dev", "siteFullUser"), ("sc-domain:b.dev", "siteFullUser"))
     )
-    monkeypatch.setattr(cli, "gsc", lambda write=False: svc)
-    monkeypatch.setattr(cli, "google_hosts", lambda: [])
-    cli.cmd_submit(sub_args(apply=True, bing_only=False))
+    monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
+    monkeypatch.setattr(google_api, "google_hosts", lambda: [])
+    submit.cmd_submit(sub_args(apply=True, bing_only=False))
     lines = log_lines()
     assert {x["command"] for x in lines} == {"submit"}
     targets = [x["target"] for x in lines]
@@ -999,17 +753,17 @@ def test_list_sync_apply_is_logged(monkeypatch, tmp_path):
 
 
 def test_the_log_survives_a_secret_in_the_result(monkeypatch):
-    monkeypatch.setattr(cli, "_KEY", KEY)
-    cli.log_write("submit", "x", f"HTTP 400 {KEY}")
-    assert KEY not in (data_dir() / "writes.log").read_text()
+    monkeypatch.setattr(output, "KEY", BING_KEY)
+    submit.log_write("submit", "x", f"HTTP 400 {BING_KEY}")
+    assert BING_KEY not in (data_dir() / "writes.log").read_text()
 
 
 # ---------------------------------------------------------------- words
 def test_every_not_connected_message_names_the_commands(monkeypatch, capsys):
-    for text in (cli.bing_how(), cli.google_how()):
+    for text in (config.bing_how(), config.google_how()):
         assert "indexwatch connect" in text.splitlines()[0]
         assert "To script it" in text.splitlines()[1]
-    f = cli.not_connected_findings(["bing", "google"])
+    f = snapshots.not_connected_findings(["bing", "google"])
     assert "indexwatch connect bing" in f[0]["action"]
     assert "indexwatch connect google" in f[1]["action"]
     code, out, err = run(monkeypatch, capsys, "google", "perf")
@@ -1041,7 +795,7 @@ def test_perf_needs_a_site_when_the_account_has_several(monkeypatch, capsys):
     svc = Svc(
         entries(("sc-domain:a.dev", "siteOwner"), ("sc-domain:b.dev", "siteOwner"))
     )
-    monkeypatch.setattr(cli, "gsc", lambda write=False: svc)
+    monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
     code, _, err = run(monkeypatch, capsys, "google", "perf")
     assert code == 2 and "--site HOST" in err
     code, _, err = run(monkeypatch, capsys, "google", "perf", "--site", "c.dev")
@@ -1070,48 +824,24 @@ def test_a_key_that_cannot_be_loaded_is_not_stored(monkeypatch, capsys, tmp_path
     assert not list(conf_dir().glob("*.tmp"))
 
 
-def test_doctor_finishes_when_the_google_check_raises(monkeypatch, capsys):
-    """Item 3: a malformed key, a bad token or no network is one line, not an aborted report."""
-    monkeypatch.setenv("BING_API_KEY", KEY)
-    fake_bing(monkeypatch)
-    fake_google(monkeypatch, Svc([]))
-    conf_dir().mkdir(parents=True)
-    sa_key(conf_dir() / "credentials.json")
+def test_a_library_error_that_quotes_the_private_key_is_redacted(
+    monkeypatch, capsys, tmp_path
+):
+    key = sa_key(tmp_path / "k.json")
+    private = json.loads(key.read_text())["private_key"]
 
-    class TransportError(Exception):
-        pass
+    def refuse():
+        raise RuntimeError(f"invalid credentials {private} end")
 
-    for exc, want, code in (
-        (ValueError("Could not deserialize key data"), "problem  google", 1),
-        (KeyError("refresh_token"), "problem  google", 1),
-        (TransportError("no route"), "problem  google", 3),
-    ):
-
-        def boom(write=False, exc=exc):
-            raise exc
-
-        monkeypatch.setattr(cli, "gsc", boom)
-        cli.FAILS.clear()
-        got, out, err = run(monkeypatch, capsys, "doctor")
-        assert got == code and want in out and "Traceback" not in err
-        assert "ok       bing" in out and "sites (" in out and "\nnext: " in out
-    assert "could not reach Google" in out
-
-
-def test_doctor_finishes_when_the_bing_check_raises(monkeypatch, capsys):
-    monkeypatch.setenv("BING_API_KEY", KEY)
-
-    def boom(*a, **k):
-        raise RuntimeError("odd answer")
-
-    monkeypatch.setattr(cli, "bing", boom)
-    fake_google(monkeypatch, Svc([]))
-    conf_dir().mkdir(parents=True)
-    sa_key(conf_dir() / "credentials.json")
-    code, out, err = run(monkeypatch, capsys, "doctor")
-    assert code == 1 and "problem  bing" in out and "odd answer" in out
-    assert "works, but sees no property" in out and "\nnext: " in out
-    assert KEY not in out + err
+    svc = Svc([])
+    svc.sites = lambda: types.SimpleNamespace(
+        list=lambda: types.SimpleNamespace(execute=refuse)
+    )
+    fake_google(monkeypatch, svc)
+    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    assert code == 2 and "Google did not accept the credentials" in err
+    assert "invalid credentials ***" in err
+    assert PEM not in err and "BEGIN PRIVATE" not in err
 
 
 def test_a_stale_bing_variable_is_named_by_connect_and_doctor(monkeypatch, capsys):
@@ -1121,11 +851,11 @@ def test_a_stale_bing_variable_is_named_by_connect_and_doctor(monkeypatch, capsy
     def bing(method, body=None, tries=4, base=2.0, key=None, **params):
         if method == "GetUrlSubmissionQuota":
             return 200, {"DailyQuota": 7, "MonthlyQuota": 100}
-        key = key or cli.find_bing_key()
+        key = key or config.find_bing_key()
         return (200, SITES) if key == "fresh-key" else (400, "bad")
 
-    monkeypatch.setattr(cli, "bing", bing)
-    monkeypatch.setattr(cli, "sitemaps_of", lambda site: [site + "sitemap.xml"])
+    monkeypatch.setattr(bing_api, "bing", bing)
+    sitemap_published(monkeypatch)
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: "fresh-key")
     code, out, _ = run(monkeypatch, capsys, "connect", "bing")
     assert code == 0 and "BING_API_KEY is set in your environment" in out
@@ -1137,7 +867,7 @@ def test_a_stale_bing_variable_is_named_by_connect_and_doctor(monkeypatch, capsy
     assert "next: unset BING_API_KEY, or put a working key in it" in out
     assert "--replace" not in out
     monkeypatch.delenv("BING_API_KEY")
-    cli.FAILS.clear()
+    output.FAILS.clear()
     code, out, _ = run(monkeypatch, capsys, "doctor")
     assert code == 0 and "key from the env file" in out
 
@@ -1168,8 +898,8 @@ def test_an_unreadable_credentials_variable_is_a_setup_error(
     before = stored.read_bytes()
     missing = tmp_path / "typo.json"
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(missing))
-    with pytest.raises(cli.Die) as e:
-        cli.gsc()
+    with pytest.raises(output.Die) as e:
+        google_api.gsc()
     assert e.value.code == 2
     assert (
         "GOOGLE_APPLICATION_CREDENTIALS" in e.value.text and str(missing) in e.value.text
@@ -1180,33 +910,18 @@ def test_an_unreadable_credentials_variable_is_a_setup_error(
     assert "next: fix the Google credentials: GOOGLE_APPLICATION_CREDENTIALS" in out
 
 
-def test_doctor_names_the_browser_login_not_a_service_account(monkeypatch, capsys):
-    """Item 15: the next line says what is in use."""
-    fake_google(monkeypatch, Svc([]))
-    conf_dir().mkdir(parents=True)
-    (conf_dir() / "google-token.json").write_text(
-        json.dumps({"token": "t", "scopes": [READ]})
-    )
-    code, out, _ = run(monkeypatch, capsys, "doctor")
-    nxt = out.strip().splitlines()[-1]
-    assert (
-        nxt.startswith("next: add the browser login's account")
-        and "service account" not in nxt
-    )
-
-
 def test_directories_made_for_secrets_are_private_with_their_parents(tmp_path):
     old = os.umask(0o022)
     try:
         deep = tmp_path / "one" / "two" / "conf"
-        connect.write_private(deep / "x.json", b"{}")
+        config.write_private(deep / "x.json", b"{}")
         for d in (deep, deep.parent, deep.parent.parent):
             assert mode(d) == 0o700
         conn = store.open_db(tmp_path / "p" / "q" / "data")
         conn.close()
         assert mode(tmp_path / "p") == mode(tmp_path / "p" / "q") == 0o700
-        cli.CFG["data_dir"] = tmp_path / "r" / "s" / "data"
-        cli.log_write("x", "t", "ok")
+        config.CFG["data_dir"] = tmp_path / "r" / "s" / "data"
+        submit.log_write("x", "t", "ok")
         assert mode(tmp_path / "r") == mode(tmp_path / "r" / "s") == 0o700
     finally:
         os.umask(old)
@@ -1218,3 +933,319 @@ def test_connect_google_help_says_once_only_for_the_service_account(capsys):
         cli.main()
     text = " ".join(capsys.readouterr().out.split())
     assert "a service account takes 15 to 25 minutes, once" in text
+
+
+# ---------------------------------------------------------------- connect google: what is stored
+
+
+def refusing_service():
+    """A Search Console service that answers every sites().list() like a deleted service account."""
+    svc = Svc([])
+    svc.sites = lambda: types.SimpleNamespace(
+        list=lambda: types.SimpleNamespace(
+            execute=lambda: (_ for _ in ()).throw(ValueError("invalid_grant"))
+        )
+    )
+    return svc
+
+
+def test_a_key_google_rejects_leaves_the_stored_key_in_place(
+    monkeypatch, capsys, tmp_path
+):
+    fake_google(monkeypatch, refusing_service())
+    stored = stored_key()
+    before = stored.read_bytes()
+    new = sa_key(tmp_path / "new.json", "new@proj.iam.gserviceaccount.com")
+    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(new))
+    assert code == 2 and "did not accept" in err and "Nothing was stored" in err
+    assert f"still {stored}" in err
+    assert stored.read_bytes() == before and not list(conf_dir().glob("*.tmp"))
+
+
+def test_a_rejected_first_key_is_not_stored(monkeypatch, capsys, tmp_path):
+    fake_google(monkeypatch, refusing_service())
+    new = sa_key(tmp_path / "new.json")
+    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(new))
+    assert code == 2 and "Nothing was stored" in err and "still" not in err
+    assert not (conf_dir() / "credentials.json").exists()
+
+
+def test_a_good_key_behind_a_network_failure_or_a_disabled_api_is_stored(
+    monkeypatch, capsys, tmp_path
+):
+    """Only a rejection keeps the old file: the message says 'The credentials are stored' for these two."""
+    svc = Svc([])
+    svc.sites = lambda: types.SimpleNamespace(
+        list=lambda: types.SimpleNamespace(
+            execute=lambda: (_ for _ in ()).throw(TimeoutError("slow"))
+        )
+    )
+    fake_google(monkeypatch, svc)
+    stored_key()
+    new = sa_key(tmp_path / "new.json", "new@proj.iam.gserviceaccount.com")
+    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(new))
+    assert code == 3 and "The credentials are stored" in err
+    assert "new@proj" in (conf_dir() / "credentials.json").read_text()
+
+
+def test_a_login_google_rejects_leaves_the_stored_login_in_place(
+    monkeypatch, capsys, tmp_path
+):
+    fake_google(monkeypatch, refusing_service(), flow_creds=FlowCreds([READ]))
+    conf_dir().mkdir(parents=True)
+    token = conf_dir() / "google-token.json"
+    token.write_text('{"token": "old"}')
+    secrets = tmp_path / "client.json"
+    secrets.write_text("{}")
+    code, _, err = run(monkeypatch, capsys, "connect", "google", "--oauth", str(secrets))
+    assert code == 2 and "Nothing was stored" in err and str(token) in err
+    assert token.read_text() == '{"token": "old"}'
+
+
+# ---------------------------------------------------------------- secret files and the env file
+def test_a_symlinked_secret_is_written_through_the_link(tmp_path):
+    real = tmp_path / "dotfiles" / "indexwatch.env"
+    real.parent.mkdir()
+    real.write_text("BING_API_KEY=old\n")
+    real.chmod(0o644)
+    link = tmp_path / "conf" / ".env"
+    link.parent.mkdir()
+    link.symlink_to(real)
+    connect.put_env_key(link, "new")
+    assert link.is_symlink() and real.read_text() == "BING_API_KEY=new\n"
+    assert mode(real) == 0o600 and [p.name for p in real.parent.iterdir()] == [real.name]
+
+
+def test_a_dangling_symlink_is_filled_in_at_its_target(tmp_path):
+    link = tmp_path / "credentials.json"
+    link.symlink_to(tmp_path / "vault" / "credentials.json")
+    config.write_private(link, b"{}")
+    assert (
+        link.is_symlink()
+        and (tmp_path / "vault" / "credentials.json").read_bytes() == b"{}"
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "BING_API_KEY=k",
+        "export BING_API_KEY=k",
+        "export\tBING_API_KEY=k",
+        "  export   BING_API_KEY = k  ",
+        "BING_API_KEY = 'k' # note",
+        'BING_API_KEY="k"',
+    ],
+)
+def test_one_env_file_parser_reads_and_replaces_every_spelling(line):
+    path = conf_dir() / ".env"
+    conf_dir().mkdir(parents=True)
+    path.write_text(f"OTHER=1\n{line}\n")
+    assert config.find_bing_key() == "k"
+    connect.put_env_key(path, "fresh")
+    assert path.read_text() == "OTHER=1\nBING_API_KEY=fresh\n"
+    assert config.find_bing_key() == "fresh"
+
+
+def test_commented_and_longer_names_are_not_the_key():
+    conf_dir().mkdir(parents=True)
+    (conf_dir() / ".env").write_text("# BING_API_KEY=a\nBING_API_KEY_OLD=b\n")
+    assert config.find_bing_key() == ""
+
+
+def test_an_env_file_that_is_not_utf8_is_named_by_connect(monkeypatch, capsys):
+    path = latin1_env()
+    before = path.read_bytes()
+    code, _, err = run(
+        monkeypatch, capsys, "connect", "bing", "--key-stdin", stdin=BING_KEY
+    )
+    assert code == 2 and str(path) in err and "not valid UTF-8" in err
+    assert "Traceback" not in err and path.read_bytes() == before
+
+
+def test_an_env_file_that_is_not_utf8_ends_a_command_with_exit_2(monkeypatch, capsys):
+    path = latin1_env()
+    code, out, err = run(monkeypatch, capsys, "sync", "--json")
+    assert code == 2 and str(path) in err and json.loads(out)["exit"] == 2
+
+
+# ---------------------------------------------------------------- doctor and connect messages
+def test_a_credentials_file_that_is_not_a_service_account_key_is_a_setup_error(
+    monkeypatch, capsys
+):
+    rec = fake_google(monkeypatch, Svc([]))
+
+    def malformed(path, scopes):
+        raise ValueError("Service account info was not in the expected format")
+
+    sys.modules[
+        "google.oauth2.service_account"
+    ].Credentials.from_service_account_file = malformed
+    bad = conf_dir() / "adc.json"
+    conf_dir().mkdir(parents=True)
+    bad.write_text('{"type": "authorized_user"}')
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(bad))
+    with pytest.raises(output.Die) as e:
+        google_api.gsc()
+    assert e.value.code == 2 and config.unreadable_key(bad) in e.value.text
+    assert "indexwatch connect google" in e.value.text and not rec.built
+    code, out, err = run(monkeypatch, capsys, "google", "perf", "--json")
+    assert code == 2 and json.loads(out)["exit"] == 2 and "cannot be read" in err
+
+
+def test_a_stored_login_with_missing_fields_is_the_same_setup_error(monkeypatch):
+    fake_google(monkeypatch, Svc([]))
+
+    def malformed(path, scopes=None):
+        raise ValueError("missing fields refresh_token")
+
+    sys.modules[
+        "google.oauth2.credentials"
+    ].Credentials.from_authorized_user_file = malformed
+    conf_dir().mkdir(parents=True)
+    (conf_dir() / "google-token.json").write_text("{}")
+    with pytest.raises(output.Die) as e:
+        google_api.gsc()
+    assert (
+        e.value.code == 2 and "cannot be read as a service account key" in e.value.text
+    )
+
+
+def test_connect_bing_without_a_terminal_names_key_stdin(monkeypatch, capsys):
+    monkeypatch.setattr(
+        connect.getpass, "getpass", lambda *a: pytest.fail("must not ask")
+    )
+    code, out, err = run(monkeypatch, capsys, "connect", "bing", "--json", stdin="")
+    assert code == 2 and "--key-stdin" in err and json.loads(out)["exit"] == 2
+    assert not (conf_dir() / ".env").exists()
+
+
+def test_connect_google_without_an_answer_names_key_file(monkeypatch, capsys):
+    fake_google(monkeypatch, Svc([]))
+    code, _, err = run(monkeypatch, capsys, "connect", "google", stdin="")
+    assert code == 2 and "--key-file PATH" in err
+
+
+@pytest.mark.parametrize(
+    "declared, answers, want",
+    [
+        (["https://a.dev/s.xml"], {}, False),
+        (
+            ["https://a.dev/s.xml"],
+            {"https://a.dev/s.xml": (200, "<h1>Not found</h1>")},
+            False,
+        ),
+        (["https://a.dev/s.xml"], {"https://a.dev/s.xml": (200, SITEMAP_XML)}, True),
+        (
+            ["https://a.dev/s.xml"],
+            {"https://a.dev/s.xml": (200, "<sitemapindex></sitemapindex>")},
+            True,
+        ),
+        (
+            ["https://a.dev/gone.xml", "https://a.dev/s.xml"],
+            {"https://a.dev/s.xml": (200, SITEMAP_XML)},
+            True,
+        ),
+        ([], {"https://a.dev/sitemap.xml": (200, "Not found, but friendly")}, False),
+        ([], {"https://a.dev/sitemap.xml": (200, SITEMAP_XML)}, True),
+        (
+            ["https://a.dev/s.xml"],
+            {
+                "https://a.dev/s.xml": (
+                    200,
+                    '<sm:urlset xmlns:sm="http://www.sitemaps.org/schemas/sitemap/0.9"/>',
+                )
+            },
+            True,
+        ),
+        ([], {}, False),
+    ],
+)
+def test_a_sitemap_is_found_only_when_it_answers_with_a_sitemap(
+    monkeypatch, declared, answers, want
+):
+    sitemap_published(monkeypatch, answers=answers, declared=declared)
+    assert (doctor.sitemap_locs("https://a.dev/") is not None) is want
+
+
+def test_the_stored_key_note_calls_a_broken_variable_a_problem(
+    monkeypatch, capsys, tmp_path
+):
+    fake_google(monkeypatch, Svc(entries(("sc-domain:a.dev", "siteOwner"))))
+    key = sa_key(tmp_path / "k.json")
+    gone = tmp_path / "gone.json"
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(gone))
+    code, out, _ = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    assert code == 0 and f"{gone}, which is not a readable file" in out
+    assert "cannot use this file until that is fixed" in out
+    assert "is used before this file" not in out
+
+
+def test_the_stored_key_note_names_a_working_variable(monkeypatch, capsys, tmp_path):
+    fake_google(monkeypatch, Svc(entries(("sc-domain:a.dev", "siteOwner"))))
+    key = sa_key(tmp_path / "k.json")
+    other = sa_key(tmp_path / "other.json")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(other))
+    _, out, _ = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    assert f"GOOGLE_APPLICATION_CREDENTIALS is set to {other} and is used before" in out
+
+
+def test_the_login_note_calls_a_broken_variable_a_problem(monkeypatch, capsys, tmp_path):
+    fake_google(
+        monkeypatch,
+        Svc(entries(("sc-domain:a.dev", "siteOwner"))),
+        flow_creds=FlowCreds([READ]),
+    )
+    secrets = tmp_path / "client.json"
+    secrets.write_text("{}")
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(tmp_path / "gone.json"))
+    code, out, _ = run(monkeypatch, capsys, "connect", "google", "--oauth", str(secrets))
+    assert code == 0 and "not a readable file" in out and "cannot use this login" in out
+
+
+def test_the_google_messages_do_not_point_at_steps_that_are_not_on_screen(
+    monkeypatch, capsys, tmp_path
+):
+    class Boom(Exception):
+        resp = types.SimpleNamespace(status=403)
+        content = b'{"error": {"message": "API has not been used in project"}}'
+
+    svc = Svc([])
+    svc.sites = lambda: types.SimpleNamespace(
+        list=lambda: types.SimpleNamespace(
+            execute=lambda: (_ for _ in ()).throw(Boom("x"))
+        )
+    )
+    fake_google(monkeypatch, svc)
+    key = sa_key(tmp_path / "k.json")
+    _, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    assert "step" not in err and "Google Search Console API" in err
+    other = tmp_path / "o.json"
+    other.write_text('{"type": "service_account"}')
+    _, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(other))
+    assert "not a service account key" in err and "step" not in err
+
+
+def test_the_google_steps_name_the_key_creation_policy_and_the_way_around_it(
+    monkeypatch, capsys, tmp_path
+):
+    fake_google(monkeypatch, Svc([]))
+    monkeypatch.setattr("builtins.input", lambda *a: str(tmp_path / "none.json"))
+    _, out, _ = run(monkeypatch, capsys, "connect", "google")
+    assert "iam.disableServiceAccountKeyCreation" in out
+    assert "indexwatch connect google --oauth FILE" in out
+
+
+def test_a_login_that_sees_no_property_is_told_to_log_in_with_the_owner(
+    monkeypatch, capsys, tmp_path
+):
+    fake_google(monkeypatch, Svc([]), flow_creds=FlowCreds([READ]))
+    secrets = tmp_path / "client.json"
+    secrets.write_text("{}")
+    _, out, _ = run(monkeypatch, capsys, "connect", "google", "--oauth", str(secrets))
+    assert "cannot see any Search Console property" in out
+    assert "Log in with the Google account that owns the property" in out
+    assert "Add this e-mail" not in out
+    _, out, _ = run(monkeypatch, capsys, "doctor")  # the login just stored
+    assert "works, but sees no property. Log in with the Google account" in out
+    assert "Add that address" not in out

@@ -1,0 +1,194 @@
+"""The hand-kept URL list: read it, compare it with the sitemap URLs, write it. It does not depend on the engines."""
+
+import codecs
+import os
+import re
+import shutil
+import urllib.parse
+from pathlib import Path
+
+from indexwatch import output, urltools
+
+
+def read_list(path):
+    """The URLs of the list, in order; a line may carry a note after the URL, and comment lines are not URLs."""
+    if not Path(path).exists():
+        output.die(f"URL list not found: {path}")
+    return [u for u in map(list_url, read_list_lines(path)[0]) if urltools.is_url(u)]
+
+
+def list_key(u):
+    """The identity of a URL in the list: lower-case scheme and host, upper-case percent escapes, and "/" for an empty path (RFC 3986)."""
+    parts = urllib.parse.urlsplit(u)
+    path = parts.path or ("" if parts.query else "/")
+    canon = parts._replace(
+        scheme=parts.scheme.lower(),
+        netloc=parts.netloc.lower() if "@" not in parts.netloc else parts.netloc,
+        path=path,
+    ).geturl()
+    return re.sub(r"%[0-9a-fA-F]{2}", lambda m: m.group().upper(), canon)
+
+
+def list_url(line):
+    """The URL of a list line is its first token, the rest is the author's note."""
+    return (line.split() or [""])[0]
+
+
+def plan_list(lines, sitemap):
+    """Plain-data plan for the Bing URL list. Blank and non-URL lines are kept as they are."""
+    sm = {list_key(u) for u in sitemap}
+    sm_by_norm = {}
+    for u in sm:
+        sm_by_norm.setdefault(urltools.norm(u), u)
+    kept, remove = [], []
+    seen, seen_by_norm = set(), {}
+    for line in lines:
+        tok = list_url(line)
+        if not urltools.is_url(tok):
+            kept.append(line)
+            continue
+        if "#" in tok:  # list_key drops an empty fragment, so ask the line
+            remove.append({"line": tok, "reason": "fragment"})
+            continue
+        u = list_key(tok)
+        if u in seen:
+            why = "duplicate"
+        elif u not in sm and (
+            sm_by_norm.get(urltools.norm(u), u) != u
+            or seen_by_norm.get(urltools.norm(u), u) != u
+        ):
+            why = "slash variant"
+        else:
+            why = None
+        seen.add(u)
+        seen_by_norm.setdefault(urltools.norm(u), u)
+        if why:
+            remove.append({"line": tok, "reason": why})
+        else:
+            kept.append(line)
+    have = {list_key(list_url(x)) for x in kept}
+    add = [u for u in dict.fromkeys(sitemap) if list_key(u) not in have]
+    stale = [
+        list_url(x)
+        for x in kept
+        if urltools.is_url(list_url(x)) and list_key(list_url(x)) not in sm
+    ]
+    last_of_host = {}
+    for k, x in enumerate(kept):
+        last_of_host[urllib.parse.urlsplit(list_url(x)).netloc] = k
+    out_lines = list(kept)
+    new_for_host = {}
+    for u in add:
+        new_for_host.setdefault(urllib.parse.urlsplit(u).netloc, []).append(u)
+    # insert from the back so earlier positions stay valid
+    inserts = sorted(
+        (
+            (last_of_host.get(host, len(kept) - 1), us)
+            for host, us in new_for_host.items()
+        ),
+        key=lambda x: x[0],
+    )
+    for at, us in reversed(inserts):
+        out_lines[at + 1 : at + 1] = us
+    return {"add": add, "remove": remove, "stale": stale, "lines": out_lines}
+
+
+def read_list_lines(path):
+    """(lines, newline, bom) of the URL list; lines split only on \\n or \\r\\n."""
+    raw = Path(path).read_bytes()
+    text = raw.decode("utf-8-sig")
+    lines = re.split(r"\r?\n", text)
+    if lines[-1] == "":
+        lines.pop()
+    return lines, "\r\n" if "\r\n" in text else "\n", raw.startswith(codecs.BOM_UTF8)
+
+
+def write_list(path, lines, newline, bom):
+    """Replace the list with `lines` through a .tmp file; the previous content goes to .bak."""
+    bak, tmp = path.with_name(path.name + ".bak"), path.with_name(path.name + ".tmp")
+    body = newline.join(lines) + newline
+    try:
+        tmp.write_bytes((codecs.BOM_UTF8 if bom else b"") + body.encode("utf-8"))
+        shutil.copymode(path, tmp)
+        bak.write_bytes(path.read_bytes())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def list_findings(path, sitemap, failed):
+    """The state of the Bing URL list as findings (source List)."""
+    where = str(path)
+    if not Path(path).exists():
+        return [
+            output.fnd(
+                "list-file-missing",
+                "info",
+                "List",
+                where,
+                "Bing URL list not found",
+                "set url_list in the config",
+            )
+        ]
+    if failed:
+        return [
+            output.fnd(
+                "list-not-compared",
+                "info",
+                "List",
+                where,
+                f"list not compared: could not fetch {', '.join(urltools.bare(x) for x in failed)}",
+                "rerun when the sitemap answers",
+            )
+        ]
+    plan = plan_list(read_list_lines(path)[0], sitemap)
+    how = "indexwatch list sync (dry run) / indexwatch list sync --apply"
+    frag = [r for r in plan["remove"] if r["reason"] == "fragment"]
+    dup = [r for r in plan["remove"] if r["reason"] != "fragment"]
+    f = []
+    if frag:
+        f.append(
+            output.fnd(
+                "list-fragments",
+                "warning",
+                "List",
+                where,
+                f"{len(frag)} list lines are fragment URLs",
+                how,
+            )
+        )
+    if dup:
+        f.append(
+            output.fnd(
+                "list-duplicates",
+                "warning",
+                "List",
+                where,
+                f"{len(dup)} list lines are duplicates or slash variants",
+                how,
+            )
+        )
+    if plan["add"]:
+        f.append(
+            output.fnd(
+                "list-urls-missing",
+                "info",
+                "List",
+                where,
+                f"{len(plan['add'])} sitemap URLs missing from the Bing list",
+                how,
+            )
+        )
+    if plan["stale"]:
+        f.append(
+            output.fnd(
+                "list-stale",
+                "info",
+                "List",
+                where,
+                f"{len(plan['stale'])} list lines not in any sitemap",
+                how,
+            )
+        )
+    return f

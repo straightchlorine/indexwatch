@@ -1,0 +1,442 @@
+"""The only commands that write outside the tool's own files (`submit`, `bing submit`, `list sync`), and writes.log."""
+
+import datetime
+import json
+import os
+from pathlib import Path
+
+from rich.markup import escape
+
+from indexwatch import (
+    bing_api,
+    config,
+    engines,
+    google_api,
+    output,
+    store,
+    url_list,
+    urltools,
+    web,
+)
+
+
+def send(name, method, body):
+    """Send one Bing submission and log it. Returns "submitted" or what went wrong."""
+    code, resp = bing_api.bing(
+        method, body, tries=1
+    )  # no retry on a POST: after a read timeout it may have gone through and spent quota
+    res = "submitted" if code == 200 else f"HTTP {code} {resp}"
+    what = body["feedUrl"] if "feedUrl" in body else f"{len(body['urlList'])} urls"
+    output.progress(
+        f"{method} {body['siteUrl']} {what}: {res}"
+    )  # logged now, so a later crash still leaves the record
+    log_write(name, f"bing {method} {body['siteUrl']} {what}", res)
+    return res
+
+
+def plan_bing_submit(a, urls, reserve):
+    """Work out (and with --apply do) the Bing sitemap submissions, and with `urls` the URL submissions, which
+    leave `reserve` of the day's quota unused."""
+    sites = bing_api.bing_sites()
+    name = output.command_name(a)
+    d = {
+        "apply": a.apply,
+        "stale_days": a.stale_days,
+        "reserve": reserve,
+        "sitemaps": [],
+        "urls": [],
+    }
+    with output.err.status("planning"):
+        for site in sites:
+            d["sitemaps"] += plan_sitemaps(a, name, site)
+            if urls:
+                d["urls"].append(plan_urls(a, name, site, reserve))
+    return d
+
+
+def plan_sitemaps(a, name, site):
+    """The rows for the sitemaps of a site that Bing should read again; with --apply each is submitted."""
+    rows, feeds_ok = bing_api.bing_ok("GetFeeds", siteUrl=site)
+    if not feeds_ok:
+        return [
+            {
+                "site": site,
+                "sitemap": "-",
+                "reason": "could not read Bing's sitemaps: sitemap submissions skipped",
+                "result": None,
+            }
+        ]
+    feeds = {f["Url"]: f for f in rows}
+    planned = []
+    for sm in web.sitemaps_of(site):
+        if why := sitemap_reason(a, feeds.get(sm)):
+            result = (
+                send(name, "SubmitFeed", {"siteUrl": site, "feedUrl": sm})
+                if a.apply
+                else None
+            )
+            planned.append(
+                {"site": site, "sitemap": sm, "reason": why, "result": result}
+            )
+    return planned
+
+
+def sitemap_reason(a, feed):
+    """Why Bing should read the sitemap again, or None. feed = Bing's row for it, None when Bing has none."""
+    if feed is None:
+        return "not submitted to Bing yet"
+    if feed["Status"] != "Success":
+        return f"status {feed['Status']}"
+    if a.force:
+        return "--force"
+    n = bing_api.bing_days_ago(feed["LastCrawled"])
+    if n is None:
+        return "never crawled"
+    return f"last crawled {n} days ago" if n > a.stale_days else None
+
+
+def plan_urls(a, name, site, reserve):
+    """The URL submission for a site: the sitemap URLs Bing should look at again, as many as the quota leaves room for."""
+    q = bing_api.bing_quota(site)
+    if q is None:
+        return {
+            "site": site,
+            "quota": None,
+            "candidates": [],
+            "room": 0,
+            "result": None,
+            "skipped": "quota unavailable: URL submissions skipped",
+        }
+    quota = q["DailyQuota"]
+    cands, unchecked = url_candidates(a, site)
+    if unchecked:
+        output.FAILS.append(
+            f"Bing GetUrlInfo: {len(unchecked)} URLs of {urltools.bare(site)} not checked ({unchecked[0]})"
+        )
+    room = max(0, quota - reserve)
+    res = (
+        send(
+            name,
+            "SubmitUrlBatch",
+            {"siteUrl": site, "urlList": [c["url"] for c in cands[:room]]},
+        )
+        if a.apply and cands[:room]
+        else None
+    )
+    return {
+        "site": site,
+        "quota": quota,
+        "candidates": cands,
+        "room": room,
+        "result": res,
+    }
+
+
+def url_candidates(a, site):
+    """([{url, reason}] of the sitemap URLs to submit, why each URL that Bing could not be asked about was not checked)."""
+    cands, unchecked = [], []
+    for sm in web.sitemaps_of(site):
+        for loc, lm in web.sitemap_urls(sm):
+            cols, why = bing_api.bing_lookup_values(*bing_api.url_info(site, loc))
+            if cols is None:
+                unchecked.append(why)
+            elif reason := url_reason(cols, lm, a.stale_days):
+                cands.append({"url": loc, "reason": reason})
+    return cands, unchecked
+
+
+def url_reason(cols, lastmod, stale_days):
+    """Why Bing should look at the page again, or None. cols = what Bing knows of it, lastmod = its sitemap date."""
+    if not cols["b_known"]:
+        return "unknown to Bing"
+    if cols["b_crawled"] is None:
+        return "never crawled"
+    crawled = datetime.date.fromisoformat(cols["b_crawled"])
+    if (when := web.lastmod_date(lastmod)) and crawled < when:
+        return f"changed {lastmod[:10]}, crawled {crawled}"
+    if (config.TODAY - crawled).days > stale_days:
+        return f"last crawled {crawled}"
+    return None
+
+
+def show_bing_submit(d):
+    output.out.print(
+        "[bold green]APPLY[/]"
+        if d["apply"]
+        else "[bold yellow]DRY RUN[/] nothing is submitted; add --apply",
+        f"- stale after {d['stale_days']} days\n",
+    )
+    show_results(d["sitemaps"], ("site", "sitemap", "reason", "result"))
+    for u in d["urls"]:
+        if u.get("skipped"):
+            output.out.print(
+                f"\n{output.short(u['site'])}: [red]{escape(u['skipped'])}[/]"
+            )
+            continue
+        output.out.print(
+            f"\n{output.short(u['site'])}: {len(u['candidates'])} URL candidates, quota left {u['quota']} (reserve {d['reserve']}), "
+            f"submitting {min(len(u['candidates']), u['room'])}  {fmt_result(u['result'])}"
+        )
+        for i, c in enumerate(u["candidates"]):
+            output.out.print(
+                f"  {'' if i < u['room'] else '[red]SKIPPED (quota)[/] '}{output.short(c['url'])}  [dim]({escape(c['reason'])})[/]"
+            )
+
+
+def fmt_result(res):
+    return (
+        "-"
+        if res is None
+        else "[green]submitted[/]"
+        if res == "submitted"
+        else f"[red]{escape(res)}[/]"
+    )
+
+
+def show_results(rows, cols):
+    """Table of planned submissions; cols are data keys."""
+    t = output.table(*cols)
+    for r in rows:
+        t.add_row(
+            *(
+                output.short(r[c])
+                if c in ("site", "sitemap")
+                else fmt_result(r[c])
+                if c == "result"
+                else escape(r[c])
+                for c in cols
+            )
+        )
+    output.out.print(t if t.row_count else "[green]no sitemap needs resubmitting[/]")
+
+
+def failed(rows):
+    return any(r["result"] not in (None, "submitted") for r in rows)
+
+
+def cmd_bing_submit(a):
+    d = plan_bing_submit(a, a.urls, a.reserve)
+    return output.finish(
+        a, d, show_bing_submit, 1 if failed(d["sitemaps"] + d["urls"]) else 0
+    )
+
+
+def google_sites(props, sites):
+    """[(site, its sitemaps, its Search Console property or None)]. The property is the one of the scheme of the
+    pages, which their sitemaps show: a Bing site may be http:// while the sitemap and the pages are https://."""
+    rows = []
+    for site in sites:
+        sitemaps = web.sitemaps_of(site)
+        rows.append(
+            (
+                site,
+                sitemaps,
+                google_api.property_of(urltools.page_base(site, sitemaps), props),
+            )
+        )
+    return rows
+
+
+def google_sitemap_reason(a, m):
+    """Why Google should read the sitemap again, or None. m = Search Console's row for it, None when it has none."""
+    n = (
+        (config.TODAY - datetime.date.fromisoformat(m["lastDownloaded"][:10])).days
+        if m and m.get("lastDownloaded")
+        else None
+    )
+    if m is None:
+        return "not in Search Console"
+    if m.get("isPending"):
+        return "pending"
+    if a.force:
+        return "--force"
+    return f"last read {n} days ago" if n is not None and n > a.stale_days else None
+
+
+def send_google(svc, prop, sitemap):
+    """Submit one sitemap to Search Console and log it. Returns "submitted" or what went wrong."""
+    try:
+        google_api.ex(svc.sitemaps().submit(siteUrl=prop, feedpath=sitemap))
+        res = "submitted"
+    except Exception as e:
+        res = output.msg(e, 80)
+    output.progress(f"Google submit {sitemap}: {res}")
+    log_write("submit", f"google {prop} {sitemap}", res)
+    return res
+
+
+def plan_google_submit(a, svc, known, sites):
+    """(the rows for the Google sitemaps to read again, the sites with no Search Console property); with --apply
+    each row is submitted. known = {property: {sitemap: its Search Console row}}, sites = google_sites()."""
+    rows, no_property = [], []
+    for site, sitemaps, prop in sites:
+        if prop is None:
+            no_property.append(urltools.bare(site).rstrip("/"))
+            continue
+        for sm in sitemaps:
+            if why := google_sitemap_reason(a, known[prop].get(sm)):
+                res = send_google(svc, prop, sm) if a.apply else None
+                rows.append({"sitemap": sm, "reason": why, "result": res})
+    return rows, no_property
+
+
+def show_submit(d):
+    for name in d["not_connected"]:
+        how = config.bing_how() if name == "Bing" else config.google_how()
+        output.out.print(
+            f"[yellow]{name} is not connected: skipped.[/]\n[dim]{escape(how)}[/]\n"
+        )
+    if d["bing"]:
+        output.out.print("[bold]BING[/]")
+        show_bing_submit(d["bing"])
+    if d["google"] is not None:
+        output.out.print(
+            "\n[bold]GOOGLE[/] [dim](writing needs Full permission for the service account in Search Console)[/]"
+        )
+        show_results(d["google"], ("sitemap", "reason", "result"))
+        for host in d["no_property"]:
+            output.out.print(
+                f"[yellow]{escape(host)}[/]: not in Search Console, skipped"
+            )
+
+
+def cmd_submit(a):
+    """Resubmit sitemaps to Bing and Google (dry run unless --apply)."""
+    d = {
+        "apply": a.apply,
+        "bing": None,
+        "google": None,
+        "no_property": [],
+        "not_connected": [],
+    }
+    bing_on, google_on = config.bing_connected(), config.google_connected()
+    if a.bing_only and not bing_on:
+        config.bing_key()  # exit 2 with the message
+    if a.google_only and not google_on:
+        config.need_google()
+    if not bing_on and not google_on:
+        output.die(
+            "neither engine is connected. Connect one or both:\n"
+            "  indexwatch connect bing\n  indexwatch connect google\n"
+            "To see what is set up: indexwatch doctor"
+        )
+    do_bing, do_google = bing_on and not a.google_only, google_on and not a.bing_only
+    d["not_connected"] = [
+        n
+        for n, on, left_out in (
+            ("Bing", bing_on, a.google_only),
+            ("Google", google_on, a.bing_only),
+        )
+        if not on and not left_out
+    ]
+    if do_google:  # a config problem must fail before the first write, so Google is set up before Bing submits anything
+        svc = google_api.gsc(write=a.apply)
+        sites = google_sites(google_api.gsc_props(svc), engines.all_sites())
+        known = {
+            p: {m["path"]: m for m in google_api.gsc_sitemaps(svc, p)}
+            for p in {prop for _, _, prop in sites} - {None}
+        }
+    if do_bing:
+        d["bing"] = plan_bing_submit(a, False, 5)
+    if do_google:
+        d["google"], d["no_property"] = plan_google_submit(a, svc, known, sites)
+    bad = failed(
+        (d["bing"] or {"sitemaps": [], "urls": []})["sitemaps"] + (d["google"] or [])
+    )
+    return output.finish(a, d, show_submit, 1 if bad else 0)
+
+
+def sitemap_scan():
+    """([every sitemap URL, in order, unique], [sitemaps that failed])."""
+    urls, failed = [], []
+    for site in engines.all_sites():
+        for _sm, rows in web.site_sitemaps(site, failed):
+            urls += [loc for loc, _ in rows or []]
+    return list(dict.fromkeys(urls)), failed
+
+
+def cmd_list_sync(a):
+    path = Path(
+        a.list or config.CFG["url_list"]
+    ).resolve()  # a symlinked list is written through the link
+    if not path.exists():
+        output.die(f"URL list not found: {path}")
+    with output.err.status("reading sitemaps"):
+        sitemap, failed = sitemap_scan()
+    lines, newline, bom = url_list.read_list_lines(path)
+    plan = url_list.plan_list(lines, sitemap)
+    todo = bool(plan["add"] or plan["remove"])
+    written = False
+    if (
+        a.apply and todo and not failed
+    ):  # with a sitemap missing the add set may be incomplete: write nothing
+        url_list.write_list(path, plan["lines"], newline, bom)
+        written = True
+        log_write(
+            "list sync",
+            str(path),
+            f"written: {len(plan['add'])} added, {len(plan['remove'])} removed",
+        )
+    d = {
+        "list": str(path),
+        "apply": a.apply,
+        "written": written,
+        "failed_sitemaps": failed,
+        "add": plan["add"],
+        "remove": plan["remove"],
+        "stale": plan["stale"],
+    }
+
+    def render(d):
+        output.out.print(
+            "[bold green]APPLY[/]"
+            if d["apply"]
+            else "[bold yellow]DRY RUN[/] nothing is written; add --apply",
+            f"- {escape(d['list'])}\n",
+        )
+        for u in d["add"]:
+            output.out.print(f"[green]ADD   [/] {escape(u)}")
+        for r in d["remove"]:
+            output.out.print(
+                f"[red]REMOVE[/] {escape(r['line'])}  [dim]({r['reason']})[/]"
+            )
+        for u in d["stale"]:
+            output.out.print(
+                f"[yellow]STALE [/] {escape(u)}  [dim](not in any sitemap; kept)[/]"
+            )
+        output.out.print(
+            f"\n{len(d['add'])} to add, {len(d['remove'])} to remove, {len(d['stale'])} stale (never removed)"
+        )
+        if d["written"]:
+            output.out.print(
+                f"[green]written[/], previous content in {escape(d['list'])}.bak"
+            )
+        for sm in d["failed_sitemaps"]:
+            output.out.print(
+                f"[red]could not fetch sitemap[/] {escape(sm)}: the add list may be incomplete"
+                + (", nothing written" if d["apply"] else "")
+            )
+
+    return output.finish(a, d, render, 3 if failed else 1 if todo and not a.apply else 0)
+
+
+def log_write(command, target, result):
+    """Append one line to writes.log in the data directory: what a command wrote outside the tool's own files."""
+    line = json.dumps(
+        {
+            "time": config.utc_now(),
+            "command": command,
+            "target": target,
+            "result": output.redact(result),
+        }
+    )
+    try:
+        folder = Path(config.CFG["data_dir"])
+        store.private_dir(folder)
+        fd = os.open(
+            folder / "writes.log", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600
+        )
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError as e:
+        output.err.print(f"[red]could not write writes.log:[/] {escape(str(e))}")

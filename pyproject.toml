@@ -13,6 +13,8 @@ keywords = ["seo", "bing-webmaster", "google-search-console", "sitemap", "indexi
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -123,6 +125,7 @@ python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
 asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["error"]
 addopts = [
     "--cov=indexwatch",
     "--cov-report=term-missing",

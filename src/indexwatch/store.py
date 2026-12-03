@@ -1,10 +1,11 @@
 """The history database: one SQLite file holding the snapshots that `sync` takes.
 
-A leaf module: it knows nothing of cli. Plain functions and SQL; the caller decides
+A leaf module: it imports no other module of the package. Plain functions and SQL; the caller decides
 when to commit, except where a function says it commits.
 """
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 from urllib.parse import quote
@@ -12,11 +13,10 @@ from urllib.parse import quote
 BUSY_SECONDS = (
     30  # how long a second indexwatch waits for the writer before "database is locked"
 )
+STAMP = "%Y-%m-%dT%H:%M:%SZ"  # how every time in the history is written
 RESUME_HOURS = 24  # an unfinished snapshot older than this is not continued
 
-VERSION = (
-    1  # PRAGMA user_version; when the tables change, bump it and migrate in open_db
-)
+VERSION = 2  # PRAGMA user_version; when the tables change, bump it, add a line to MIGRATIONS and edit SCHEMA
 
 # the page columns after the key: what a new page row copies from the URL's latest earlier row
 VALUES = (
@@ -44,10 +44,27 @@ VALUES = (
 )
 PAGE_COLS = ("snapshot_id", "url", "host", "lastmod", *VALUES)
 
+TABLES = ("snapshot", "tracked", "site", "page", "finding", "inspect_calls")
+SINCE = {
+    "inspect_calls": 2
+}  # the version that added a table; the others are there from version 1
+LOCK_FILE = "sync.lock"
+
 # what one Google lookup of a URL makes (its place is the URL without the scheme); the sitemap findings are not
 URL_GOOGLE = "source='Google' AND code NOT LIKE 'google-sitemap-%'"
 
-SCHEMA = """
+# the Google URL inspections made per day and Search Console property, whatever snapshot they were for
+INSPECT_CALLS = """
+CREATE TABLE IF NOT EXISTS inspect_calls(
+    day      TEXT NOT NULL,   -- YYYY-MM-DD
+    property TEXT NOT NULL,
+    calls    INTEGER NOT NULL,
+    PRIMARY KEY (day, property)
+) WITHOUT ROWID;
+"""
+
+SCHEMA = (
+    """
 BEGIN;
 CREATE TABLE IF NOT EXISTS snapshot(
     id       INTEGER PRIMARY KEY,
@@ -101,13 +118,36 @@ CREATE TABLE IF NOT EXISTS finding(
     action      TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS finding_snapshot ON finding(snapshot_id, host);
-PRAGMA user_version = 1;
+"""
+    + INSPECT_CALLS
+    + """
+PRAGMA user_version = 2;
 COMMIT;
 """
+)
+
+# what takes a database at the given user_version one version up
+MIGRATIONS = {
+    1: """
+BEGIN;
+-- a site row with only the day's failed inspections (what version 1 kept meanwhile) is no site
+DELETE FROM site WHERE data NOT LIKE '%"pages"%';
+"""
+    + INSPECT_CALLS
+    + """
+PRAGMA user_version = 2;
+COMMIT;
+""",
+}
 
 
 class StoreError(Exception):
     """The database cannot be used: a file problem, or written by a newer version."""
+
+
+def minute(stamp):
+    """A time of the history as it is shown: to the minute, `2026-11-14 09:30`."""
+    return stamp[:16].replace("T", " ")
 
 
 def private_dir(folder):
@@ -134,19 +174,48 @@ def open_db(folder):
                 "PRAGMA journal_mode=WAL"
             )  # a reader can read while a sync writes
             path.chmod(0o600)
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version > VERSION:
-                raise StoreError(
-                    f"{path} has schema version {version}; this indexwatch knows {VERSION}"
-                )
+            version = checked_version(conn, path)
             if version == 0:
                 conn.executescript(SCHEMA)
+            for old in range(version, VERSION) if version else ():
+                conn.executescript(MIGRATIONS[old])
         except BaseException:
             conn.close()
             raise
     except (OSError, sqlite3.Error) as e:
         raise StoreError(f"cannot open the history database in {folder}: {e}") from e
     return conn
+
+
+def checked_version(conn, path):
+    """The PRAGMA user_version of an open history.db, once the file is known to fit it: not written by a newer
+    version, no tables at version 0 (a new file), every table of its version. Else StoreError."""
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > VERSION:
+        raise StoreError(
+            f"{path} has schema version {version}; this indexwatch knows {VERSION}"
+        )
+    have = {
+        r[0]
+        for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+    if version == 0 and have:
+        raise StoreError(
+            f"{path} is not an indexwatch history database. Move it aside to start a new one."
+        )
+    if version and (missing := {t for t in TABLES if SINCE.get(t, 1) <= version} - have):
+        raise StoreError(
+            f"{path} is damaged (no table {', '.join(sorted(missing))}). Move it aside to start a new one."
+        )
+    return version
+
+
+def has_wal(path):
+    """The history.db at `path` has a write-ahead log with commits in it (an immutable read would miss them)."""
+    wal = path.with_name(f"{path.name}-wal")
+    return wal.exists() and wal.stat().st_size > 0
 
 
 def open_ro(folder):
@@ -168,6 +237,11 @@ def open_ro(folder):
         raise StoreError(f"cannot open the history database in {folder}: {e}") from e
     error = None
     for options in ("mode=ro", "mode=ro&immutable=1"):
+        if "immutable" in options and has_wal(path):
+            raise StoreError(
+                f"{path} has changes that are only in {path.name}-wal, and its folder cannot be written to. "
+                "Make the folder writable, then try again."
+            )
         try:
             conn = sqlite3.connect(f"file:{quote(str(path))}?{options}", uri=True)
         except sqlite3.Error as e:
@@ -175,15 +249,9 @@ def open_ro(folder):
             continue
         try:
             conn.row_factory = sqlite3.Row
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version > VERSION:
-                raise StoreError(
-                    f"{path} has schema version {version}; this indexwatch knows {VERSION}"
-                )
-            if version == 0:
+            if checked_version(conn, path) == 0:
                 conn.close()
                 return empty()
-            conn.execute("SELECT 1 FROM snapshot LIMIT 1")
             return conn
         except sqlite3.Error as e:
             error = e
@@ -192,6 +260,48 @@ def open_ro(folder):
             conn.close()
             raise
     raise StoreError(f"cannot open the history database in {folder}: {error}")
+
+
+# ---------------------------------------------------------------- one sync at a time
+def lock_sync(folder, shared=False):
+    """Take the sync lock of <folder>: a SQLite file held open with a lock the system drops when the process
+    ends, however it ends. Returns the connection (close it to release the lock), or None when another process
+    holds the lock. `shared` only asks whether a sync holds it, and does not keep out another one."""
+    folder = Path(folder)
+    try:
+        private_dir(folder)
+        path = folder / LOCK_FILE
+        conn = sqlite3.connect(path, timeout=0, isolation_level=None)
+        try:
+            path.chmod(0o600)
+            conn.execute("BEGIN" if shared else "BEGIN EXCLUSIVE")
+            # a deferred BEGIN (the shared lock) takes its lock only at the first read
+            conn.execute("SELECT count(*) FROM sqlite_master").fetchall()
+        except sqlite3.OperationalError as e:
+            conn.close()
+            if e.sqlite_errorcode in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                return None
+            raise
+        except BaseException:
+            conn.close()
+            raise
+    except (OSError, sqlite3.Error) as e:
+        raise StoreError(f"cannot take the sync lock in {folder}: {e}") from e
+    return conn
+
+
+def sync_running(folder):
+    """Another process is syncing into <folder> right now. False when it cannot be told (nothing is created)."""
+    if not (Path(folder) / LOCK_FILE).exists():
+        return False
+    try:
+        probe = lock_sync(folder, shared=True)
+    except StoreError:
+        return False
+    if probe is None:
+        return True
+    probe.close()
+    return False
 
 
 # ---------------------------------------------------------------- tracked sites
@@ -213,7 +323,7 @@ def open_snapshot(conn, now):
     transaction, so two processes starting together do not both insert. Commits."""
     conn.commit()
     cutoff = conn.execute(
-        "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ?, ?)", (now, f"-{RESUME_HOURS} hours")
+        "SELECT strftime(?, ?, ?)", (STAMP, now, f"-{RESUME_HOURS} hours")
     ).fetchone()[0]
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -261,14 +371,21 @@ def last_hosts(conn):
     ]
 
 
-def inspected_by_host(conn, day):
-    """{host: number of different URLs with a Google inspection dated `day`}, in any snapshot (the Search Console
-    daily limit is per property, and a property covers hosts)."""
-    return dict(
-        conn.execute(
-            "SELECT host, count(DISTINCT url) FROM page WHERE g_checked=? GROUP BY host",
-            (day,),
-        ).fetchall()
+def inspect_calls(conn, day, prop):
+    """How many Google URL inspections the property had on `day`, answered or failed, in any snapshot (the Search
+    Console daily limit is per property, and a property covers hosts)."""
+    row = conn.execute(
+        "SELECT calls FROM inspect_calls WHERE day=? AND property=?", (day, prop)
+    ).fetchone()
+    return row[0] if row else 0
+
+
+def count_inspect_call(conn, day, prop):
+    """Count one more inspection call of the property on `day`. The caller commits it with the page row."""
+    conn.execute(
+        "INSERT INTO inspect_calls VALUES (?, ?, 1) "
+        "ON CONFLICT(day, property) DO UPDATE SET calls=calls+1",
+        (day, prop),
     )
 
 
@@ -300,20 +417,15 @@ def set_pages(conn, snap, host, urls):
     }
     urls = {u: lm for u, lm in urls.items() if u not in taken}
     cols = ", ".join(VALUES)
+    copied = []
     for url, lastmod in urls.items():
-        copied = conn.execute(
+        if conn.execute(
             f"INSERT OR IGNORE INTO page(snapshot_id, url, host, lastmod, {cols}) "
             f"SELECT ?, url, ?, ?, {cols} FROM page WHERE url=? AND snapshot_id<? "
             "ORDER BY snapshot_id DESC LIMIT 1",
             (snap, host, lastmod, url, snap),
-        ).rowcount
-        if copied:
-            conn.execute(
-                "INSERT INTO finding SELECT ?, code, severity, source, ?, place, finding, action FROM finding "
-                "WHERE snapshot_id=(SELECT max(snapshot_id) FROM page WHERE url=? AND snapshot_id<?) "
-                f"AND place=? AND {URL_GOOGLE}",
-                (snap, host, url, snap, url.split("://", 1)[-1]),
-            )
+        ).rowcount:
+            copied.append(url)
         conn.execute(
             "INSERT OR IGNORE INTO page(snapshot_id, url, host, lastmod) VALUES (?, ?, ?, ?)",
             (snap, url, host, lastmod),
@@ -322,12 +434,51 @@ def set_pages(conn, snap, host, urls):
             "UPDATE page SET host=?, lastmod=? WHERE snapshot_id=? AND url=?",
             (host, lastmod, snap, url),
         )
+    copy_url_findings(conn, snap, host, copied)
     for (url,) in conn.execute(
         "SELECT url FROM page WHERE snapshot_id=? AND host=?", (snap, host)
     ).fetchall():
         if url not in urls:
             conn.execute("DELETE FROM page WHERE snapshot_id=? AND url=?", (snap, url))
     return urls
+
+
+def copy_url_findings(conn, snap, host, urls):
+    """Give each URL the Google findings of the earlier snapshot its page row was copied from. Each source
+    snapshot is read once, whatever the number of URLs."""
+    source = {
+        url: conn.execute(
+            "SELECT max(snapshot_id) FROM page WHERE url=? AND snapshot_id<?",
+            (url, snap),
+        ).fetchone()[0]
+        for url in urls
+    }
+    found = {}  # source snapshot -> {place: its findings}
+    for src in set(source.values()):
+        found[src] = by_place = {}
+        for row in conn.execute(
+            "SELECT code, severity, source, place, finding, action FROM finding "
+            f"WHERE snapshot_id=? AND {URL_GOOGLE}",
+            (src,),
+        ):
+            by_place.setdefault(row["place"], []).append(row)
+    conn.executemany(
+        "INSERT INTO finding VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                snap,
+                r["code"],
+                r["severity"],
+                r["source"],
+                host,
+                r["place"],
+                r["finding"],
+                r["action"],
+            )
+            for url, src in source.items()
+            for r in found[src].get(url.split("://", 1)[-1], [])
+        ],
+    )
 
 
 def update_page(conn, snap, url, **values):
@@ -355,6 +506,25 @@ def pages(conn, snap, hosts=None):
     """The page rows of a snapshot (of the given hosts), as dicts, by URL."""
     rows = conn.execute("SELECT * FROM page WHERE snapshot_id=? ORDER BY url", (snap,))
     return [dict(r) for r in rows if hosts is None or r["host"] in hosts]
+
+
+def page_history(conn, url):
+    """(the page rows of the URL by snapshot id, its findings by snapshot id), every snapshot that has any. The
+    findings are those whose place is the URL, with the actions in their current spelling."""
+    rows = {
+        r["snapshot_id"]: dict(r)
+        for r in conn.execute("SELECT * FROM page WHERE url=?", (url,))
+    }
+    found = {}
+    for r in conn.execute(
+        "SELECT snapshot_id, code, severity, source, place AS 'where', finding, action "
+        "FROM finding WHERE place=? ORDER BY rowid",
+        (re.sub(r"^https?://", "", url),),
+    ):
+        f = dict(r)
+        f["action"] = current_action(f["action"])
+        found.setdefault(f["snapshot_id"], []).append(f)
+    return rows, found
 
 
 def page_counts(conn):
@@ -397,21 +567,41 @@ def get_site(conn, snap, host):
 def has_site(conn, snap, host):
     """The snapshot has a site row for the host. Page rows alone do not count: they are what an interrupted run
     leaves before the site is finished."""
-    return bool(
-        conn.execute(
-            "SELECT 1 FROM site WHERE snapshot_id=? AND host=?", (snap, host)
-        ).fetchone()
-    )
+    return get_site(conn, snap, host) is not None
+
+
+# How stored actions named a command that has been renamed or removed: (old, current), whole words, applied in
+# this order whenever findings are read. When a command or flag changes, add a line here; tests/test_cli.py checks
+# that each current form is in the parser and each old indexwatch command is not.
+OLD_COMMANDS = (
+    ("searchvis", "indexwatch"),  # the tool's first name
+    (
+        "indexwatch google index",
+        "indexwatch sync",
+    ),  # the commands of the old script
+    ("indexwatch visibility", "indexwatch status"),
+    ("indexwatch report", "indexwatch issues"),
+    ("indexwatch audit", "indexwatch check"),
+    ("indexwatch lastmod", "indexwatch check"),
+)
+
+
+def current_action(text):
+    """An action with the commands it names in their current spelling."""
+    for old, current in OLD_COMMANDS:
+        text = re.sub(rf"\b{re.escape(old)}\b", current, text)
+    return text
 
 
 def get_findings(conn, snap, host=None, source=None):
-    """Findings of a snapshot as dicts with the keys fnd() makes (code, severity, source, where, finding, action)."""
+    """Findings of a snapshot as dicts with the keys fnd() makes (code, severity, source, where, finding, action).
+    The action names its commands in their current spelling, also in a snapshot taken under an older one."""
     rows = conn.execute(
         "SELECT code, severity, source, place AS 'where', finding, action FROM finding "
         "WHERE snapshot_id=? AND host=coalesce(?, host) AND source=coalesce(?, source) ORDER BY rowid",
         (snap, host, source),
     )
-    return [dict(r) for r in rows]
+    return [{**r, "action": current_action(r["action"])} for r in map(dict, rows)]
 
 
 def replace_findings(conn, snap, host, findings):

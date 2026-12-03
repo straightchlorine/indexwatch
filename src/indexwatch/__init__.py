@@ -1,3 +1,6 @@
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 
-__version__ = version("indexwatch")
+try:
+    __version__ = version("indexwatch")
+except PackageNotFoundError:  # run from a checkout that was never installed
+    __version__ = "unknown"
