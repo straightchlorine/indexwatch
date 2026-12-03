@@ -988,7 +988,8 @@ def show_check(d):
         output.out.print(
             f"[strong]{output.short(s['site'])}[/]: "
             + (
-                f"{pages}, [error]{c['error']} errors[/], [warning]{c['warning']} warnings[/], [info]{c['info']} notes[/]"
+                f"{pages}, [error]{output.plural(c['error'], 'error')}[/], "
+                f"[warning]{output.plural(c['warning'], 'warning')}[/], [info]{output.plural(c['info'], 'note')}[/]"
                 if s["reachable"]
                 else "[bad]could not connect, nothing checked[/]"
             )

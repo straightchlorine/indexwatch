@@ -8,7 +8,13 @@ Which of your pages Google and Bing have indexed, from the command line.
 
 </div>
 
-<br>
+<p align="center">
+  <img src="https://codeberg.org/piotrkrzysztof/indexwatch/raw/branch/master/docs/screenshot.png"
+       alt="Terminal: indexwatch status shows three sites with their pages indexed in Google and known to Bing, traffic and finding counts; indexwatch issues lists a sitemap missing from Search Console, a sitemap URL that answers 404 and a page Google crawled but did not index, each with its fix."
+       width="800">
+</p>
+
+<p align="center"><sub>Made-up sites in a history built for the screenshot. The layout and colours are the tool's own output.</sub></p>
 
 `indexwatch` reads the sitemaps of your sites and shows, page by page, whether
 Google has indexed the page and whether Bing knows it, what changed since the

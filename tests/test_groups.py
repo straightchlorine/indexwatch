@@ -328,7 +328,7 @@ def test_issues_prints_a_group_with_three_examples_the_fix_and_the_link(
     ]
     assert (
         lines[-1]
-        == "1 groups from 5 findings: 0 errors, 5 warnings, 0 notes; indexwatch issues --all shows every finding"
+        == "1 group from 5 findings: 0 errors, 5 warnings, 0 notes; indexwatch issues --all shows every finding"
     )
 
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--all")
@@ -416,7 +416,7 @@ def test_issues_hides_what_a_root_cause_explains_until_all(
     assert code == 1  # the error counts, whatever is explained
     assert "a sitemap the site lists is not in Search Console: 1 sitemap" in out
     assert "explains 2 more findings" in out and CRAWLED not in out
-    assert "1 groups from 3 findings: 1 errors, 2 warnings, 0 notes" in out
+    assert "1 group from 3 findings: 1 error, 2 warnings, 0 notes" in out
 
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--all")
     lines = out.splitlines()

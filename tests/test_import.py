@@ -1684,7 +1684,7 @@ def test_the_group_count_leaves_out_the_reports(cfg, monkeypatch, capsys, tmp_pa
 
     do(monkeypatch, capsys, str(folder(tmp_path, "a.dev-Coverage-2026-11-27")))
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
-    assert "1 groups from 1 findings: 0 errors, 1 warnings" in out
+    assert "1 group from 1 finding: 0 errors, 1 warning" in out
 
     groups_text = out.split("Search Console report of")[0]
     assert (

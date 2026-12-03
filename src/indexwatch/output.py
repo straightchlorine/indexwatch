@@ -778,7 +778,8 @@ def show_findings(d, full=False):
     out.print()
     hang(
         "",
-        f"{shown} groups from {len(d['findings'])} findings: [error]{c['error']} errors[/], "
-        f"[warning]{c['warning']} warnings[/], [info]{c['info']} notes[/]"
+        f"{plural(shown, 'group')} from {plural(len(d['findings']), 'finding')}: "
+        f"[error]{plural(c['error'], 'error')}[/], [warning]{plural(c['warning'], 'warning')}[/], "
+        f"[info]{plural(c['info'], 'note')}[/]"
         + ("" if full else "; indexwatch issues --all shows every finding"),
     )
