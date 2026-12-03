@@ -250,16 +250,18 @@ def window_start(end, days):
     return str(end - datetime.timedelta(days=days - 1))
 
 
+def query_rows(svc, site, body):
+    """The rows of one Search Analytics query."""
+    return ex(svc.searchanalytics().query(siteUrl=site, body=body)).get("rows", [])
+
+
 def search_rows(svc, site, body):
     """Every row of a Search Analytics query: pages of SEARCH_ROWS rows are read until a short one."""
     rows = []
     while True:
-        page = ex(
-            svc.searchanalytics().query(
-                siteUrl=site,
-                body={**body, "rowLimit": SEARCH_ROWS, "startRow": len(rows)},
-            )
-        ).get("rows", [])
+        page = query_rows(
+            svc, site, {**body, "rowLimit": SEARCH_ROWS, "startRow": len(rows)}
+        )
 
         rows += page
         if len(page) < SEARCH_ROWS:
@@ -283,11 +285,7 @@ def google_page_traffic(days, site, info=None, seen=None):
     rows = search_rows(svc, site, body)
 
     if info is not None:
-        dates = ex(
-            svc.searchanalytics().query(
-                siteUrl=site, body={**body, "dimensions": ["date"], "rowLimit": 1000}
-            )
-        ).get("rows", [])
+        dates = query_rows(svc, site, {**body, "dimensions": ["date"], "rowLimit": 1000})
         info["through"] = max((r["keys"][0] for r in dates), default=None)
 
     traffic = {}

@@ -6,7 +6,16 @@ from pathlib import Path
 
 from rich.markup import escape
 
-from indexwatch import bing_api, config, google_api, output, store, urltools, web
+from indexwatch import (
+    bing_api,
+    config,
+    engines,
+    google_api,
+    output,
+    store,
+    urltools,
+    web,
+)
 
 
 def history(doc):
@@ -22,7 +31,7 @@ def history(doc):
     try:
         conn = store.open_ro(folder)
         try:
-            done = [s for s in store.snapshots(conn) if s["finished"]]
+            done = store.finished_snapshots(conn)
             d["snapshots"], d["last"] = (
                 len(done),
                 max((s["finished"] for s in done), default=None),
@@ -298,7 +307,7 @@ def show_data(d):
         line(
             "ok",
             "data",
-            f"{d['dir']}: {d['snapshots']} snapshot{'s' if d['snapshots'] != 1 else ''}, the last one finished {store.minute(d['last'])} UTC",
+            f"{d['dir']}: {output.plural(d['snapshots'], 'snapshot')}, the last one finished {store.minute(d['last'])} UTC",
         )
     else:
         line("missing", "data", f"{d['dir']}: no snapshot yet. Run: indexwatch sync")
@@ -413,13 +422,7 @@ def show_sites(doc):
 
 def show_untracked(doc):
     for u in doc["untracked"]:
-        n = u["urls"]
-        line(
-            "missing",
-            "google",
-            f"{u['host']} has {n} URL{'s' if n != 1 else ''} with Google impressions in the last 28 days; "
-            f'to track it add [sites."{u["host"]}"] to the config',
-        )
+        line("missing", "google", engines.untracked_text(u))
 
     for text in doc["untracked_problems"]:
         line("problem", "google", f"search data not read: {text}")

@@ -646,13 +646,9 @@ def show_import(d):
         )
 
         output.out.print(
-            f"imported {escape(output.printable(x['file']))} as report {x['report']}: "
-            f"{escape(output.printable(what))}, exported {x['exported']}"
-            + (
-                f", data to {escape(output.printable(x['through']))}"
-                if x["through"]
-                else ""
-            )
+            f"imported {output.safe(x['file'])} as report {x['report']}: "
+            f"{output.safe(what)}, exported {x['exported']}"
+            + (f", data to {output.safe(x['through'])}" if x["through"] else "")
         )
 
         t = output.table(
@@ -666,9 +662,9 @@ def show_import(d):
 
         for r in x["rows"]:
             t.add_row(
-                escape(output.printable(r["reason"])),
-                escape(output.printable(r["source"] or "-")),
-                escape(output.printable(r["validation"] or "-")),
+                output.safe(r["reason"]),
+                output.safe(r["source"] or "-"),
+                output.safe(r["validation"] or "-"),
                 "-" if r["pages"] is None else str(r["pages"]),
                 output.trend(r["previous"], r["change"]) or "-",
             )
@@ -676,12 +672,12 @@ def show_import(d):
 
     for x in d["already"]:
         output.out.print(
-            f"{escape(output.printable(x['file']))}: already imported on {x['imported']} (report {x['report']}): nothing new"
+            f"{output.safe(x['file'])}: already imported on {x['imported']} (report {x['report']}): nothing new"
         )
 
     if d["ignored"]:
         output.out.print(
-            f"[muted]ignored files: {escape(output.printable(', '.join(d['ignored'])))}[/]"
+            f"[muted]ignored files: {output.safe(', '.join(d['ignored']))}[/]"
         )
 
     if d["refresh"] is not None:
@@ -711,14 +707,14 @@ def show_refresh(r):
 
     for x in r["reports"]:
         t.add_row(
-            escape(output.printable(x["reason"])),
+            output.safe(x["reason"]),
             str(x["urls"]),
             str(x["inspected"]),
             f"[good]{x['fixed']}[/]" if x["fixed"] else "0",
             str(x["changed"]),
             f"[bad]{x['still']}[/]" if x["still"] else "0",
             str(x["left"]),
-            escape(output.printable(x["validation"] or "-")),
+            output.safe(x["validation"] or "-"),
         )
     output.out.print(t)
 

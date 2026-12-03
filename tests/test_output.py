@@ -58,11 +58,9 @@ def test_every_finding_has_a_code():
     )
 
 
-def codes_named_in(tree):
-    """(the finding codes the module names, the calls of fnd() whose code it could not read). A code is a literal,
-    or a name or an f-string made of names that tuples bind to literals: `code, severity = "x", "info"`, or
-    `for key, code in TABLE` with TABLE a literal of the module."""
-    tables = {  # the literals bound to a name at the top of the module
+def module_tables(tree):
+    """{name: the literal bound to it at the top of the module}."""
+    return {
         t.id: node.value
         for node in tree.body
         if isinstance(node, ast.Assign)
@@ -70,7 +68,11 @@ def codes_named_in(tree):
         if isinstance(t, ast.Name)
     }
 
-    bound = {}  # name -> the strings it takes at a position of a tuple
+
+def tuple_bindings(nodes, tables):
+    """{name: the strings it takes at a position of a tuple}, from `a, b = "x", "y"` and from
+    `for a, b in ROWS` or a comprehension over a literal or a table of the module."""
+    bound = {}
 
     def bind(target, rows):
         for i, name in enumerate(target.elts):
@@ -84,24 +86,6 @@ def codes_named_in(tree):
                 ):
                     bound.setdefault(name.id, set()).add(row.elts[i].value)
 
-    def read(arg):
-        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-            return {arg.value}
-        if isinstance(arg, ast.Name):
-            return bound.get(arg.id, set())
-
-        if isinstance(arg, ast.JoinedStr):
-            parts = [
-                read(v.value) if isinstance(v, ast.FormattedValue) else read(v)
-                for v in arg.values
-            ]
-            return (
-                {"".join(p) for p in itertools.product(*parts)} if all(parts) else set()
-            )
-
-        return set()
-
-    nodes = list(ast.walk(tree))
     for node in nodes:
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Tuple):
             if isinstance(node.targets[0], ast.Tuple):
@@ -117,13 +101,44 @@ def codes_named_in(tree):
             if isinstance(rows, ast.Tuple | ast.List):
                 bind(node.target, rows.elts)
 
+    return bound
+
+
+def codes_at(arg, bound):
+    """The codes an argument of fnd() can take: a literal, a bound name, an f-string of those, or either branch
+    of a conditional."""
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        return {arg.value}
+    if isinstance(arg, ast.Name):
+        return bound.get(arg.id, set())
+
+    if isinstance(arg, ast.IfExp):
+        return codes_at(arg.body, bound) | codes_at(arg.orelse, bound)
+
+    if isinstance(arg, ast.JoinedStr):
+        parts = [
+            codes_at(v.value if isinstance(v, ast.FormattedValue) else v, bound)
+            for v in arg.values
+        ]
+        return {"".join(p) for p in itertools.product(*parts)} if all(parts) else set()
+
+    return set()
+
+
+def codes_named_in(tree):
+    """(the finding codes the module names, the calls of fnd() whose code it could not read). A code is a literal,
+    or a name or an f-string made of names that tuples bind to literals: `code, severity = "x", "info"`, or
+    `for key, code in TABLE` with TABLE a literal of the module. Either branch of a conditional counts."""
+    nodes = list(ast.walk(tree))
+    bound = tuple_bindings(nodes, module_tables(tree))
+
     found, unread = set(), []
     for node in nodes:
         if (
             isinstance(node, ast.Call)
             and getattr(node.func, "attr", getattr(node.func, "id", "")) == "fnd"
         ):
-            codes = read(node.args[0])
+            codes = codes_at(node.args[0], bound)
             found |= codes
             if not codes:
                 unread.append(ast.unparse(node.args[0]))
@@ -160,6 +175,7 @@ def test_the_code_guard_reads_codes_built_in_variables():
         'fnd(f"{nothing}-x")\n'
         'x = [fnd(c) for k, c in (("a", "four-e"),)]\n'
         'fnd("lit-d")\n'
+        'fnd("five-f" if sev else "six-g")\n'
         "fnd(other)\n"
     )
 
@@ -172,6 +188,8 @@ def test_the_code_guard_reads_codes_built_in_variables():
         "title-dup",
         "text-dup",
         "four-e",
+        "five-f",
+        "six-g",
     }
     assert unread == ["f'{nothing}-x'", "other"]
 

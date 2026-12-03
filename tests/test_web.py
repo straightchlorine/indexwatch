@@ -594,6 +594,17 @@ def test_fetch_full_valueerror_from_urlopen_is_a_failure(cfg, monkeypatch):
     assert output.FAILS == ["fetch a.dev/x: ValueError: odd"] and not web.DEAD
 
 
+def test_fetch_full_unencodable_url_is_a_failure_and_not_sent(cfg, monkeypatch):
+    cfg("")
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda *a, **k: pytest.fail("must not be called")
+    )
+    url = "http://a.dev/\ud800"
+    assert web.fetch_full(url) == (0, url, {}, "")
+    assert len(output.FAILS) == 1 and output.FAILS[0].startswith("fetch a.dev/")
+    assert "UnicodeEncodeError" in output.FAILS[0] and not web.DEAD
+
+
 def test_fetch_full_encoded_url_is_not_a_redirect(cfg, monkeypatch):
     cfg("")
     monkeypatch.setattr(

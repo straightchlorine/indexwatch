@@ -33,7 +33,7 @@ def answered_since(conn, report):
         got[url] = (
             state,
             "fixed"
-            if idx.get("verdict") == "PASS" or state in diagnosis.INDEXED
+            if diagnosis.is_indexed(idx.get("verdict"), state)
             else "still"
             if state == report["reason"]
             else "changed",
@@ -132,7 +132,9 @@ def severity_of(reason, pages, validation):
     if not pages or validation == "Passed":
         return "info"
 
-    found = (diagnosis.GOOGLE_STATES.get(reason) or diagnosis.UNKNOWN_STATE)[1] or "info"
+    found = (
+        diagnosis.GOOGLE_STATES.get(reason) or diagnosis.UNKNOWN_STATE
+    ).url_severity or "info"
     return "warning" if validation == "Failed" and found == "info" else found
 
 
@@ -212,7 +214,7 @@ def report_group(conn, reason, chain, drill, rows):
         "change": None if past is None else pages - past,
         "since": prior and {"import": prior["imported"][:10]},
         "examples": examples,
-        "action": diagnosis.GOOGLE_STATES.get(reason, ("",) * 5)[4],
+        "action": diagnosis.GOOGLE_STATES.get(reason, diagnosis.QUIET_STATE).url_fix,
         "link": google_api.REPORT_URL.format(urllib.parse.quote(prop, safe="")),
         "under": None,
         "absorbs": 0,

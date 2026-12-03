@@ -19,7 +19,7 @@ from helpers import (
     entries,
     fake_google,
     latin1_env,
-    run,
+    run_cli,
     sa_key,
     sitemap_published,
     stored_key,
@@ -42,7 +42,7 @@ def fake_bing(monkeypatch, state="ok", sites=SITES, quota=7):
 
 
 def test_doctor_with_nothing_set_up(monkeypatch, capsys):
-    code, out, err = run(monkeypatch, capsys, "doctor")
+    code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0 and err == ""
     assert "missing  bing" in out and "indexwatch connect bing" in out
     assert "missing  google" in out and "indexwatch connect google" in out
@@ -50,7 +50,7 @@ def test_doctor_with_nothing_set_up(monkeypatch, capsys):
     assert out.strip().splitlines()[-1].startswith("next: run indexwatch connect bing")
     assert not data_dir().exists() and not conf_dir().exists()  # it never writes
 
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     doc = json.loads(out)
     assert code == 0 and doc["exit"] == 0 and doc["bing"]["state"] == "missing"
     assert doc["google"]["state"] == "missing" and doc["sites"] == []
@@ -59,7 +59,7 @@ def test_doctor_with_nothing_set_up(monkeypatch, capsys):
 def test_doctor_bing_only(monkeypatch, capsys):
     monkeypatch.setenv("BING_API_KEY", BING_KEY)
     fake_bing(monkeypatch)
-    code, out, err = run(monkeypatch, capsys, "doctor")
+    code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0 and BING_KEY not in out + err
     assert "key accepted, 2 verified sites, 1 not verified" in out
     assert "URL submissions left today for a.dev: 7" in out
@@ -73,7 +73,7 @@ def test_doctor_google_only_and_no_property(monkeypatch, capsys, tmp_path):
     conf_dir().mkdir(parents=True)
     sa_key(conf_dir() / "credentials.json")
 
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0  # nothing configured is broken
     assert (
         "works, but sees no property" in out
@@ -104,7 +104,7 @@ def test_doctor_both_working(monkeypatch, capsys, tmp_path):
     store.finish_snapshot(conn, snap, "2026-11-14T09:31:00Z")
     conn.close()
 
-    code, out, err = run(monkeypatch, capsys, "doctor")
+    code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0 and BING_KEY not in out + err and PEM not in out + err
     assert "1 snapshot, the last one finished 2026-11-14 09:31 UTC" in out
     assert "sees 2 properties:\n" in out and "sc-domain:a.dev (full)\n" in out
@@ -121,7 +121,7 @@ def test_doctor_both_working(monkeypatch, capsys, tmp_path):
         == "next: add b.dev as a property in Search Console, with robot@proj.iam.gserviceaccount.com as a user"
     )
 
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     doc = json.loads(out)
     assert doc["data"]["snapshots"] == 1 and doc["bing"]["quota"]["daily"] == 7
     assert [s["host"] for s in doc["sites"]] == ["a.dev", "b.dev", "z.dev"]
@@ -135,7 +135,7 @@ def test_doctor_picks_the_property_by_the_scheme_of_the_pages(monkeypatch, capsy
     conf_dir().mkdir(parents=True)
     sa_key(conf_dir() / "credentials.json")
 
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     site = json.loads(out)["sites"][0]
     assert site["host"] == "a.dev" and site["property"] == "https://a.dev/"
 
@@ -153,7 +153,7 @@ def test_doctor_does_not_count_a_bing_site_of_the_other_scheme(monkeypatch, caps
     conf_dir().mkdir(parents=True)
     sa_key(conf_dir() / "credentials.json")
 
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     doc = json.loads(out)
     assert {s["host"]: s["bing"] for s in doc["sites"]} == {
         "a.dev": False,
@@ -161,21 +161,21 @@ def test_doctor_does_not_count_a_bing_site_of_the_other_scheme(monkeypatch, caps
     }
     assert doc["next"].startswith("add a.dev in Bing Webmaster Tools")
 
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert "a.dev  Bing: no  Search Console: sc-domain:a.dev" in out
 
 
 def test_doctor_rejected_key_exits_1(monkeypatch, capsys):
     monkeypatch.setenv("BING_API_KEY", BING_KEY)
     fake_bing(monkeypatch, state="rejected")
-    code, out, err = run(monkeypatch, capsys, "doctor")
+    code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 1 and "problem  bing" in out and "is not accepted" in out
     assert (
         "next: unset BING_API_KEY, or put a working key in it" in out
         and BING_KEY not in out + err
     )
 
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     assert code == 1 and json.loads(out)["bing"]["state"] == "rejected"
 
 
@@ -183,7 +183,7 @@ def test_doctor_unreadable_credentials_exit_1(monkeypatch, capsys):
     fake_google(monkeypatch, Svc([]))
     conf_dir().mkdir(parents=True)
     (conf_dir() / "credentials.json").write_text("garbage")
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 1 and "problem  google" in out and "cannot be read" in out
 
 
@@ -194,7 +194,7 @@ def test_doctor_network_failure_exits_3(monkeypatch, capsys):
         raise urllib.error.URLError("down")
 
     monkeypatch.setattr(urllib.request, "urlopen", boom)
-    code, out, err = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, err = run_cli(monkeypatch, capsys, "doctor", "--json")
     assert code == 3 and json.loads(out)["exit"] == 3 and BING_KEY not in out + err
 
 
@@ -220,7 +220,7 @@ def test_doctor_finishes_when_the_google_check_raises(monkeypatch, capsys):
 
         monkeypatch.setattr(google_api, "gsc", boom)
         output.FAILS.clear()
-        got, out, err = run(monkeypatch, capsys, "doctor")
+        got, out, err = run_cli(monkeypatch, capsys, "doctor")
         assert got == code and want in out and "Traceback" not in err
         assert "ok       bing" in out and "sites (" in out and "\nnext: " in out
 
@@ -238,7 +238,7 @@ def test_doctor_finishes_when_the_bing_check_raises(monkeypatch, capsys):
     conf_dir().mkdir(parents=True)
     sa_key(conf_dir() / "credentials.json")
 
-    code, out, err = run(monkeypatch, capsys, "doctor")
+    code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 1 and "problem  bing" in out and "odd answer" in out
     assert "works, but sees no property" in out and "\nnext: " in out
     assert BING_KEY not in out + err
@@ -252,7 +252,7 @@ def test_doctor_names_the_browser_login_not_a_service_account(monkeypatch, capsy
         json.dumps({"token": "t", "scopes": [READ]})
     )
 
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     nxt = out.strip().splitlines()[-1]
     assert (
         nxt.startswith("next: add the browser login's account")
@@ -262,7 +262,7 @@ def test_doctor_names_the_browser_login_not_a_service_account(monkeypatch, capsy
 
 def test_an_env_file_that_is_not_utf8_is_a_doctor_problem(monkeypatch, capsys):
     path = latin1_env()
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 1 and "problem  bing" in out and str(path) in out
     assert "no key" not in out
 
@@ -274,7 +274,7 @@ def test_doctor_and_the_commands_use_the_same_sentence_for_a_bad_key(
     bad = conf_dir() / "credentials.json"
     conf_dir().mkdir(parents=True)
     bad.write_text("garbage")
-    _, out, _ = run(monkeypatch, capsys, "doctor")
+    _, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert config.unreadable_key(bad) in out
 
 
@@ -285,7 +285,7 @@ def test_a_bing_answer_that_is_not_json_makes_doctor_exit_3(monkeypatch, capsys)
         "urlopen",
         lambda req, timeout=None: FakeResp(req.full_url, [], b"<html>sign in</html>"),
     )
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     doc = json.loads(out)
     assert code == 3 and doc["exit"] == 3 and doc["bing"]["state"] == "network"
     assert len(doc["errors"]) == 1 and "GetUserSites" in doc["errors"][0]
@@ -298,14 +298,14 @@ def test_a_transient_bing_failure_is_one_error_in_doctor(monkeypatch, capsys):
         raise urllib.error.URLError("down")
 
     monkeypatch.setattr(urllib.request, "urlopen", down)
-    _, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    _, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     assert len(json.loads(out)["errors"]) == 1
 
 
 def google_doctor(monkeypatch, capsys, svc):
     fake_google(monkeypatch, svc)
     stored_key()
-    return run(monkeypatch, capsys, "doctor", "--json")
+    return run_cli(monkeypatch, capsys, "doctor", "--json")
 
 
 def test_doctor_tells_a_refusal_from_a_network_failure(monkeypatch, capsys):
@@ -337,7 +337,7 @@ def test_doctor_names_missing_google_libraries(monkeypatch, capsys):
     for name in ("google.auth", "googleapiclient.discovery"):
         monkeypatch.setitem(sys.modules, name, None)  # import raises ImportError
 
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     g = json.loads(out)["google"]
     assert code == 1 and g["state"] == "problem" and g["libraries"] is False
     assert "pip install --upgrade indexwatch" in g["problem"]
@@ -351,7 +351,7 @@ def test_doctor_reports_a_gsc_die_as_one_problem_line(monkeypatch, capsys):
         output.die("the stored Google login has expired.\nLog in again.")
 
     monkeypatch.setattr(google_api, "gsc", refuse)
-    code, out, err = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, err = run_cli(monkeypatch, capsys, "doctor", "--json")
     g = json.loads(out)["google"]
     assert code == 1 and g["problem"] == "the stored Google login has expired."
     assert "expired" not in err
@@ -391,7 +391,7 @@ def test_doctor_lists_a_host_with_google_impressions_that_is_not_tracked(
         },
     )
 
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0  # the exit code does not change
     assert (
         f"missing  google   wiki.a.dev has 2 URLs with Google impressions in the last 28 days; {TRACK}"
@@ -402,7 +402,7 @@ def test_doctor_lists_a_host_with_google_impressions_that_is_not_tracked(
     )
     assert out.count("with Google impressions") == 1  # the tracked host is not named
 
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     doc = json.loads(out)
     assert doc["untracked"] == [
         {"host": "wiki.a.dev", "property": "sc-domain:a.dev", "urls": 2}
@@ -416,9 +416,9 @@ def test_the_untracked_host_comes_after_the_per_site_checks_and_before_the_sitem
 ):
     untracked_setup(monkeypatch, {"sc-domain:a.dev": {"https://wiki.a.dev/t": 1}})
     sitemap_published(monkeypatch, status=404, text="")
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     assert json.loads(out)["next"].startswith("track wiki.a.dev")
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert "wiki.a.dev has 1 URL with" in out  # singular
 
 
@@ -436,7 +436,7 @@ def test_a_site_the_history_does_not_track_counts_as_untracked(monkeypatch, caps
     store.set_tracked(conn, ["a.dev"])
     conn.close()
 
-    _, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    _, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     doc = json.loads(out)
     assert doc["untracked"] == [
         {"host": "b.dev", "property": "sc-domain:b.dev", "urls": 1}
@@ -446,7 +446,7 @@ def test_a_site_the_history_does_not_track_counts_as_untracked(monkeypatch, caps
 def test_doctor_reads_no_search_data_without_google_or_for_an_unverified_property(
     monkeypatch, capsys
 ):
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     assert json.loads(out)["untracked"] == []
 
     svc = untracked_setup(
@@ -457,7 +457,7 @@ def test_doctor_reads_no_search_data_without_google_or_for_an_unverified_propert
         ),
     )
 
-    _, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    _, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     assert json.loads(out)["untracked"] == []
     assert (
         "query https://z.dev/" not in svc.calls and "query sc-domain:a.dev" in svc.calls
@@ -476,7 +476,7 @@ def test_a_search_data_failure_is_one_line_and_a_network_one_is_exit_3(
         svc.searchanalytics = lambda: types.SimpleNamespace(query=query)
 
     fails(ValueError("insufficient permission"))
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0
     assert "problem  google   search data not read: sc-domain:a.dev: " in out
     assert "insufficient permission" in out and "Traceback" not in out
@@ -486,7 +486,7 @@ def test_a_search_data_failure_is_one_line_and_a_network_one_is_exit_3(
     fails(down)
     output.FAILS.clear()
 
-    code, out, _ = run(monkeypatch, capsys, "doctor", "--json")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     doc = json.loads(out)
     assert code == 3 and doc["exit"] == 3 and doc["untracked"] == []
     assert len(doc["untracked_problems"]) == 1 and len(doc["errors"]) == 1

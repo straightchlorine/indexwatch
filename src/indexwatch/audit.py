@@ -31,22 +31,26 @@ class PageFacts(HTMLParser):
 
     def __init__(self, url=""):
         super().__init__()
-        self.title, self.desc, self.canonical, self.lang = "", None, None, None
-        self.h1, self.imgs_no_alt, self.noindex, self.viewport, self.og_image = (
-            0,
-            0,
-            False,
-            False,
-            False,
-        )
-        self.ld, self._in, self._buf = [], None, ""
-        self.words, self._head, self._skip, self._titled = (
-            0,
-            False,
-            0,
-            False,
-        )
-        self.icons, self.icon_inline, self.url, self.base = [], False, url, None
+        self.title = ""
+        self.desc = None
+        self.canonical = None
+        self.lang = None
+        self.h1 = 0
+        self.imgs_no_alt = 0
+        self.noindex = False
+        self.viewport = False
+        self.og_image = False
+        self.ld = []
+        self._in = None
+        self._buf = ""
+        self.words = 0
+        self._head = False
+        self._skip = 0
+        self._titled = False
+        self.icons = []
+        self.icon_inline = False
+        self.url = url
+        self.base = None
         self.hreflang = []
 
     def resolve(self, href):
@@ -67,42 +71,11 @@ class PageFacts(HTMLParser):
         if tag == "html":
             self.lang = a.get("lang")
         elif tag == "meta":
-            n, p = (a.get("name") or "").lower(), a.get("property")
-            if n == "description":
-                self.desc = output.printable(a.get("content") or "")
-            elif n in ("robots", "googlebot", "bingbot") and noindex(
-                a.get("content") or ""
-            ):
-                self.noindex = True
-            elif n == "viewport":
-                self.viewport = True
-            elif p == "og:image":
-                self.og_image = True
+            self._meta(a)
         elif tag == "base" and self.base is None:
             self.base = a.get("href")
-        elif tag == "link" and "canonical" in (a.get("rel") or "").lower().split():
-            self.canonical = output.printable(a.get("href"))
-        elif (
-            tag == "link"
-            and "alternate" in (a.get("rel") or "").lower().split()
-            and a.get("hreflang")
-            and a.get("href")
-        ):
-            link = web.alternate_link(
-                a.get("rel"), a["hreflang"], self.resolve(a["href"].strip())
-            )
-            if link and link not in self.hreflang:
-                self.hreflang.append(link)
-        elif (
-            tag == "link"
-            and "icon" in (a.get("rel") or "").lower().split()
-            and a.get("href")
-        ):
-            href = self.resolve(a["href"])
-            if a["href"].strip().lower().startswith("data:"):
-                self.icon_inline = True
-            elif urltools.is_url(href) and href not in self.icons:
-                self.icons.append(href)
+        elif tag == "link":
+            self._link(a)
         elif tag == "h1":
             self.h1 += 1
         elif tag == "img" and a.get("alt") is None:
@@ -113,6 +86,36 @@ class PageFacts(HTMLParser):
             self._in, self._buf, self._titled = tag, "", True
         elif tag == "script" and a.get("type") == "application/ld+json":
             self._in, self._buf = tag, ""
+
+    def _meta(self, a):
+        """The description, robots, viewport and og:image of one <meta> tag."""
+        n, p = (a.get("name") or "").lower(), a.get("property")
+        if n == "description":
+            self.desc = output.printable(a.get("content") or "")
+        elif n in ("robots", "googlebot", "bingbot") and noindex(a.get("content") or ""):
+            self.noindex = True
+        elif n == "viewport":
+            self.viewport = True
+        elif p == "og:image":
+            self.og_image = True
+
+    def _link(self, a):
+        """The canonical, hreflang alternate or icon of one <link> tag; a canonical link is nothing else."""
+        rel = (a.get("rel") or "").lower().split()
+        if "canonical" in rel:
+            self.canonical = output.printable(a.get("href"))
+        elif "alternate" in rel and a.get("hreflang") and a.get("href"):
+            link = web.alternate_link(
+                a.get("rel"), a["hreflang"], self.resolve(a["href"].strip())
+            )
+            if link and link not in self.hreflang:
+                self.hreflang.append(link)
+        elif "icon" in rel and a.get("href"):
+            href = self.resolve(a["href"])
+            if a["href"].strip().lower().startswith("data:"):
+                self.icon_inline = True
+            elif urltools.is_url(href) and href not in self.icons:
+                self.icons.append(href)
 
     def handle_data(self, data):
         if self._in:
@@ -405,7 +408,7 @@ def host_findings(base, icons=(), inline_icon=False, guess_api=True):
     """Per-host findings for the origin base; guess_api also looks for a Disallow: /api rule when the config has no api."""
     host = urllib.parse.urlsplit(base).netloc
     api = config.CFG["sites"].get(host.lower(), {}).get("api")
-    root = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(api)) if api else base
+    root = urltools.origin(api) if api else base
 
     f = (
         rule_robots(host, api, web.fetch(root + "/robots.txt"))
@@ -625,6 +628,22 @@ def header_alternates(url, value):
     return found
 
 
+def hreflang_json(p, url, headers, sitemap_links):
+    """The hreflang fact that the history stores: the page language, its alternate links (HTML, then Link header) and the sitemap pairs."""
+    return json.dumps(
+        {
+            "lang": (output.printable(p.lang) or "").strip() or None,
+            "links": p.hreflang
+            + [
+                x
+                for x in header_alternates(url, headers.get("link"))
+                if x not in p.hreflang
+            ],
+            **({"sitemap": [list(x) for x in sitemap_links]} if sitemap_links else {}),
+        }
+    )
+
+
 def audit_page(u, sitemap_links=()):
     """Fetch one page and return (facts, findings, PageFacts or None), or None when the fetch was incomplete.
     The facts are what the history stores. An HTML page that answered 200 adds html_hash and hreflang.
@@ -651,8 +670,8 @@ def audit_page(u, sitemap_links=()):
 
     p.feed(text)
     if p.canonical:
-        p.canonical = urllib.parse.urljoin(
-            urllib.parse.urljoin(u, p.base or ""), p.canonical
+        p.canonical = p.resolve(
+            p.canonical
         )  # a relative canonical is resolved against the page, or its <base>
 
     f += rule_thin(w, p.words, config.CFG["min_words"]) + rule_xrobots(w, hd)
@@ -666,22 +685,7 @@ def audit_page(u, sitemap_links=()):
         h1=p.h1,
         words=p.words,
         html_hash=hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16],
-        hreflang=json.dumps(
-            {
-                "lang": (output.printable(p.lang) or "").strip() or None,
-                "links": p.hreflang
-                + [
-                    x
-                    for x in header_alternates(u, hd.get("link"))
-                    if x not in p.hreflang
-                ],
-                **(
-                    {"sitemap": [list(x) for x in sitemap_links]}
-                    if sitemap_links
-                    else {}
-                ),
-            }
-        ),
+        hreflang=hreflang_json(p, u, hd, sitemap_links),
     )
 
     return facts, f, p
@@ -798,18 +802,22 @@ def audit_findings(urls, guess_api=True):
 
     f += og_findings(extras) + cross_findings(facts)
     with output.err.status("checking robots.txt and icons"):
-        for base in dict.fromkeys(
-            "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(u)) for u in urls
-        ):
-            host = urllib.parse.urlsplit(base).netloc
-            f += host_findings(
-                base,
-                list(extras["icons"].get(host, ())),
-                host in extras["inline"],
-                guess_api,
-            )
+        for base in dict.fromkeys(urltools.origin(u) for u in urls):
+            f += site_host_findings(base, extras, guess_api)
 
     return output.absorb(f)
+
+
+def site_host_findings(base, extras, guess_api=True):
+    """host_findings for the origin of base, with the icons and inline icon that the audited pages of that host noted in extras."""
+    host = urllib.parse.urlsplit(base).netloc
+
+    return host_findings(
+        urltools.origin(base),
+        list(extras["icons"].get(host, ())),
+        host in extras["inline"],
+        guess_api,
+    )
 
 
 def missing_findings(hosts):
@@ -941,13 +949,40 @@ def cmd_check(a):
     return output.finish(a, d, show_check, 1 if bad else 0)
 
 
+def check_next(d):
+    """The sentence that closes the check text: what to do next."""
+    if not all(s["reachable"] for s in d["sites"]):
+        return "Check the address and that the site is up, then run check again."
+
+    off = [
+        f"indexwatch connect {name}"
+        for name, on in (
+            ("bing", d["connected"]["bing"]),
+            ("google", d["connected"]["google"]),
+        )
+        if not on
+    ]
+    nxt = (
+        "Fix the errors, then run check again. "
+        if any(s["counts"]["error"] for s in d["sites"])
+        else ""
+    )
+    nxt += (
+        "To add index and crawl data, run " + " or ".join(off) + "."
+        if off
+        else "Run indexwatch sync to keep a history of these sites."
+    )
+
+    return nxt
+
+
 def show_check(d):
     for s in d["sites"]:
         c, n, t = s["counts"], s["pages_checked"], s["pages_total"]
         pages = (
             f"checked {n} of {t} pages (raise with --limit)"
             if n < t
-            else f"{n} page{'s' if n != 1 else ''} checked"
+            else f"{output.plural(n, 'page')} checked"
         )
 
         output.out.print(
@@ -966,30 +1001,7 @@ def show_check(d):
                 output.findings_table(s["findings"], title=urltools.bare(s["site"]))
             )
 
-    off = [
-        f"indexwatch connect {name}"
-        for name, on in (
-            ("bing", d["connected"]["bing"]),
-            ("google", d["connected"]["google"]),
-        )
-        if not on
-    ]
-
-    if not all(s["reachable"] for s in d["sites"]):
-        nxt = "Check the address and that the site is up, then run check again."
-    else:
-        nxt = (
-            "Fix the errors, then run check again. "
-            if any(s["counts"]["error"] for s in d["sites"])
-            else ""
-        )
-        nxt += (
-            "To add index and crawl data, run " + " or ".join(off) + "."
-            if off
-            else "Run indexwatch sync to keep a history of these sites."
-        )
-
-    output.out.print(f"\n{escape(nxt)}")
+    output.out.print(f"\n{escape(check_next(d))}")
 
 
 def lastmod_problem(lm):

@@ -529,32 +529,19 @@ class Inspector:
         out from the answers when the site is written."""
         run, google = self.run, self.google
         host, v = self.host_of[row["url"]], row.get("verdict")
-        if v == "SKIPPED":
+        got = store_answer(run.conn, google.prop[host], row)
+        if got == "skipped":
             self.spent.add(google.prop[host])
             return
 
         google.tried.add(row["url"])
-        # an answered and a failed call both used quota; the count is committed with the page row
-        store.count_inspect_call(run.conn, str(config.TODAY), google.prop[host])
-        if not v or v == "ERROR":  # an answer without a verdict is a failed lookup too
+        if got != "answered":
             google.now[host]["failed"] += 1
             google.failed_now.add(row["url"])
             run.conn.commit()
-            self.first_error.append(
-                row.get("coverageState") or ("" if v else "no verdict")
-            )
+            self.first_error.append(got[1])
             return
 
-        store.save_answer(
-            run.conn,
-            row["url"],
-            str(config.TODAY),
-            google.prop[host],
-            row.get("answer", {}),
-        )  # the whole answer, for the findings that are worked out from it
-        store.url_checked(
-            run.conn, google.prop[host], row["url"], str(config.TODAY)
-        )  # a page that a drill-down lists too is not asked again by --refresh
         google.links.setdefault(google.prop[host], set()).update(
             linked_urls(row.get("answer", {}))
         )
@@ -564,8 +551,7 @@ class Inspector:
             run.snap,
             row["url"],
             g_indexed=int(
-                v == "PASS"
-                or diagnosis.state_label(row.get("coverageState")) in diagnosis.INDEXED
+                diagnosis.is_indexed(v, diagnosis.state_label(row.get("coverageState")))
             ),
             g_state=row.get("coverageState"),
             g_crawled=(row.get("lastCrawlTime") or "")[:10] or None,
@@ -605,6 +591,29 @@ def known_order(k):
     )
 
 
+def store_answer(conn, prop, row):
+    """Record one inspection result of `prop` without committing. Returns "skipped" for a call the quota
+    refused (nothing is stored), ("failed", what it said) for a failed lookup, and "answered" once the answer is
+    stored. An answered and a failed call both used quota, so each is counted."""
+    v = row.get("verdict")
+    if v == "SKIPPED":
+        return "skipped"
+
+    day = str(config.TODAY)
+    store.count_inspect_call(conn, day, prop)
+    if not v or v == "ERROR":  # an answer without a verdict is a failed lookup too
+        return "failed", row.get("coverageState") or ("" if v else "no verdict")
+
+    store.save_answer(
+        conn, row["url"], day, prop, row.get("answer", {})
+    )  # the whole answer, for the findings that are worked out from it
+    store.url_checked(
+        conn, prop, row["url"], day
+    )  # a page that a drill-down lists too is not asked again by --refresh
+
+    return "answered"
+
+
 def inspect_known(conn, prop, urls, limit):
     """Inspect up to `limit` of the URLs Google knows outside the sitemaps, in the order given. Each call
     (answered or failed, not one skipped after the quota ran out) is counted in the ledger of the day, and each
@@ -620,19 +629,16 @@ def inspect_known(conn, prop, urls, limit):
     }
 
     def save(row):
-        v = row.get("verdict")
-        if v == "SKIPPED":
+        stored = store_answer(conn, prop, row)
+        if stored == "skipped":
             got["stopped"] = "quota spent"
             return
 
-        store.count_inspect_call(conn, day, prop)
-        if not v or v == "ERROR":
+        if stored != "answered":
             store.url_tried(conn, prop, row["url"], day)
             got["failed"].add(row["url"])
-            got["errors"].append(row.get("coverageState") or ("" if v else "no verdict"))
+            got["errors"].append(stored[1])
         else:
-            store.save_answer(conn, row["url"], day, prop, row.get("answer", {}))
-            store.url_checked(conn, prop, row["url"], day)
             got["inspected"].add(row["url"])
             got["answers"][row["url"]] = row.get("answer", {})
 

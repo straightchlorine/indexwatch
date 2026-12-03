@@ -360,16 +360,8 @@ def show_submit(d):
             )
 
 
-def cmd_submit(a):
-    """Resubmit sitemaps to Bing and Google (dry run unless --apply)."""
-    d = {
-        "apply": a.apply,
-        "bing": None,
-        "google": None,
-        "no_property": [],
-        "not_connected": [],
-    }
-
+def chosen_engines(a):
+    """(run Bing, run Google, the engines left out because they are not connected); it exits 2 when a wanted engine is not connected."""
     bing_on, google_on = config.bing_connected(), config.google_connected()
     if a.bing_only and not bing_on:
         config.bing_key()  # exit 2 with the message
@@ -383,7 +375,7 @@ def cmd_submit(a):
         )
 
     do_bing, do_google = bing_on and not a.google_only, google_on and not a.bing_only
-    d["not_connected"] = [
+    not_connected = [
         n
         for n, on, left_out in (
             ("Bing", bing_on, a.google_only),
@@ -391,6 +383,21 @@ def cmd_submit(a):
         )
         if not on and not left_out
     ]
+
+    return do_bing, do_google, not_connected
+
+
+def cmd_submit(a):
+    """Resubmit sitemaps to Bing and Google (dry run unless --apply)."""
+    d = {
+        "apply": a.apply,
+        "bing": None,
+        "google": None,
+        "no_property": [],
+        "not_connected": [],
+    }
+
+    do_bing, do_google, d["not_connected"] = chosen_engines(a)
 
     if do_google:  # a config problem must fail before the first write, so Google is set up before Bing submits anything
         svc = google_api.gsc(write=a.apply)
@@ -418,6 +425,40 @@ def sitemap_scan():
         for _sm, rows in web.site_sitemaps(site, failed):
             urls += [loc for loc, _ in rows or []]
     return list(dict.fromkeys(urls)), failed
+
+
+def show_list_sync(d):
+    output.out.print(
+        "[apply]APPLY[/]"
+        if d["apply"]
+        else "[dry]DRY RUN[/] nothing is written; add --apply",
+        f"- {escape(d['list'])}\n",
+    )
+
+    for u in d["add"]:
+        output.out.print(f"[good]ADD   [/] {escape(u)}")
+    for r in d["remove"]:
+        output.out.print(
+            f"[bad]REMOVE[/] {escape(r['line'])}  [muted]({r['reason']})[/]"
+        )
+    for u in d["stale"]:
+        output.out.print(
+            f"[unsure]STALE [/] {escape(u)}  [muted](not in any sitemap; kept)[/]"
+        )
+
+    output.out.print(
+        f"\n{len(d['add'])} to add, {len(d['remove'])} to remove, {len(d['stale'])} stale (never removed)"
+    )
+    if d["written"]:
+        output.out.print(
+            f"[good]written[/], previous content in {escape(d['list'])}.bak"
+        )
+
+    for sm in d["failed_sitemaps"]:
+        output.out.print(
+            f"[bad]could not fetch sitemap[/] {escape(sm)}: the add list may be incomplete"
+            + (", nothing written" if d["apply"] else "")
+        )
 
 
 def cmd_list_sync(a):
@@ -455,40 +496,9 @@ def cmd_list_sync(a):
         "stale": plan["stale"],
     }
 
-    def render(d):
-        output.out.print(
-            "[apply]APPLY[/]"
-            if d["apply"]
-            else "[dry]DRY RUN[/] nothing is written; add --apply",
-            f"- {escape(d['list'])}\n",
-        )
-
-        for u in d["add"]:
-            output.out.print(f"[good]ADD   [/] {escape(u)}")
-        for r in d["remove"]:
-            output.out.print(
-                f"[bad]REMOVE[/] {escape(r['line'])}  [muted]({r['reason']})[/]"
-            )
-        for u in d["stale"]:
-            output.out.print(
-                f"[unsure]STALE [/] {escape(u)}  [muted](not in any sitemap; kept)[/]"
-            )
-
-        output.out.print(
-            f"\n{len(d['add'])} to add, {len(d['remove'])} to remove, {len(d['stale'])} stale (never removed)"
-        )
-        if d["written"]:
-            output.out.print(
-                f"[good]written[/], previous content in {escape(d['list'])}.bak"
-            )
-
-        for sm in d["failed_sitemaps"]:
-            output.out.print(
-                f"[bad]could not fetch sitemap[/] {escape(sm)}: the add list may be incomplete"
-                + (", nothing written" if d["apply"] else "")
-            )
-
-    return output.finish(a, d, render, 3 if failed else 1 if todo and not a.apply else 0)
+    return output.finish(
+        a, d, show_list_sync, 3 if failed else 1 if todo and not a.apply else 0
+    )
 
 
 def log_write(command, target, result):

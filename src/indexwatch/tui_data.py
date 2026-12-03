@@ -63,7 +63,7 @@ def load():
         if snap is None:
             return None
 
-        done = [s for s in store.snapshots(conn) if s["finished"]]
+        done = store.finished_snapshots(conn)
         status = snapshots.status_doc(conn, snap, newer)
         changes = snapshots.changes_doc(conn, done[1], snap) if len(done) > 1 else None
 
@@ -119,7 +119,7 @@ def history(url):
     snapshot in which it differed from the one before."""
     conn = config.open_store_ro()
     try:
-        done = [s for s in reversed(store.snapshots(conn)) if s["finished"]]
+        done = list(reversed(store.finished_snapshots(conn)))
         rows, found = store.page_history(conn, url)
     finally:
         conn.close()
@@ -793,7 +793,7 @@ def sync_message(code, body):
 
     changes = doc.get("changes")
     n = (changes or {}).get("counts", {}).get("total")
-    count = "" if n is None else f"{n} change{'s' if n != 1 else ''}"
+    count = "" if n is None else output.plural(n, "change")
     first = cut(output.printable((doc.get("errors") or ["no error message"])[0]), 120)
 
     if code in (0, 1):

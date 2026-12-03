@@ -109,6 +109,16 @@ def printable(text):
     return CONTROL_CHARS.sub(lambda m: " " if m[0] in "\t\n" else "", str(text))
 
 
+def safe(text):
+    """Text from outside the tool, made printable and safe inside Rich markup."""
+    return escape(printable(text))
+
+
+def plural(n, word):
+    """n and the word, plural unless n is 1: "1 page", "2 pages", "0 pages"."""
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
 PLAIN = str.maketrans(
     {
         **dict.fromkeys("\u2018\u2019\u201a\u201b", "'"),
@@ -197,7 +207,7 @@ def age(days):
 
 
 def short(url):
-    return escape(printable(urltools.bare(url)))
+    return safe(urltools.bare(url))
 
 
 def command_name(a):
@@ -568,7 +578,14 @@ def group_findings(findings, before=None, members=False):
         k = group_key(f, patterns)
         past[k] = past.get(k, 0) + (f.get("count", 1) if "examples" in f else 1)
 
-    joins = fold_singles(found)
+    groups = join_groups(found, fold_singles(found), past, before, members)
+    count_absorbed(groups)
+
+    return number_groups(groups)
+
+
+def join_groups(found, joins, past, before, members):
+    """The (group, findings) pairs, with each one-page group in `joins` merged into the group it joins."""
     groups = []
     for k, fs in found.items():
         if k in joins:
@@ -582,6 +599,11 @@ def group_findings(findings, before=None, members=False):
         was = sum(past.get(x, 0) for x in [k, *joined])
         groups.append((new_group(key, fs, None if before is None else was, members), fs))
 
+    return groups
+
+
+def count_absorbed(groups):
+    """Sets `absorbs` on each group whose code is in ABSORBS: the findings its root causes explain."""
     explained = {}
     for g, _ in groups:
         explained[g["under"]] = explained.get(g["under"], 0) + g["count"]
@@ -590,6 +612,9 @@ def group_findings(findings, before=None, members=False):
         if g["code"] in ABSORBS:
             g["absorbs"] = sum(explained.get(root_key(f), 0) for f in fs)
 
+
+def number_groups(groups):
+    """The groups sorted and numbered g1, g2 and so on, with `under` turned from a root key into a group id."""
     groups.sort(
         key=lambda x: (
             x[0]["site"] == "",
@@ -633,9 +658,9 @@ def findings_table(findings, title=None):
             f"[{x['source'].lower()}]{x['source']}[/]"
             if x["source"] in ("Google", "Bing")
             else escape(x["source"]),
-            escape(printable(x["where"])),
-            escape(printable(x["finding"])),
-            f"[muted]{escape(printable(x['action']))}[/]",
+            safe(x["where"]),
+            safe(x["finding"]),
+            f"[muted]{safe(x['action'])}[/]",
         )
 
     return t
@@ -661,11 +686,11 @@ def count_text(g):
     elif g["code"] in UNITS:
         unit = UNITS[g["code"]]
     elif g["pattern"] and places < n:
-        return f"{n} findings on {places} page{'' if places == 1 else 's'}"
+        return f"{n} findings on {plural(places, 'page')}"
     else:
         unit = "page" if g["pattern"] or g["kind"] == "report" else "finding"
 
-    return f"{n} {unit}{'' if n == 1 else 's'}"
+    return plural(n, unit)
 
 
 def hang(lead, text, more=0):
@@ -686,12 +711,8 @@ def show_group(g, full=False, indent=""):
     since = trend(g["previous"], g["change"])
     hang(
         f"{indent}[{g['severity']}]{LABELS[g['severity']]:<4}[/]  ",
-        f"{escape(printable(label))}: {count_text(g)}"
-        + (
-            f" like {escape(printable(g['pattern']))}"
-            if g["pattern"] and g["places"] > 1
-            else ""
-        )
+        f"{safe(label)}: {count_text(g)}"
+        + (f" like {safe(g['pattern'])}" if g["pattern"] and g["places"] > 1 else "")
         + (
             f"  [muted]({since} since snapshot {g['since']['snapshot']})[/]"
             if since and g["since"]
@@ -705,15 +726,15 @@ def show_group(g, full=False, indent=""):
         what = e["detail"] or ""
         hang(
             f"{indent}  ",
-            f"{escape(printable(short_place(e['where'], g['site'])))}"
-            + (f"  [muted]{escape(printable(what))}[/]" if what else ""),
+            f"{safe(short_place(e['where'], g['site']))}"
+            + (f"  [muted]{safe(what)}[/]" if what else ""),
             2,
         )
 
     if len(shown) < n and g["kind"] == "pages":
         hang(f"{indent}  ", f"[muted]and {n - len(shown)} more[/]", 2)
 
-    hang(f"{indent}  [muted]fix:[/] ", escape(printable(g["action"])))
+    hang(f"{indent}  [muted]fix:[/] ", safe(g["action"]))
     if g["link"]:
         out.print(f"{indent}  [muted]Search Console:[/]")
         out.print(
@@ -737,7 +758,7 @@ def show_groups(groups, full=False):
         if g["site"] != site:
             site = g["site"]
             tail = " (not tracked)" if g["code"] == "google-host-untracked" else ""
-            out.print(f"\n[strong]{escape(printable(site or '(no site)'))}{tail}[/]")
+            out.print(f"\n[strong]{safe(site or '(no site)')}{tail}[/]")
 
         show_group(g, full)
         for k in kids.get(g["id"], []) if full else []:

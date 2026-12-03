@@ -169,13 +169,14 @@ def diff_findings(old, new):
     return {"findings_appeared": appeared, "findings_resolved": resolved}
 
 
+def total(rows, col):
+    """Return the sum of a column over the rows that have a value, or None when none has."""
+    v = [r[col] for r in rows if r[col] is not None]
+    return sum(v) if v else None
+
+
 def traffic_totals(old, new):
     """Return {engine: {measure: {old, new, diff}}} summed over a site's pages, with None for a side without numbers."""
-
-    def total(rows, col):
-        v = [r[col] for r in rows if r[col] is not None]
-        return sum(v) if v else None
-
     t = {"google": {}, "bing": {}}
     for engine, measure, col in TRAFFIC:
         a, b = total(old, col), total(new, col)
@@ -198,16 +199,13 @@ def is_worse(site):
     )
 
 
-def changes_doc(conn, old, new, note=None):
-    """Return what changed between two finished snapshots as plain data.
-
-    `old` is None when there is nothing to compare with, and `new` is None when there is no snapshot.
-    """
+def empty_changes(old, new, note):
+    """Return the changes doc with no sites, for two snapshots that may be missing."""
 
     def ref(s):
         return s and {"id": s["id"], "finished": s["finished"]}
 
-    d = {
+    return {
         "from": ref(old),
         "to": ref(new),
         "days": None,
@@ -219,6 +217,71 @@ def changes_doc(conn, old, new, note=None):
         "worse": False,
     }
 
+
+def host_changes(conn, old, new, host, o, n, moves):
+    """Return what changed on one host, or None when nothing did and it has no pages.
+
+    `o` and `n` are the pages of the old and new snapshot by URL, and `moves` the page changes of all sites.
+    """
+
+    def owner(e):
+        """Return the host that has the page now, or the one that had it for a removed page."""
+        return (n.get(e["url"]) or o[e["url"]])["host"]
+
+    oh = {u: p for u, p in o.items() if p["host"] == host}
+    nh = {u: p for u, p in n.items() if p["host"] == host}
+
+    site = {
+        "host": host,
+        **{k: [e for e in v if owner(e) == host] for k, v in moves.items()},
+        **diff_findings(
+            store.get_findings(conn, old["id"], host),
+            store.get_findings(conn, new["id"], host),
+        ),
+        "traffic": traffic_totals(list(oh.values()), list(nh.values())),
+    }
+
+    site["count"] = sum(len(site[k]) for k, _, _ in KINDS)
+    if not site["count"] and not (oh or nh):
+        return None
+
+    return site
+
+
+def new_site_changes(conn, new, host, moves):
+    """Return the errors of a site new to the comparison as appeared findings, or None when it has none."""
+    errors = [
+        x for x in store.get_findings(conn, new["id"], host) if x["severity"] == "error"
+    ]
+    if not errors:
+        return None
+
+    return {
+        "host": host,
+        **{k: [] for k in moves},
+        **diff_findings([], errors),
+        "traffic": traffic_totals([], []),
+        "count": len(errors),
+    }
+
+
+def add_up(d, sites):
+    """Add the sites to the changes doc, in order, and count them."""
+    for site in sorted(sites, key=lambda x: (x["host"] == "", x["host"])):
+        d["sites"].append(site)
+        d["counts"]["total"] += site["count"]
+        d["counts"]["sites"] += bool(site["count"])
+        for k, _, _ in KINDS:
+            d["counts"][k] += len(site[k])
+        d["worse"] = d["worse"] or is_worse(site)
+
+
+def changes_doc(conn, old, new, note=None):
+    """Return what changed between two finished snapshots as plain data.
+
+    `old` is None when there is nothing to compare with, and `new` is None when there is no snapshot.
+    """
+    d = empty_changes(old, new, note)
     if not (old and new):
         return d
 
@@ -234,58 +297,17 @@ def changes_doc(conn, old, new, note=None):
     o = {p["url"]: p for p in store.pages(conn, old["id"], both)}
     n = {p["url"]: p for p in store.pages(conn, new["id"], both)}
 
-    def owner(e):
-        """Return the host that has the page now, or the one that had it for a removed page."""
-        return (n.get(e["url"]) or o[e["url"]])["host"]
-
     # Pages are diffed across all sites, so a page that changed host is still one page.
     moves = diff_pages(o, n)
     sites = []
     for host in sorted(both) + [""]:  # "" stands for findings that belong to no site
-        oh = {u: p for u, p in o.items() if p["host"] == host}
-        nh = {u: p for u, p in n.items() if p["host"] == host}
-
-        site = {
-            "host": host,
-            **{k: [e for e in v if owner(e) == host] for k, v in moves.items()},
-            **diff_findings(
-                store.get_findings(conn, old["id"], host),
-                store.get_findings(conn, new["id"], host),
-            ),
-            "traffic": traffic_totals(list(oh.values()), list(nh.values())),
-        }
-
-        site["count"] = sum(len(site[k]) for k, _, _ in KINDS)
-        if not site["count"] and not (oh or nh):
-            continue
-
-        sites.append(site)
+        sites.append(host_changes(conn, old, new, host, o, n, moves))
 
     # A site new to the comparison has nothing to compare with, but its errors count as appeared findings.
     for host in d["new_sites"]:
-        errors = [
-            x
-            for x in store.get_findings(conn, new["id"], host)
-            if x["severity"] == "error"
-        ]
-        if errors:
-            sites.append(
-                {
-                    "host": host,
-                    **{k: [] for k in moves},
-                    **diff_findings([], errors),
-                    "traffic": traffic_totals([], []),
-                    "count": len(errors),
-                }
-            )
+        sites.append(new_site_changes(conn, new, host, moves))
 
-    for site in sorted(sites, key=lambda x: (x["host"] == "", x["host"])):
-        d["sites"].append(site)
-        d["counts"]["total"] += site["count"]
-        d["counts"]["sites"] += bool(site["count"])
-        for k, _, _ in KINDS:
-            d["counts"][k] += len(site[k])
-        d["worse"] = d["worse"] or is_worse(site)
+    add_up(d, [site for site in sites if site])
 
     return d
 
@@ -346,7 +368,7 @@ def change_lines(kind, entries):
         for pattern, group in by.items():
             if pattern and len(group) > CONDENSE:
                 lines.append(
-                    f"{severity} {escape(code)}  {len(group)} findings like {escape(output.printable(pattern))}"
+                    f"{severity} {escape(code)}  {len(group)} findings like {output.safe(pattern)}"
                 )
             else:
                 lines += [change_text(kind, e) for e in group]
@@ -395,7 +417,7 @@ def show_changes(d):
     c = d["counts"]
 
     apart = (
-        f"{d['days']} day{'s' if d['days'] != 1 else ''} apart"
+        f"{output.plural(d['days'], 'day')} apart"
         if d["days"]
         else "less than a day apart"
     )
@@ -411,8 +433,8 @@ def show_changes(d):
         )
     else:
         output.out.print(
-            f"{head}: {c['total']} change{'s' if c['total'] != 1 else ''} "
-            f"on {c['sites']} site{'s' if c['sites'] != 1 else ''}"
+            f"{head}: {output.plural(c['total'], 'change')} "
+            f"on {output.plural(c['sites'], 'site')}"
         )
 
     for s in d["sites"]:
@@ -461,7 +483,7 @@ def cmd_changes(a):
 
     conn = config.open_store_ro()
     try:
-        done = [x for x in store.snapshots(conn) if x["finished"]]
+        done = store.finished_snapshots(conn)
         old = note = None
         if len(done) > 1:
             older = done[1:]
@@ -500,7 +522,7 @@ def ago(stamp):
     for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
         if secs >= size:
             n = int(secs // size)
-            return f"{n} {unit}{'s' if n != 1 else ''} ago"
+            return f"{output.plural(n, unit)} ago"
 
     return "just now"
 
@@ -515,10 +537,6 @@ def status_row(host, pages, findings, outside=()):
         v = [p[col] for p in pages if p[col] is not None]
         return {"yes": sum(v), "asked": len(v)}
 
-    def total(col):
-        v = [p[col] for p in pages if p[col] is not None]
-        return sum(v) if v else None
-
     g, b = known("g_indexed"), known("b_known")
     return {
         "host": host,
@@ -529,7 +547,7 @@ def status_row(host, pages, findings, outside=()):
         "bing_looked_up": b["asked"],
         "google_not_in": len(pages) - g["asked"] if "google" in outside else 0,
         "bing_not_in": len(pages) - b["asked"] if "bing" in outside else 0,
-        **{f"{e}_{m}": total(col) for e, m, col in TRAFFIC},
+        **{f"{e}_{m}": total(pages, col) for e, m, col in TRAFFIC},
         "findings": {
             s: sum(x["severity"] == s for x in findings)
             for s in ("error", "warning", "info")
@@ -707,16 +725,12 @@ def show_status_footer(d):
         output.out.print(
             "[muted]Search Console report"
             + (
-                f" of {escape(output.printable(r['property']))}"
+                f" of {output.safe(r['property'])}"
                 if len(d["search_console"]) > 1
                 else ""
             )
-            + f" (exported {escape(output.printable(r['exported']))}"
-            + (
-                f", data to {escape(output.printable(r['through']))}"
-                if r["through"]
-                else ""
-            )
+            + f" (exported {output.safe(r['exported'])}"
+            + (f", data to {output.safe(r['through'])}" if r["through"] else "")
             + ")"
             + (f": {', '.join(numbers)}" if numbers else "")
             + ": indexwatch issues[/]"
@@ -796,7 +810,7 @@ def site_properties(sites, host):
 def cmd_issues(a):
     conn = config.open_store_ro()
     try:
-        done = [x for x in store.snapshots(conn) if x["finished"]]
+        done = store.finished_snapshots(conn)
         snap, old = (done + [None, None])[:2]
         sites = store.sites(conn, snap["id"]) if snap else {}
         host = web.site_host(a.site) if a.site else None
@@ -874,76 +888,87 @@ VALIDATION_STYLES = {
 
 def validation_cell(validation):
     """Return the validation of a report row, styled by its state."""
-    text = escape(output.printable(validation or "-"))
+    text = output.safe(validation or "-")
     style = VALIDATION_STYLES.get(validation)
     return f"[{style}]{text}[/]" if style else text
 
 
+def report_table(groups):
+    """Return the Rich table of a property's report groups, one row per reason."""
+    t = output.table(
+        "reason",
+        "severity",
+        "source",
+        "validation",
+        "pages",
+        "change",
+        "inspected since import",
+        right=("pages", "change"),
+    )
+
+    for g in groups:
+        r, c = g["refresh"], g["change"]
+        t.add_row(
+            output.safe(g["reason"]),
+            f"[{g['severity']}]{output.LABELS[g['severity']]}[/]",
+            output.safe(g["source"]),
+            validation_cell(g["validation"]),
+            str(g["count"]),
+            output.trend(g["previous"], c) or "-",
+            "-"
+            if r is None
+            else f"{r['inspected']} of {r['urls']}: [good]{r['fixed']} fixed[/], "
+            f"{r['changed']} changed, [bad]{r['still']} still[/]",
+        )
+
+    return t
+
+
+def show_report(prop, groups, imports, full):
+    """Print the Search Console report of one property: its table of reasons, then its chart lines.
+
+    `groups` are the report groups of all properties, and `imports` all the imports of the snapshot.
+    """
+    mine = [i for i in imports if i["property"] == prop]
+    top = next((i for i in mine if i["kind"] == "overview"), mine[0])
+    output.out.print(
+        f"\n[strong]Search Console report of {output.safe(prop)}[/] "
+        f"[muted](exported {output.safe(top['exported'])}"
+        + (f", data to {output.safe(top['through'])}" if top["through"] else "")
+        + ")[/]"
+    )
+
+    own = [g for g in groups if g["property"] == prop]
+    output.out.print(report_table(own))
+
+    for g in (g for g in own if g["explained_by"]):
+        by = g["explained_by"]
+        output.out.print(
+            f"[muted]{output.safe(g['reason'])}: {g['params'][by['param']]} of its "
+            f"{g['refresh']['urls']} URLs carry ?{output.safe(by['param'])}=, which {by['id']} above explains[/]"
+        )
+
+    for c in top["chart"]:
+        output.out.print(
+            f"[muted]{output.safe(c['name'])}: {c['value']} on {output.safe(c['day'])}"
+            + ("" if c["earlier"] is None else f" (28 days before: {c['earlier']})")
+            + "[/]"
+        )
+
+    for g in own if full else []:
+        if g.get("members"):
+            output.out.print(f"\n{output.safe(g['reason'])}:")
+            for m in g["members"]:
+                output.out.print(
+                    f"  {output.safe(m['where'])}  [muted]{output.safe(m['detail'])}[/]"
+                )
+
+
 def show_reports(d, full=False):
-    """Print the Search Console report of each property: a table of reasons, then its chart lines.
+    """Print the Search Console report of each property.
 
     With `full`, the members of each reason are listed too.
     """
     groups = [g for g in d["groups"] if g["kind"] == "report"]
     for prop in dict.fromkeys(g["property"] for g in groups):
-        mine = [i for i in d["imports"] if i["property"] == prop]
-        top = next((i for i in mine if i["kind"] == "overview"), mine[0])
-        output.out.print(
-            f"\n[strong]Search Console report of {escape(output.printable(prop))}[/] "
-            f"[muted](exported {escape(output.printable(top['exported']))}"
-            + (
-                f", data to {escape(output.printable(top['through']))}"
-                if top["through"]
-                else ""
-            )
-            + ")[/]"
-        )
-
-        t = output.table(
-            "reason",
-            "severity",
-            "source",
-            "validation",
-            "pages",
-            "change",
-            "inspected since import",
-            right=("pages", "change"),
-        )
-
-        for g in (g for g in groups if g["property"] == prop):
-            r, c = g["refresh"], g["change"]
-            t.add_row(
-                escape(output.printable(g["reason"])),
-                f"[{g['severity']}]{output.LABELS[g['severity']]}[/]",
-                escape(output.printable(g["source"])),
-                validation_cell(g["validation"]),
-                str(g["count"]),
-                output.trend(g["previous"], c) or "-",
-                "-"
-                if r is None
-                else f"{r['inspected']} of {r['urls']}: [good]{r['fixed']} fixed[/], "
-                f"{r['changed']} changed, [bad]{r['still']} still[/]",
-            )
-        output.out.print(t)
-
-        for g in (g for g in groups if g["property"] == prop and g["explained_by"]):
-            by = g["explained_by"]
-            output.out.print(
-                f"[muted]{escape(output.printable(g['reason']))}: {g['params'][by['param']]} of its "
-                f"{g['refresh']['urls']} URLs carry ?{escape(output.printable(by['param']))}=, which {by['id']} above explains[/]"
-            )
-
-        for c in top["chart"]:
-            output.out.print(
-                f"[muted]{escape(output.printable(c['name']))}: {c['value']} on {escape(output.printable(c['day']))}"
-                + ("" if c["earlier"] is None else f" (28 days before: {c['earlier']})")
-                + "[/]"
-            )
-
-        for g in groups if full else []:
-            if g["property"] == prop and g.get("members"):
-                output.out.print(f"\n{escape(output.printable(g['reason']))}:")
-                for m in g["members"]:
-                    output.out.print(
-                        f"  {escape(output.printable(m['where']))}  [muted]{escape(output.printable(m['detail']))}[/]"
-                    )
+        show_report(prop, groups, d["imports"], full)

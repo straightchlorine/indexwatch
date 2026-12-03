@@ -485,6 +485,51 @@ def test_host_findings_fetches_each_declared_icon_once(cfg, monkeypatch):
     assert [u for u in seen if "robots" not in u] == ["https://h.dev/favicon.ico"]
 
 
+def test_site_host_findings_passes_the_icons_and_inline_flag_of_that_host(
+    monkeypatch,
+):
+    seen = []
+    monkeypatch.setattr(audit, "host_findings", lambda *args: seen.append(args) or [])
+    extras = audit.new_extras()
+    extras["icons"]["h.dev"] = {"https://h.dev/a.png": None}
+    extras["inline"].add("h.dev")
+
+    audit.site_host_findings("https://h.dev", extras, False)
+    audit.site_host_findings("https://o.dev", extras, True)
+
+    assert seen == [
+        ("https://h.dev", ["https://h.dev/a.png"], True, False),
+        ("https://o.dev", [], False, True),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("reachable", "errors", "connected", "expected"),
+    [
+        (
+            False,
+            0,
+            True,
+            "Check the address and that the site is up, then run check again.",
+        ),
+        (True, 0, True, "Run indexwatch sync to keep a history of these sites."),
+        (
+            True,
+            2,
+            False,
+            "Fix the errors, then run check again. To add index and crawl data, run indexwatch connect bing or indexwatch connect google.",
+        ),
+    ],
+)
+def test_check_next_sentence(reachable, errors, connected, expected):
+    d = {
+        "sites": [{"reachable": reachable, "counts": {"error": errors}}],
+        "connected": {"bing": connected, "google": connected},
+    }
+
+    assert audit.check_next(d) == expected
+
+
 def test_audit_with_fake_network(cfg, monkeypatch):
     cfg('[sites."api.example.com"]\napi = "https://api.example.com/api/stats"\n')
     html = {"content-type": "text/html"}

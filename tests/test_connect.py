@@ -29,7 +29,7 @@ from helpers import (
     fake_google,
     http_error,
     latin1_env,
-    run,
+    run_cli,
     run_list_sync,
     sa_key,
     sitemap_published,
@@ -306,7 +306,7 @@ def test_connect_bing_asks_verifies_and_stores(monkeypatch, capsys):
         connect.getpass, "getpass", lambda prompt="": asked.append(prompt) or BING_KEY
     )
 
-    code, out, err = run(monkeypatch, capsys, "connect", "bing")
+    code, out, err = run_cli(monkeypatch, capsys, "connect", "bing")
     assert code == 0 and len(asked) == 1
 
     env = conf_dir() / ".env"
@@ -326,7 +326,7 @@ def test_connect_bing_key_stdin_and_json(monkeypatch, capsys):
         connect.getpass, "getpass", lambda *a: pytest.fail("must not ask")
     )
 
-    code, out, err = run(
+    code, out, err = run_cli(
         monkeypatch,
         capsys,
         "connect",
@@ -346,7 +346,7 @@ def test_connect_bing_rejected_key_stores_nothing(monkeypatch, capsys):
     bing_rejects(monkeypatch)
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: BING_KEY)
 
-    code, out, err = run(monkeypatch, capsys, "connect", "bing", "--json")
+    code, out, err = run_cli(monkeypatch, capsys, "connect", "bing", "--json")
     doc = json.loads(out)
     assert code == 2 and doc["exit"] == 2 and "did not accept" in err
     assert not conf_dir().exists()  # not even the directory
@@ -374,7 +374,7 @@ def test_connect_bing_network_failure_stores_nothing_exit_3(monkeypatch, capsys)
     monkeypatch.setattr(urllib.request, "urlopen", boom)
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: BING_KEY)
 
-    code, out, err = run(monkeypatch, capsys, "connect", "bing")
+    code, out, err = run_cli(monkeypatch, capsys, "connect", "bing")
     assert code == 3 and not conf_dir().exists() and BING_KEY not in out + err
 
 
@@ -383,12 +383,12 @@ def test_connect_bing_working_key_stops_unless_replace(monkeypatch, capsys):
     bing_urlopen(monkeypatch, SITES)
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: pytest.fail("no ask"))
 
-    code, out, err = run(monkeypatch, capsys, "connect", "bing")
+    code, out, err = run_cli(monkeypatch, capsys, "connect", "bing")
     assert code == 0 and "already connected" in out and "--replace" in out
     assert BING_KEY not in out + err and not conf_dir().exists()
 
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: "other-key-999")
-    code, out, err = run(monkeypatch, capsys, "connect", "bing", "--replace")
+    code, out, err = run_cli(monkeypatch, capsys, "connect", "bing", "--replace")
     assert code == 0 and "other-key-999" in (conf_dir() / ".env").read_text()
     assert "other-key-999" not in out + err
 
@@ -398,7 +398,7 @@ def test_connect_bing_keeps_other_lines_and_replaces_the_old_key(monkeypatch, ca
     (conf_dir() / ".env").write_text("OTHER=1\nBING_API_KEY=old\n")
     monkeypatch.setattr(bing_api, "bing", lambda *a, **k: (200, SITES))
 
-    code, _, _ = run(
+    code, _, _ = run_cli(
         monkeypatch,
         capsys,
         "connect",
@@ -417,7 +417,7 @@ def test_connect_bing_rejected_existing_key_asks_for_a_new_one(monkeypatch, caps
     monkeypatch.setattr(bing_api, "bing", lambda *a, **k: next(answers))
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: "fresh-key")
 
-    code, out, _ = run(monkeypatch, capsys, "connect", "bing")
+    code, out, _ = run_cli(monkeypatch, capsys, "connect", "bing")
     assert code == 0 and "not accepted" in out
     assert "fresh-key" in (conf_dir() / ".env").read_text()
 
@@ -450,7 +450,7 @@ def test_connect_google_service_account_stores_and_lists_properties(
     rec = fake_google(monkeypatch, svc)
     key = sa_key(tmp_path / "downloaded.json")
 
-    code, out, err = run(
+    code, out, err = run_cli(
         monkeypatch, capsys, "connect", "google", "--key-file", str(key)
     )
     stored = conf_dir() / "credentials.json"
@@ -468,7 +468,7 @@ def test_connect_google_asks_for_the_path(monkeypatch, capsys, tmp_path):
     key = sa_key(tmp_path / "k.json")
     monkeypatch.setattr("builtins.input", lambda *a: f'  "{key}"  ')
 
-    code, out, _ = run(monkeypatch, capsys, "connect", "google")
+    code, out, _ = run_cli(monkeypatch, capsys, "connect", "google")
     assert code == 0 and "Google Search Console API" in out
     assert (conf_dir() / "credentials.json").exists()
 
@@ -479,7 +479,7 @@ def test_a_service_account_that_sees_no_property_is_not_a_failure(
     fake_google(monkeypatch, Svc([]))
     key = sa_key(tmp_path / "k.json")
 
-    code, out, err = run(
+    code, out, err = run_cli(
         monkeypatch, capsys, "connect", "google", "--key-file", str(key)
     )
     assert code == 0
@@ -508,7 +508,7 @@ def test_a_file_that_is_not_a_service_account_key(
     bad = tmp_path / "bad.json"
     bad.write_text(content)
 
-    code, out, err = run(
+    code, out, err = run_cli(
         monkeypatch, capsys, "connect", "google", "--key-file", str(bad)
     )
     assert code == 2 and word in err
@@ -520,12 +520,12 @@ def test_connect_google_missing_file_and_write_without_oauth(
 ):
     fake_google(monkeypatch, Svc([]))
 
-    code, _, err = run(
+    code, _, err = run_cli(
         monkeypatch, capsys, "connect", "google", "--key-file", str(tmp_path / "no.json")
     )
     assert code == 2 and "cannot read" in err
 
-    code, _, err = run(monkeypatch, capsys, "connect", "google", "--write")
+    code, _, err = run_cli(monkeypatch, capsys, "connect", "google", "--write")
     assert code == 2 and "--oauth" in err
 
 
@@ -545,7 +545,9 @@ def test_connect_google_api_disabled_says_so(monkeypatch, capsys, tmp_path):
 
     fake_google(monkeypatch, svc)
     key = sa_key(tmp_path / "k.json")
-    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    code, _, err = run_cli(
+        monkeypatch, capsys, "connect", "google", "--key-file", str(key)
+    )
     assert code == 2 and "not enabled" in err and PEM not in err
 
 
@@ -563,7 +565,7 @@ def test_connect_google_oauth(monkeypatch, capsys, tmp_path, write):
     argv = ["connect", "google", "--oauth", str(secrets)] + (
         ["--write"] if write else []
     )
-    code, out, err = run(monkeypatch, capsys, *argv)
+    code, out, err = run_cli(monkeypatch, capsys, *argv)
 
     token = conf_dir() / "google-token.json"
     assert code == 0 and mode(token) == 0o600 and mode(conf_dir()) == 0o700
@@ -585,14 +587,14 @@ def test_oauth_needs_the_client_file_and_excludes_key_file(
 ):
     fake_google(monkeypatch, Svc([]))
 
-    code, _, err = run(
+    code, _, err = run_cli(
         monkeypatch, capsys, "connect", "google", "--oauth", str(tmp_path / "no.json")
     )
     assert code == 2 and "not found" in err
 
     some = tmp_path / "c.json"
     some.write_text("{}")
-    code, _, err = run(
+    code, _, err = run_cli(
         monkeypatch,
         capsys,
         "connect",
@@ -733,11 +735,13 @@ def test_submit_apply_with_a_read_only_token_ends_with_a_message(monkeypatch, ca
     )
     monkeypatch.setattr(config, "bing_connected", lambda: False)
 
-    code, out, err = run(monkeypatch, capsys, "submit", "--apply", "--json")
+    code, out, err = run_cli(monkeypatch, capsys, "submit", "--apply", "--json")
     assert code == 2 and "can only read" in err and "--write" in err
     assert json.loads(out)["exit"] == 2
 
-    code, _, err = run(monkeypatch, capsys, "submit", "--json")  # a dry run only reads
+    code, _, err = run_cli(
+        monkeypatch, capsys, "submit", "--json"
+    )  # a dry run only reads
     assert "can only read" not in err
 
 
@@ -827,14 +831,14 @@ def test_every_not_connected_message_names_the_commands(monkeypatch, capsys):
     assert "indexwatch connect bing" in f[0]["action"]
     assert "indexwatch connect google" in f[1]["action"]
 
-    code, out, err = run(monkeypatch, capsys, "google", "perf")
+    code, out, err = run_cli(monkeypatch, capsys, "google", "perf")
     assert code == 2 and "indexwatch connect google" in err
-    code, out, err = run(monkeypatch, capsys, "bing", "status")
+    code, out, err = run_cli(monkeypatch, capsys, "bing", "status")
     assert code == 2 and "indexwatch connect bing" in err
 
 
 def test_help_lists_the_commands_in_the_users_order(monkeypatch, capsys):
-    code, out, _ = run(monkeypatch, capsys, "--help")
+    code, out, _ = run_cli(monkeypatch, capsys, "--help")
 
     order = [
         "indexwatch check",
@@ -860,10 +864,10 @@ def test_perf_needs_a_site_when_the_account_has_several(monkeypatch, capsys):
     )
 
     monkeypatch.setattr(google_api, "gsc", lambda write=False: svc)
-    code, _, err = run(monkeypatch, capsys, "google", "perf")
+    code, _, err = run_cli(monkeypatch, capsys, "google", "perf")
     assert code == 2 and "--site HOST" in err
 
-    code, _, err = run(monkeypatch, capsys, "google", "perf", "--site", "c.dev")
+    code, _, err = run_cli(monkeypatch, capsys, "google", "perf", "--site", "c.dev")
     assert code == 2 and "not in Search Console" in err
 
 
@@ -885,7 +889,9 @@ def test_a_key_that_cannot_be_loaded_is_not_stored(monkeypatch, capsys, tmp_path
     before = stored.read_bytes()
 
     key = sa_key(tmp_path / "new.json", "new@proj.iam.gserviceaccount.com")
-    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    code, _, err = run_cli(
+        monkeypatch, capsys, "connect", "google", "--key-file", str(key)
+    )
     assert code == 2 and "Nothing was stored" in err and "Traceback" not in err
     assert stored.read_bytes() == before and PEM not in err
     assert not list(conf_dir().glob("*.tmp"))
@@ -906,7 +912,9 @@ def test_a_library_error_that_quotes_the_private_key_is_redacted(
     )
 
     fake_google(monkeypatch, svc)
-    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    code, _, err = run_cli(
+        monkeypatch, capsys, "connect", "google", "--key-file", str(key)
+    )
     assert code == 2 and "Google did not accept the credentials" in err
     assert "invalid credentials ***" in err
     assert PEM not in err and "BEGIN PRIVATE" not in err
@@ -926,12 +934,12 @@ def test_a_stale_bing_variable_is_named_by_connect_and_doctor(monkeypatch, capsy
     sitemap_published(monkeypatch)
     monkeypatch.setattr(connect.getpass, "getpass", lambda *a: "fresh-key")
 
-    code, out, _ = run(monkeypatch, capsys, "connect", "bing")
+    code, out, _ = run_cli(monkeypatch, capsys, "connect", "bing")
     assert code == 0 and "BING_API_KEY is set in your environment" in out
     assert out.index("BING_API_KEY is set") < out.index("To get a Bing")
     assert "not in use yet" in out and "unset BING_API_KEY" in out
 
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 1 and "key from the BING_API_KEY variable is not accepted" in out
     assert "unset it or put a working key in it" in out
     assert "next: unset BING_API_KEY, or put a working key in it" in out
@@ -939,7 +947,7 @@ def test_a_stale_bing_variable_is_named_by_connect_and_doctor(monkeypatch, capsy
 
     monkeypatch.delenv("BING_API_KEY")
     output.FAILS.clear()
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0 and "key from the env file" in out
 
 
@@ -952,7 +960,7 @@ def test_oauth_url_goes_to_stderr_with_json(monkeypatch, capsys, tmp_path):
     secrets = tmp_path / "client.json"
     secrets.write_text('{"installed": {"client_id": "id", "client_secret": "s"}}')
 
-    code, out, err = run(
+    code, out, err = run_cli(
         monkeypatch, capsys, "connect", "google", "--oauth", str(secrets), "--json"
     )
     assert code == 0 and json.loads(out)["kind"] == "oauth"
@@ -981,7 +989,7 @@ def test_an_unreadable_credentials_variable_is_a_setup_error(
     )
     assert not rec.sa and not rec.user and stored.read_bytes() == before
 
-    code, out, _ = run(monkeypatch, capsys, "doctor")
+    code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 1 and "problem  google" in out and str(missing) in out
     assert "next: fix the Google credentials: GOOGLE_APPLICATION_CREDENTIALS" in out
 
@@ -1036,7 +1044,9 @@ def test_a_key_google_rejects_leaves_the_stored_key_in_place(
     before = stored.read_bytes()
 
     new = sa_key(tmp_path / "new.json", "new@proj.iam.gserviceaccount.com")
-    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(new))
+    code, _, err = run_cli(
+        monkeypatch, capsys, "connect", "google", "--key-file", str(new)
+    )
     assert code == 2 and "did not accept" in err and "Nothing was stored" in err
     assert f"still {stored}" in err
     assert stored.read_bytes() == before and not list(conf_dir().glob("*.tmp"))
@@ -1045,7 +1055,9 @@ def test_a_key_google_rejects_leaves_the_stored_key_in_place(
 def test_a_rejected_first_key_is_not_stored(monkeypatch, capsys, tmp_path):
     fake_google(monkeypatch, refusing_service())
     new = sa_key(tmp_path / "new.json")
-    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(new))
+    code, _, err = run_cli(
+        monkeypatch, capsys, "connect", "google", "--key-file", str(new)
+    )
     assert code == 2 and "Nothing was stored" in err and "still" not in err
     assert not (conf_dir() / "credentials.json").exists()
 
@@ -1065,7 +1077,9 @@ def test_a_good_key_behind_a_network_failure_or_a_disabled_api_is_stored(
     stored_key()
     new = sa_key(tmp_path / "new.json", "new@proj.iam.gserviceaccount.com")
 
-    code, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(new))
+    code, _, err = run_cli(
+        monkeypatch, capsys, "connect", "google", "--key-file", str(new)
+    )
     assert code == 3 and "The credentials are stored" in err
     assert "new@proj" in (conf_dir() / "credentials.json").read_text()
 
@@ -1080,7 +1094,9 @@ def test_a_login_google_rejects_leaves_the_stored_login_in_place(
 
     secrets = tmp_path / "client.json"
     secrets.write_text("{}")
-    code, _, err = run(monkeypatch, capsys, "connect", "google", "--oauth", str(secrets))
+    code, _, err = run_cli(
+        monkeypatch, capsys, "connect", "google", "--oauth", str(secrets)
+    )
     assert code == 2 and "Nothing was stored" in err and str(token) in err
     assert token.read_text() == '{"token": "old"}'
 
@@ -1143,7 +1159,7 @@ def test_an_env_file_that_is_not_utf8_is_named_by_connect(monkeypatch, capsys):
     path = latin1_env()
     before = path.read_bytes()
 
-    code, _, err = run(
+    code, _, err = run_cli(
         monkeypatch, capsys, "connect", "bing", "--key-stdin", stdin=BING_KEY
     )
     assert code == 2 and str(path) in err and "not valid UTF-8" in err
@@ -1152,7 +1168,7 @@ def test_an_env_file_that_is_not_utf8_is_named_by_connect(monkeypatch, capsys):
 
 def test_an_env_file_that_is_not_utf8_ends_a_command_with_exit_2(monkeypatch, capsys):
     path = latin1_env()
-    code, out, err = run(monkeypatch, capsys, "sync", "--json")
+    code, out, err = run_cli(monkeypatch, capsys, "sync", "--json")
     assert code == 2 and str(path) in err and json.loads(out)["exit"] == 2
 
 
@@ -1179,7 +1195,7 @@ def test_a_credentials_file_that_is_not_a_service_account_key_is_a_setup_error(
     assert e.value.code == 2 and config.unreadable_key(bad) in e.value.text
     assert "indexwatch connect google" in e.value.text and not rec.built
 
-    code, out, err = run(monkeypatch, capsys, "google", "perf", "--json")
+    code, out, err = run_cli(monkeypatch, capsys, "google", "perf", "--json")
     assert code == 2 and json.loads(out)["exit"] == 2 and "cannot be read" in err
 
 
@@ -1207,14 +1223,14 @@ def test_connect_bing_without_a_terminal_names_key_stdin(monkeypatch, capsys):
     monkeypatch.setattr(
         connect.getpass, "getpass", lambda *a: pytest.fail("must not ask")
     )
-    code, out, err = run(monkeypatch, capsys, "connect", "bing", "--json", stdin="")
+    code, out, err = run_cli(monkeypatch, capsys, "connect", "bing", "--json", stdin="")
     assert code == 2 and "--key-stdin" in err and json.loads(out)["exit"] == 2
     assert not (conf_dir() / ".env").exists()
 
 
 def test_connect_google_without_an_answer_names_key_file(monkeypatch, capsys):
     fake_google(monkeypatch, Svc([]))
-    code, _, err = run(monkeypatch, capsys, "connect", "google", stdin="")
+    code, _, err = run_cli(monkeypatch, capsys, "connect", "google", stdin="")
     assert code == 2 and "--key-file PATH" in err
 
 
@@ -1268,7 +1284,9 @@ def test_the_stored_key_note_calls_a_broken_variable_a_problem(
     gone = tmp_path / "gone.json"
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(gone))
 
-    code, out, _ = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    code, out, _ = run_cli(
+        monkeypatch, capsys, "connect", "google", "--key-file", str(key)
+    )
     assert code == 0 and f"{gone}, which is not a readable file" in out
     assert "cannot use this file until that is fixed" in out
     assert "is used before this file" not in out
@@ -1279,7 +1297,7 @@ def test_the_stored_key_note_names_a_working_variable(monkeypatch, capsys, tmp_p
     key = sa_key(tmp_path / "k.json")
     other = sa_key(tmp_path / "other.json")
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(other))
-    _, out, _ = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    _, out, _ = run_cli(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
     assert f"GOOGLE_APPLICATION_CREDENTIALS is set to {other} and is used before" in out
 
 
@@ -1294,7 +1312,9 @@ def test_the_login_note_calls_a_broken_variable_a_problem(monkeypatch, capsys, t
     secrets.write_text("{}")
 
     monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(tmp_path / "gone.json"))
-    code, out, _ = run(monkeypatch, capsys, "connect", "google", "--oauth", str(secrets))
+    code, out, _ = run_cli(
+        monkeypatch, capsys, "connect", "google", "--oauth", str(secrets)
+    )
     assert code == 0 and "not a readable file" in out and "cannot use this login" in out
 
 
@@ -1314,12 +1334,14 @@ def test_the_google_messages_do_not_point_at_steps_that_are_not_on_screen(
 
     fake_google(monkeypatch, svc)
     key = sa_key(tmp_path / "k.json")
-    _, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
+    _, _, err = run_cli(monkeypatch, capsys, "connect", "google", "--key-file", str(key))
     assert "step" not in err and "Google Search Console API" in err
 
     other = tmp_path / "o.json"
     other.write_text('{"type": "service_account"}')
-    _, _, err = run(monkeypatch, capsys, "connect", "google", "--key-file", str(other))
+    _, _, err = run_cli(
+        monkeypatch, capsys, "connect", "google", "--key-file", str(other)
+    )
     assert "not a service account key" in err and "step" not in err
 
 
@@ -1329,7 +1351,7 @@ def test_the_google_steps_name_the_key_creation_policy_and_the_way_around_it(
     fake_google(monkeypatch, Svc([]))
     monkeypatch.setattr("builtins.input", lambda *a: str(tmp_path / "none.json"))
 
-    _, out, _ = run(monkeypatch, capsys, "connect", "google")
+    _, out, _ = run_cli(monkeypatch, capsys, "connect", "google")
     assert "iam.disableServiceAccountKeyCreation" in out
     assert "indexwatch connect google --oauth FILE" in out
 
@@ -1341,11 +1363,13 @@ def test_a_login_that_sees_no_property_is_told_to_log_in_with_the_owner(
     secrets = tmp_path / "client.json"
     secrets.write_text("{}")
 
-    _, out, _ = run(monkeypatch, capsys, "connect", "google", "--oauth", str(secrets))
+    _, out, _ = run_cli(
+        monkeypatch, capsys, "connect", "google", "--oauth", str(secrets)
+    )
     assert "cannot see any Search Console property" in out
     assert "Log in with the Google account that owns the property" in out
     assert "Add this e-mail" not in out
 
-    _, out, _ = run(monkeypatch, capsys, "doctor")  # the login just stored
+    _, out, _ = run_cli(monkeypatch, capsys, "doctor")  # the login just stored
     assert "works, but sees no property. Log in with the Google account" in out
     assert "Add that address" not in out

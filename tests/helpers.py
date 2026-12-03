@@ -242,14 +242,9 @@ def sub_args(**kw):
 
 # ---------------------------------------------------------------- main(): exit codes and the JSON error document
 def run_main(monkeypatch, capsys, argv, fn):
-    monkeypatch.setattr(sys, "argv", ["indexwatch", *argv])
     monkeypatch.setattr(sync, "cmd_sites", fn)
 
-    with pytest.raises(SystemExit) as e:
-        cli.main()
-
-    cap = capsys.readouterr()
-    return e.value.code, cap.out, cap.err
+    return run_cli(monkeypatch, capsys, *argv)
 
 
 class FakeResp:
@@ -337,8 +332,11 @@ def fake_gsc(monkeypatch, script):
 
 
 # ---------------------------------------------------------------- one engine, or none
-def run_cli(monkeypatch, capsys, *argv):
+def run_cli(monkeypatch, capsys, *argv, stdin=None):
     monkeypatch.setattr(sys, "argv", ["indexwatch", *argv])
+    if stdin is not None:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+
     with pytest.raises(SystemExit) as e:
         cli.main()
     cap = capsys.readouterr()
@@ -823,18 +821,6 @@ def conf_dir():
 
 def data_dir():
     return Path(config.CFG["data_dir"])
-
-
-def run(monkeypatch, capsys, *argv, stdin=None):
-    monkeypatch.setattr(sys, "argv", ["indexwatch", *argv])
-    if stdin is not None:
-        monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
-
-    with pytest.raises(SystemExit) as e:
-        cli.main()
-
-    cap = capsys.readouterr()
-    return e.value.code, cap.out, cap.err
 
 
 def entries(*pairs):

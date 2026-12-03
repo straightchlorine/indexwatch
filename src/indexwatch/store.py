@@ -609,6 +609,11 @@ def snapshots(conn):
     ]
 
 
+def finished_snapshots(conn):
+    """The finished snapshots as dicts, newest first."""
+    return [x for x in snapshots(conn) if x["finished"]]
+
+
 def pages(conn, snap, hosts=None):
     """The page rows of a snapshot as dicts ordered by URL, limited to `hosts` when given."""
     rows = conn.execute("SELECT * FROM page WHERE snapshot_id=? ORDER BY url", (snap,))

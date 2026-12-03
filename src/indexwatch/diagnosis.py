@@ -10,168 +10,175 @@ from indexwatch import config, output, urltools, web
 THIN_WORDS = 300  # pages with fewer words of text than this count as thin
 QUERY_MIN = 5  # number of URLs carrying one query parameter before it is reported as a root cause
 
-# Coverage state label, as the API spells it in ASCII, mapped to a tuple of: severity for a sitemap page,
-# severity for another URL, cause, fix for a sitemap page, fix for another URL.
-# A severity of None means the URL is indexed and there is nothing to report.
+# What is known of a coverage state: severity for a sitemap page, severity for another URL, cause, fix for a
+# sitemap page, fix for another URL. A severity of None means the URL is indexed and there is nothing to report.
+State = collections.namedtuple(
+    "State", "page_severity url_severity cause page_fix url_fix"
+)
+
+# Coverage state label, as the API spells it in ASCII, mapped to its State.
 GOOGLE_STATES = {
-    "Submitted and indexed": (None, None, "", "", ""),
-    "Indexed, not submitted in sitemap": (
-        "info",
-        None,
-        "indexed, but Google does not tie it to a sitemap you submitted",
-        "check that a sitemap in Search Console lists this exact URL",
-        "check that a sitemap in Search Console lists this exact URL",
-    ),
-    "Indexed, though blocked by robots.txt": (
-        "warning",
-        "warning",
-        "Google indexed it from links without reading it: robots.txt blocks it",
-        "allow it in robots.txt; to keep it out of Google, allow crawling and add noindex instead",
-        "allow it in robots.txt; to keep it out of Google, allow crawling and add noindex instead",
-    ),
-    "Page indexed without content": (
-        "warning",
-        "warning",
-        "Google indexed the URL but found no content in it",
-        "test the live URL in Search Console; make the text load without blocked scripts or styles",
-        "test the live URL in Search Console; make the text load without blocked scripts or styles",
-    ),
-    "URL is unknown to Google": (
-        "warning",
-        "info",
-        "Google has never seen this URL",
-        "make sure a sitemap in Search Console lists it and a page links to it, then request indexing in Search Console",
-        "make sure a sitemap in Search Console lists it and a page links to it, then request indexing in Search Console",
-    ),
-    "Discovered - currently not indexed": (
-        "warning",
-        "info",
-        "Google knows the URL but has not crawled it yet",
-        "link to it from pages Google crawls, then request indexing in Search Console",
-        "link to it from pages Google crawls, then request indexing in Search Console",
-    ),
-    "Crawled - currently not indexed": (
-        "warning",
-        "info",
-        "Google read it and chose not to index it for now",
-        "make the page more substantial or distinct, and link to it from other pages",
-        "make the page more substantial or distinct, and link to it from other pages",
-    ),
-    "Server error (5xx)": (
-        "error",
-        "warning",
-        "the server answered 5xx when Google crawled",
-        "check the server log for the crawl time and fix the error, then Validate fix in Search Console",
-        "check the server log for the crawl time and fix the error, then Validate fix in Search Console",
-    ),
-    "Redirect error": (
-        "error",
-        "warning",
-        "the redirect fails: a loop, a chain too long, or an empty or too long target",
-        "redirect once, straight to the final URL",
-        "redirect once, straight to the final URL",
-    ),
-    "Blocked by robots.txt": (
-        "error",
-        "info",
-        "robots.txt forbids Google to crawl it",
-        "remove the Disallow rule that matches it, or take it out of the sitemap",
-        "nothing to do if it should stay out",
-    ),
-    "Excluded by 'noindex' tag": (
-        "error",
-        "info",
-        "the page asks not to be indexed (meta robots or X-Robots-Tag noindex)",
-        "remove noindex if it should be in Google, else take it out of the sitemap",
-        "nothing to do if it should stay out",
-    ),
-    "Soft 404": (
-        "error",
-        "info",
-        "the page answers 200 but looks like an error or empty page to Google",
-        "give it real content, or answer 404 or 410",
-        "give it real content, or answer 404 or 410",
-    ),
-    "Blocked due to unauthorized request (401)": (
-        "error",
-        "info",
-        "Google gets 401: the page needs a login",
-        "make it public, or take it out of the sitemap",
-        "make it public, or take it out of the sitemap",
-    ),
-    "Not found (404)": (
-        "error",
-        "info",
-        "the URL answers 404",
-        "restore the page or redirect it to its new address, and take it out of the sitemap",
-        "redirect it if other sites link to it",
-    ),
-    "Blocked due to access forbidden (403)": (
-        "error",
-        "info",
-        "Google gets 403",
-        "allow Googlebot (check firewall and CDN rules), or take it out of the sitemap",
-        "allow Googlebot (check firewall and CDN rules), or take it out of the sitemap",
-    ),
-    "Blocked due to other 4xx issue": (
-        "error",
-        "info",
-        "Google gets a 4xx answer other than 401, 403 and 404",
-        "test the live URL in Search Console to see the code, then fix it",
-        "test the live URL in Search Console to see the code, then fix it",
-    ),
-    "Blocked by page removal tool": (
-        "warning",
-        "warning",
-        "a removal request in Search Console hides it",
-        "cancel the request in Search Console > Removals if it should come back",
-        "cancel the request in Search Console > Removals if it should come back",
-    ),
-    "Alternate page with proper canonical tag": (
-        "info",
-        "info",
-        "its canonical points to another URL, and Google follows it",
-        "list the canonical URL in the sitemap instead of this one",
-        "nothing to do if the canonical is the URL you want",
-    ),
-    "Duplicate without user-selected canonical": (
-        "warning",
-        "warning",
-        "Google sees it as a duplicate and the page names no canonical",
-        "add a canonical link to the URL you want indexed",
-        "add a canonical link to the URL you want indexed",
-    ),
-    "Duplicate, Google chose different canonical than user": (
-        "warning",
-        "info",
-        "your canonical names this URL, Google picked another",
-        "make the canonical, the internal links and the sitemap name one URL",
-        "make the canonical, the internal links and the sitemap name one URL",
-    ),
-    "Page with redirect": (
-        "warning",
-        "info",
-        "the URL redirects",
-        "list the final URL in the sitemap",
-        "nothing to do if the redirect is intended",
-    ),
-    "Page removed because of legal complaint": (
-        "error",
-        "error",
-        "Google removed it after a legal complaint",
-        "see the notice in Search Console",
-        "see the notice in Search Console",
-    ),
-    "Crawl anomaly": (
-        "error",
-        "info",
-        "Google could not fetch it for an unnamed reason",
-        "test the live URL in Search Console",
-        "test the live URL in Search Console",
-    ),
+    label: State(*row)
+    for label, row in {
+        "Submitted and indexed": (None, None, "", "", ""),
+        "Indexed, not submitted in sitemap": (
+            "info",
+            None,
+            "indexed, but Google does not tie it to a sitemap you submitted",
+            "check that a sitemap in Search Console lists this exact URL",
+            "check that a sitemap in Search Console lists this exact URL",
+        ),
+        "Indexed, though blocked by robots.txt": (
+            "warning",
+            "warning",
+            "Google indexed it from links without reading it: robots.txt blocks it",
+            "allow it in robots.txt; to keep it out of Google, allow crawling and add noindex instead",
+            "allow it in robots.txt; to keep it out of Google, allow crawling and add noindex instead",
+        ),
+        "Page indexed without content": (
+            "warning",
+            "warning",
+            "Google indexed the URL but found no content in it",
+            "test the live URL in Search Console; make the text load without blocked scripts or styles",
+            "test the live URL in Search Console; make the text load without blocked scripts or styles",
+        ),
+        "URL is unknown to Google": (
+            "warning",
+            "info",
+            "Google has never seen this URL",
+            "make sure a sitemap in Search Console lists it and a page links to it, then request indexing in Search Console",
+            "make sure a sitemap in Search Console lists it and a page links to it, then request indexing in Search Console",
+        ),
+        "Discovered - currently not indexed": (
+            "warning",
+            "info",
+            "Google knows the URL but has not crawled it yet",
+            "link to it from pages Google crawls, then request indexing in Search Console",
+            "link to it from pages Google crawls, then request indexing in Search Console",
+        ),
+        "Crawled - currently not indexed": (
+            "warning",
+            "info",
+            "Google read it and chose not to index it for now",
+            "make the page more substantial or distinct, and link to it from other pages",
+            "make the page more substantial or distinct, and link to it from other pages",
+        ),
+        "Server error (5xx)": (
+            "error",
+            "warning",
+            "the server answered 5xx when Google crawled",
+            "check the server log for the crawl time and fix the error, then Validate fix in Search Console",
+            "check the server log for the crawl time and fix the error, then Validate fix in Search Console",
+        ),
+        "Redirect error": (
+            "error",
+            "warning",
+            "the redirect fails: a loop, a chain too long, or an empty or too long target",
+            "redirect once, straight to the final URL",
+            "redirect once, straight to the final URL",
+        ),
+        "Blocked by robots.txt": (
+            "error",
+            "info",
+            "robots.txt forbids Google to crawl it",
+            "remove the Disallow rule that matches it, or take it out of the sitemap",
+            "nothing to do if it should stay out",
+        ),
+        "Excluded by 'noindex' tag": (
+            "error",
+            "info",
+            "the page asks not to be indexed (meta robots or X-Robots-Tag noindex)",
+            "remove noindex if it should be in Google, else take it out of the sitemap",
+            "nothing to do if it should stay out",
+        ),
+        "Soft 404": (
+            "error",
+            "info",
+            "the page answers 200 but looks like an error or empty page to Google",
+            "give it real content, or answer 404 or 410",
+            "give it real content, or answer 404 or 410",
+        ),
+        "Blocked due to unauthorized request (401)": (
+            "error",
+            "info",
+            "Google gets 401: the page needs a login",
+            "make it public, or take it out of the sitemap",
+            "make it public, or take it out of the sitemap",
+        ),
+        "Not found (404)": (
+            "error",
+            "info",
+            "the URL answers 404",
+            "restore the page or redirect it to its new address, and take it out of the sitemap",
+            "redirect it if other sites link to it",
+        ),
+        "Blocked due to access forbidden (403)": (
+            "error",
+            "info",
+            "Google gets 403",
+            "allow Googlebot (check firewall and CDN rules), or take it out of the sitemap",
+            "allow Googlebot (check firewall and CDN rules), or take it out of the sitemap",
+        ),
+        "Blocked due to other 4xx issue": (
+            "error",
+            "info",
+            "Google gets a 4xx answer other than 401, 403 and 404",
+            "test the live URL in Search Console to see the code, then fix it",
+            "test the live URL in Search Console to see the code, then fix it",
+        ),
+        "Blocked by page removal tool": (
+            "warning",
+            "warning",
+            "a removal request in Search Console hides it",
+            "cancel the request in Search Console > Removals if it should come back",
+            "cancel the request in Search Console > Removals if it should come back",
+        ),
+        "Alternate page with proper canonical tag": (
+            "info",
+            "info",
+            "its canonical points to another URL, and Google follows it",
+            "list the canonical URL in the sitemap instead of this one",
+            "nothing to do if the canonical is the URL you want",
+        ),
+        "Duplicate without user-selected canonical": (
+            "warning",
+            "warning",
+            "Google sees it as a duplicate and the page names no canonical",
+            "add a canonical link to the URL you want indexed",
+            "add a canonical link to the URL you want indexed",
+        ),
+        "Duplicate, Google chose different canonical than user": (
+            "warning",
+            "info",
+            "your canonical names this URL, Google picked another",
+            "make the canonical, the internal links and the sitemap name one URL",
+            "make the canonical, the internal links and the sitemap name one URL",
+        ),
+        "Page with redirect": (
+            "warning",
+            "info",
+            "the URL redirects",
+            "list the final URL in the sitemap",
+            "nothing to do if the redirect is intended",
+        ),
+        "Page removed because of legal complaint": (
+            "error",
+            "error",
+            "Google removed it after a legal complaint",
+            "see the notice in Search Console",
+            "see the notice in Search Console",
+        ),
+        "Crawl anomaly": (
+            "error",
+            "info",
+            "Google could not fetch it for an unnamed reason",
+            "test the live URL in Search Console",
+            "test the live URL in Search Console",
+        ),
+    }.items()
 }
 # Used for a state text that GOOGLE_STATES does not list.
-UNKNOWN_STATE = (
+UNKNOWN_STATE = State(
     "warning",
     "info",
     "Google gives this reason",
@@ -179,9 +186,16 @@ UNKNOWN_STATE = (
     "see the URL in Search Console",
 )
 # An indexed page whose label GOOGLE_STATES does not list.
-QUIET_STATE = (None, None, "", "", "")
+QUIET_STATE = State(None, None, "", "", "")
 # The first four labels of GOOGLE_STATES are the indexed ones.
 INDEXED = tuple(list(GOOGLE_STATES)[:4])
+
+
+def is_indexed(verdict, state):
+    """True when the verdict is PASS or the state label is one of the indexed ones."""
+    return verdict == "PASS" or state in INDEXED
+
+
 UNKNOWN, DISCOVERED, CRAWLED = (
     "URL is unknown to Google",
     "Discovered - currently not indexed",
@@ -822,10 +836,9 @@ def explain(results, cause, fix, state=None):
 
 def state_findings(where, state, idx, link, results):
     """Return the google-not-indexed or google-indexed-problem finding for a coverage state, or [] when nothing is wrong."""
-    indexed = idx.get("verdict") == "PASS" or state in INDEXED
-    sev, _, cause, fix, _ = GOOGLE_STATES.get(state) or (
-        QUIET_STATE if indexed else UNKNOWN_STATE
-    )
+    indexed = is_indexed(idx.get("verdict"), state)
+    known = GOOGLE_STATES.get(state) or (QUIET_STATE if indexed else UNKNOWN_STATE)
+    sev, cause, fix = known.page_severity, known.cause, known.page_fix
     if not sev:
         return []
 
@@ -931,7 +944,7 @@ def url_findings(url, answer, page, site):
     """
     idx, link = answer.get("indexStatusResult") or {}, answer.get("inspectionResultLink")
     where, state = urltools.bare(url), state_of(idx)
-    indexed = idx.get("verdict") == "PASS" or state in INDEXED
+    indexed = is_indexed(idx.get("verdict"), state)
     results = evidence(url, idx, page, site)
 
     f = state_findings(where, state, idx, link, results)
@@ -1003,6 +1016,49 @@ def google_url_findings(pages, answers, site):
     return f
 
 
+def known_url_groups(known, kanswers, site, patterns):
+    """Return {(state, indexed, severity, pattern, action): [(-impressions, url, example)]} for the known URLs with an answer and something to report.
+
+    Args:
+      known: the known_url rows.
+      kanswers: {url: answer} for them.
+      patterns: {url: URL pattern} from urltools.url_patterns.
+    """
+    groups = {}
+    for k in known:
+        if not (answer := kanswers.get(k["url"])):
+            continue
+
+        idx = answer.get("indexStatusResult") or {}
+        state = state_of(idx)
+        indexed = is_indexed(idx.get("verdict"), state)
+        found = GOOGLE_STATES.get(state) or (QUIET_STATE if indexed else UNKNOWN_STATE)
+        if found.url_severity is None:
+            continue
+
+        detail, action = explain(
+            evidence(k["url"], idx, None, site), found.cause, found.url_fix, state
+        )
+        example = {
+            "where": urltools.bare(k["url"]),
+            "detail": detail,
+            "link": answer.get("inspectionResultLink"),
+        }
+
+        groups.setdefault(
+            (
+                state or "not indexed",
+                indexed,
+                found.url_severity,
+                patterns[k["url"]],
+                action,
+            ),
+            [],
+        ).append((-(k.get("impressions") or 0), k["url"], example))
+
+    return groups
+
+
 def known_url_findings(host, known, kanswers, site):
     """Return findings for the URLs Google knows outside the sitemaps, one per state, URL pattern and action.
 
@@ -1014,53 +1070,22 @@ def known_url_findings(host, known, kanswers, site):
     without a page row apply. An indexed URL without a problem gets no finding.
     """
     patterns = urltools.url_patterns([k["url"] for k in known])
-    groups = {}
-    for k in known:
-        if not (answer := kanswers.get(k["url"])):
-            continue
+    groups = known_url_groups(known, kanswers, site, patterns)
 
-        idx = answer.get("indexStatusResult") or {}
-        state = state_of(idx)
-        indexed = idx.get("verdict") == "PASS" or state in INDEXED
-        _, sev, cause, _, fix = GOOGLE_STATES.get(state) or (
-            QUIET_STATE if indexed else UNKNOWN_STATE
+    return [
+        output.fnd(
+            "google-indexed-problem" if indexed else "google-urls-not-indexed",
+            sev,
+            "Google",
+            f"{host}{pattern}",
+            state,
+            action,
+            detail=f"{output.plural(len(rows), 'URL')} Google knows outside the sitemap",
+            count=len(rows),
+            examples=[x[2] for x in sorted(rows, key=lambda x: x[:2])[:3]],
         )
-        if sev is None:
-            continue
-
-        detail, action = explain(evidence(k["url"], idx, None, site), cause, fix, state)
-        example = {
-            "where": urltools.bare(k["url"]),
-            "detail": detail,
-            "link": answer.get("inspectionResultLink"),
-        }
-
-        groups.setdefault(
-            (state or "not indexed", indexed, sev, patterns[k["url"]], action), []
-        ).append((-(k.get("impressions") or 0), k["url"], example))
-
-    f = []
-    for (state, indexed, sev, pattern, action), rows in groups.items():
-        for code, wanted in (
-            ("google-urls-not-indexed", False),
-            ("google-indexed-problem", True),
-        ):
-            if indexed == wanted:
-                f.append(
-                    output.fnd(
-                        code,
-                        sev,
-                        "Google",
-                        f"{host}{pattern}",
-                        state,
-                        action,
-                        detail=f"{len(rows)} URL{'s' if len(rows) != 1 else ''} Google knows outside the sitemap",
-                        count=len(rows),
-                        examples=[x[2] for x in sorted(rows, key=lambda x: x[:2])[:3]],
-                    )
-                )
-
-    return f
+        for (state, indexed, sev, pattern, action), rows in groups.items()
+    ]
 
 
 def sitemap_unsubmitted(listed, gsc, findings):

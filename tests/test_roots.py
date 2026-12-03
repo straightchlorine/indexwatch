@@ -356,24 +356,7 @@ def test_sitemaps_that_could_not_be_listed_leave_the_sitemap_findings_as_they_we
 
     sync_json(monkeypatch, capsys)
     today(1)
-    service = w.service
-
-    def failing():
-        svc = service()
-        svc.sitemaps = lambda: type(
-            "S",
-            (),
-            {
-                "list": staticmethod(
-                    lambda siteUrl: type(
-                        "R", (), {"execute": staticmethod(lambda: 1 / 0)}
-                    )
-                )
-            },
-        )
-        return svc
-
-    monkeypatch.setattr("indexwatch.google_api.gsc", lambda write=False: failing())
+    failing_sitemap_list(monkeypatch, w)
     code, doc, _ = sync_json(monkeypatch, capsys)
     assert code == 3 and any("sitemaps.list" in e for e in doc["errors"])
 

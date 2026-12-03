@@ -39,10 +39,8 @@ def list_url(line):
     return (line.split() or [""])[0]
 
 
-def plan_list(lines, sitemap):
-    """The changes that make the list match the sitemap: URLs to add, lines to remove, stale URLs and the new lines. Blank and non-URL lines are kept as they are."""
-    sm = {list_key(u) for u in sitemap}
-
+def sort_lines(lines, sm):
+    """(kept lines, removed entries) of the list; `sm` is the set of sitemap keys. Blank and non-URL lines are kept."""
     sm_by_norm = {}
     for u in sm:
         sm_by_norm.setdefault(urltools.norm(u), u)
@@ -77,15 +75,11 @@ def plan_list(lines, sitemap):
         else:
             kept.append(line)
 
-    have = {list_key(list_url(x)) for x in kept}
-    add = [u for u in dict.fromkeys(sitemap) if list_key(u) not in have]
+    return kept, remove
 
-    stale = [
-        list_url(x)
-        for x in kept
-        if urltools.is_url(list_url(x)) and list_key(list_url(x)) not in sm
-    ]
 
+def insert_by_host(kept, add):
+    """The lines with each URL of `add` placed after the last line of its host, or at the end when the host has none."""
     last_of_host = {}
     for k, x in enumerate(kept):
         last_of_host[urllib.parse.urlsplit(list_url(x)).netloc] = k
@@ -107,7 +101,29 @@ def plan_list(lines, sitemap):
     for at, us in reversed(inserts):
         out_lines[at + 1 : at + 1] = us
 
-    return {"add": add, "remove": remove, "stale": stale, "lines": out_lines}
+    return out_lines
+
+
+def plan_list(lines, sitemap):
+    """The changes that make the list match the sitemap: URLs to add, lines to remove, stale URLs and the new lines. Blank and non-URL lines are kept as they are."""
+    sm = {list_key(u) for u in sitemap}
+    kept, remove = sort_lines(lines, sm)
+
+    have = {list_key(list_url(x)) for x in kept}
+    add = [u for u in dict.fromkeys(sitemap) if list_key(u) not in have]
+
+    stale = [
+        list_url(x)
+        for x in kept
+        if urltools.is_url(list_url(x)) and list_key(list_url(x)) not in sm
+    ]
+
+    return {
+        "add": add,
+        "remove": remove,
+        "stale": stale,
+        "lines": insert_by_host(kept, add),
+    }
 
 
 def read_list_lines(path):
