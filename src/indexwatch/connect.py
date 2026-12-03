@@ -46,11 +46,6 @@ def say(a, text="", markup=False):
     )
 
 
-def next_step(a, cmd, label="Next:"):
-    """The closing line: what to run now."""
-    say(a, f"\n[strong]{label}[/] [strong]{cmd}[/]", markup=True)
-
-
 def ask(a, prompt, instead, secret=False):
     """One line from the person; the prompt may carry markup and the answer goes on the same line. The prompt goes to
     stderr with --json. `instead` is the option that gives the answer without a prompt, for a run with no terminal."""
@@ -92,6 +87,7 @@ def already_connected(a, old):
 
     if state == "ok":
         ok, bad = bing_api.split_sites(rows)
+
         # a key that only lives in the shell is gone in the next terminal: say where it is
         source = (
             "the BING_API_KEY variable of this shell; nothing is stored"
@@ -178,6 +174,7 @@ def show_bing_stored(a, path, ok, bad):
         + f"\nSaved in {where} (only you can read it).\n",
         markup=True,
     )
+
     say(a, f"[strong]Verified sites[/] ({len(ok)}):" + sites_list(ok), markup=True)
     if bad:
         say(
@@ -193,13 +190,12 @@ def show_bing_stored(a, path, ok, bad):
         "There you can also import every site you have in Google Search Console at once.[/]",
         markup=True,
     )
+
     if os.environ.get("BING_API_KEY"):
         say(
             a,
             "BING_API_KEY is set in your environment and is used before this file. Unset it (unset BING_API_KEY) or put this key in it.",
         )
-
-    next_step(a, "indexwatch doctor")
 
 
 def cmd_connect_bing(a):
@@ -286,6 +282,7 @@ def verify_google(a, creds, save, email=None):
                 "[good]The credentials work[/], but [unsure]they cannot see any Search Console property yet[/].",
                 markup=True,
             )
+
             if email:
                 say(
                     a,
@@ -298,7 +295,6 @@ def verify_google(a, creds, save, email=None):
                     f"Log in with the Google account that owns the property: {config.GOOGLE_LOGIN}",
                 )
 
-            next_step(a, "indexwatch doctor", "Then run:")
             return
 
         say(
@@ -309,14 +305,13 @@ def verify_google(a, creds, save, email=None):
             ),
             markup=True,
         )
+
         if not any(p["level"] in google_api.CAN_WRITE for p in seen):
             say(
                 a,
                 "\n[muted]Reading works. Full permission would be needed for indexwatch submit.[/]",
                 markup=True,
             )
-
-        next_step(a, "indexwatch doctor")
 
     return props, render
 
@@ -355,6 +350,7 @@ def oauth_login(a):
         a,
         "A browser window opens. Sign in with the Google account that owns the Search Console\nproperties and allow access. If no window opens, open the address shown below.\n",
     )
+
     flow = InstalledAppFlow.from_client_secrets_file(
         str(secrets), [google_api.WRITE if a.write else google_api.READ]
     )
@@ -448,6 +444,7 @@ def cmd_connect_google(a):
         )
 
     check_libraries()
+
     if a.oauth:
         return oauth_login(a)
     if a.key_file:

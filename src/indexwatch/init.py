@@ -210,6 +210,7 @@ def write_checked(path, text, old):
 
     config.write_private(path, text.encode())
     real.chmod(mode)
+
     try:
         config.load_config()
     except output.Die:
@@ -307,6 +308,7 @@ def render(a, d):
         "GOOGLE_APPLICATION_CREDENTIALS",
         "indexwatch connect google --key-file PATH",
     )
+
     if c["google"]["token"]:
         row(
             a,
@@ -335,9 +337,6 @@ def render(a, d):
             f"name them: {output.cmd('indexwatch init example.com')}, or connect an engine and run init again",
         )
 
-    connect.say(a)
-    connect.say(a, f"[strong]Next:[/] {output.cmd(d['next'])}", markup=True)
-
 
 def cmd_init(a):
     path = config.CFG["path"]
@@ -360,6 +359,7 @@ def cmd_init(a):
         if old is None
         else updated_text(old.decode("utf-8"), keys, hosts)
     )
+
     if old is None or text.encode() != old:
         write_checked(path, text, old)
 

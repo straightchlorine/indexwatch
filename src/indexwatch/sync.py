@@ -71,18 +71,6 @@ def show_sites(d):
         t.add_row(*cells)
 
     output.out.print(t)
-    if d["chosen"]:
-        only, every = "indexwatch sites --only HOST...", "indexwatch sites --all"
-        width = len(only) + 2
-        output.out.print(
-            f"\n{output.cmd(only)}{' ' * (width - len(only))}[muted]changes the choice[/]\n"
-            f"{output.cmd(every)}{' ' * (width - len(every))}[muted]tracks every site again[/]"
-        )
-    else:
-        output.out.print(
-            output.next_line(output.cmd("indexwatch sites --only HOST..."))
-            + "\n[muted](every site is tracked until you choose)[/]"
-        )
 
 
 def cmd_sites(a):
@@ -126,11 +114,13 @@ def cmd_sync(a):
     lock = config.lock_sync()
     try:
         bing_on, google_on = config.bing_connected(), config.google_connected()
+
         n0 = len(output.FAILS)
         found, bsites = engines.discover()
         dfail = (
             len(output.FAILS) > n0
         )  # discover() records only a failed Search Console host list, because a Bing failure exits
+
         conn = config.open_store()
         try:
             return run_sync(a, conn, found, bsites, bing_on, google_on, dfail)
@@ -144,6 +134,7 @@ def cmd_sync(a):
 def run_sync(a, conn, found, bsites, bing_on, google_on, dfail=False):
     by_host = {s["host"]: s for s in found}
     tracked, read_hosts = choose_hosts(a, conn, by_host, bing_on, google_on, dfail)
+
     snap, resumed = store.open_snapshot(conn, config.utc_now())
     if resumed:
         store.keep_hosts(
@@ -162,6 +153,7 @@ def run_sync(a, conn, found, bsites, bing_on, google_on, dfail=False):
         + reading,
         highlight=False,
     )
+
     run = gather.Run(a, conn, snap, resumed, by_host, tracked, read_hosts)
     with output.live_progress():
         gather.read_sites(run)
@@ -223,13 +215,13 @@ def write_site(run, bing, google, host, config_found):
     data_bing, found = bing_site(read, host, bing, google, old)
     if data_bing is not None:
         data["bing"] = data_bing
-
     f += found
+
     data_google, found = google_site(run, host, google, old, before, f)
     if data_google is not None:
         data["google"] = data_google
-
     f += found
+
     store.replace_findings(run.conn, run.snap, host, output.absorb(f))
     store.put_site(run.conn, run.snap, host, data)
     run.conn.commit()
@@ -395,6 +387,7 @@ def google_site(run, host, google, old, before, page_f):
         None,
         None,
     )  # gsc: what Search Console says of its sitemaps; None when it is not known
+
     if google.on:
         data = {
             "known": host in google.now or (None if google.hosts_unknown else False),
@@ -548,7 +541,9 @@ def finish_sync(run, google):
         )
         + engines.untracked_findings(untracked),
     )
+
     store.finish_snapshot(conn, snap, config.utc_now())
+
     done = store.finished_snapshots(conn)
     me = next(x for x in done if x["id"] == snap)
     before = next((x for x in done if x["id"] < snap), None)
@@ -667,6 +662,7 @@ def audit_cell(s):
     a = s.get("audit")
     if a is None:
         return "[muted]-[/]"
+
     return output.num(a["fetched"]) + (
         f", [bad]{a['incomplete']} not fetched[/]" if a["incomplete"] else ""
     )

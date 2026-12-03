@@ -47,6 +47,8 @@ a first session, in this order:
   indexwatch submit                      dry run: stale or pending sitemaps, Bing and Google
   indexwatch submit --apply --force      resubmit every sitemap to both
 
+after that: indexwatch sync every day or two, then status (one screen), changes (what moved) and issues (what to fix); ui browses all of it.
+
 advanced:
   indexwatch list sync                   dry run: sitemap URLs missing from the Bing list, lines to drop
   indexwatch bing status                 per-site Bing index, crawl, traffic, sitemaps
@@ -101,10 +103,12 @@ def cmd_home(a, ui=False):
         output.die(
             "indexwatch ui needs a terminal; indexwatch status prints the same numbers"
         )
+
     if have and (ui or has_terminal() and not getattr(a, "json", False)):
         from indexwatch import tui  # textual is imported only here
 
         return tui.run()
+
     if have:
         a.cmd = "status"
         return snapshots.cmd_status(a)
@@ -375,7 +379,7 @@ def add_snapshot_commands(sub, add):
         "--only",
         nargs="+",
         metavar="HOST",
-        help="track only these hosts (stored in the history database)",
+        help="track only these hosts (stored in the history database); until you choose, every site is tracked",
     )
     g.add_argument(
         "--all", action="store_true", help="clear the choice: track every site"
@@ -400,6 +404,7 @@ def add_submit_commands(sub, add):
         default=30,
         help="a sitemap not read for N days counts as stale (default %(default)s)",
     )
+
     only = s.add_mutually_exclusive_group()
     only.add_argument("--bing-only", action="store_true", help="Bing only")
     only.add_argument("--google-only", action="store_true", help="Google only")
@@ -567,10 +572,12 @@ def main():
         parsers.get(f"indexwatch {name}", p).error(
             f"unrecognized arguments: {' '.join(extra)}"
         )
+
     if a.cmd is None:
         a.fn = cmd_home
 
     urllib.request.install_opener(urllib.request.build_opener(web.WebRedirects))
+
     text = None
     try:
         config.load_config()
@@ -579,9 +586,9 @@ def main():
         code, text = 130, "interrupted"
         if not getattr(a, "json", False):
             # the terminal echoes ^C with no newline after it: start on a line of our own
-            lead = "\n" if sys.stderr.isatty() else ""
+            lead = "\n" if output.live_terminal() else ""
             again = (
-                " What was read so far is kept: run [strong]indexwatch sync[/] again to continue."
+                f" What was read so far is kept: run {output.cmd('indexwatch sync')} again to continue."
                 if a.cmd == "sync"
                 else ""
             )

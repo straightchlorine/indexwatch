@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 
 from rich.markup import escape
+from rich.text import Text
 
 from indexwatch import (
     bing_api,
@@ -28,6 +29,7 @@ def history(doc):
         "problem": None,
         "tracked": [],
     }
+
     try:
         conn = store.open_ro(folder)
         try:
@@ -53,6 +55,7 @@ def check_bing(doc):
         "unverified": [],
         "quota": None,
     }
+
     try:
         b["source"] = output.quietly(config.bing_source)
     except output.Die as e:  # an env file that is not UTF-8 text
@@ -87,6 +90,7 @@ def check_google(doc):
         "override": config.CFG["property"],
         "problem": None,
     }
+
     if problem := config.google_env_problem():
         g.update(state="problem", kind="environment", problem=problem)
         return
@@ -170,6 +174,7 @@ def sitemap_locs(base):
 def check_sites(doc):
     """One row per site the engines and the config know."""
     b, g, d = doc["bing"], doc["google"], doc["data"]
+
     bases = {}
     for url in (
         *b["verified"],
@@ -242,40 +247,56 @@ def who(g):
     )
 
 
-def next_step(doc):
+def next_markup(doc):
+    """The advice for the closing line as markup: the commands in bold, anything from outside escaped."""
     b, g, sites = doc["bing"], doc["google"], doc["sites"]
+    bing, google = (
+        output.cmd("indexwatch connect bing"),
+        output.cmd("indexwatch connect google"),
+    )
     if b["state"] == "missing" and g["state"] == "missing":
-        return "run indexwatch connect bing, or indexwatch connect google"
+        return f"run {bing}, or {google}"
     if "network" in (b["state"], g["state"]):
-        return "run indexwatch doctor again when the network is back"
+        return f"run {output.cmd('indexwatch doctor')} again when the network is back"
+
     if b["state"] == "rejected" and b["source"] == "environment":
         return "unset BING_API_KEY, or put a working key in it"
     if b["state"] == "rejected":
-        return "run indexwatch connect bing --replace"
+        return f"run {output.cmd('indexwatch connect bing --replace')}"
     if b["state"] == "problem":
-        return f"fix the Bing check: {b['problem']}"
+        return f"fix the Bing check: {output.safe(b['problem'])}"
+
     if g["state"] == "problem":
-        return f"fix the Google credentials: {g['problem']}"
+        return f"fix the Google credentials: {output.safe(g['problem'])}"
     if b["state"] == "ok" and not b["verified"]:
-        return f'add your site in Bing Webmaster Tools ({config.BING_URL}); "Import from Google Search Console" is the quick way'
+        return f'add your site in Bing Webmaster Tools ({escape(config.BING_URL)}); "Import from Google Search Console" is the quick way'
     if g["state"] == "ok" and not g["properties"]:
-        return f"add {g['email'] or who(g)} as a user of the property in Search Console (Settings, Users and permissions)"
+        return f"add {output.safe(g['email'] or who(g))} as a user of the property in Search Console (Settings, Users and permissions)"
 
     for s in sites:
         if s["bing"] is False:
-            return f"add {s['host']} in Bing Webmaster Tools ({config.BING_URL})"
+            return f"add {output.safe(s['host'])} in Bing Webmaster Tools ({escape(config.BING_URL)})"
         if g["state"] == "ok" and s["property"] is None:
-            return f"add {s['host']} as a property in Search Console, with {g['email'] or who(g)} as a user"
+            return f"add {output.safe(s['host'])} as a property in Search Console, with {output.safe(g['email'] or who(g))} as a user"
+
     for u in doc["untracked"]:
-        return f'track {u["host"]}, which has Google impressions: add [sites."{u["host"]}"] to the config'
+        entry = f'[sites."{u["host"]}"]'
+        return f"track {output.safe(u['host'])}, which has Google impressions: add {output.safe(entry)} to the config"
+
     for s in sites:
         if not s["sitemap"]:
-            return f"publish a sitemap for {s['host']} and list it in its robots.txt"
+            return f"publish a sitemap for {output.safe(s['host'])} and list it in its robots.txt"
 
+    sync = output.cmd("indexwatch sync")
     if doc["data"]["snapshots"] == 0:
-        return "run indexwatch sync"
+        return f"run {sync}"
 
-    return "run indexwatch sync every day or two"
+    return f"run {sync} every day or two"
+
+
+def next_step(doc):
+    """The advice as plain text, for the JSON document."""
+    return Text.from_markup(next_markup(doc)).plain
 
 
 STYLES = {"ok": "good", "missing": "unsure", "problem": "bad"}
@@ -300,7 +321,7 @@ def show_doctor(doc):
     show_google(doc["google"])
     show_sites(doc)
     show_untracked(doc)
-    output.out.print(f"\n[strong]Next:[/] {escape(doc['next'])}", soft_wrap=True)
+    output.out.print(output.next_line(next_markup(doc)), soft_wrap=True)
 
 
 def show_data(d):
@@ -383,6 +404,7 @@ def show_google(g):
             f"run: {output.cmd('indexwatch connect google')}",
         )
         return
+
     if g["state"] == "problem":
         line("Google", "problem", "problem", escape(g["problem"]))
         return
@@ -395,6 +417,7 @@ def show_google(g):
     account = KINDS[g["kind"]] + (
         f" [strong]{escape(g['email'])}[/]" if g["email"] else ""
     )
+
     more = []
     if g["properties"]:
         n = len(g["properties"])
@@ -463,6 +486,7 @@ def show_sites(doc):
     several = (
         len({s["property"] for s in sites if s["property"]}) > 1
     )  # else yes or no says enough
+
     untracked = not all(s["tracked"] for s in sites)
     cols = ["site", "Bing", "Google", "sitemap"] + (["tracked"] if untracked else [])
     t = output.table(*cols, title=f"Sites ({len(sites)})")
@@ -476,6 +500,7 @@ def show_sites(doc):
             if several
             else "[good]yes[/]"
         )
+
         t.add_row(
             escape(s["host"]),
             yes_no(s["bing"]),

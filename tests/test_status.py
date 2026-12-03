@@ -56,6 +56,7 @@ def test_status_one_screen_from_the_latest_snapshot(
     assert re.match(r"Snapshot 2, .* UTC \((just now|.+ ago)\)$", lines[0])
     assert lines[1] == "traffic data: Google to 2026-11-14, Bing to 2026-11-14"
     assert "not connected" not in lines[0]
+
     head = next(i for i, x in enumerate(lines) if x.startswith("| site"))
     assert "G indexed" in lines[head] and "B known" in lines[head]  # one-line headers
     assert any(x.startswith("| a.dev") and "2/3" in x for x in lines)
@@ -151,6 +152,34 @@ def test_status_with_no_snapshot_at_all(cfg, monkeypatch, capsys, tmp_path):
     assert code == 0 and d["snapshot"] is None and d["exit"] == 0
 
 
+def test_status_counts_a_page_missing_from_both_engines_once(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    put_snapshot(
+        tmp_path,
+        T3,
+        {
+            "a.dev": {
+                "/g": {
+                    "g_indexed": 0,
+                    "g_state": "Crawled - currently not indexed",
+                    "b_known": 1,
+                },
+                "/b": {"g_indexed": 1, "b_known": 0},
+                "/both": {
+                    "g_indexed": 0,
+                    "g_state": "Crawled - currently not indexed",
+                    "b_known": 0,
+                },
+            }
+        },
+    )
+
+    out = run_cli(monkeypatch, capsys, "status")[1]
+    assert "Pages missing from Google or Bing (3)" in out
+
+
 def test_status_cuts_the_missing_table_at_fifteen_rows(
     cfg, monkeypatch, capsys, tmp_path
 ):
@@ -171,10 +200,7 @@ def test_status_cuts_the_missing_table_at_fifteen_rows(
     )
 
     out = run_cli(monkeypatch, capsys, "status")[1].splitlines()
-    assert (
-        "Pages missing from Google or Bing (20)"
-        in out[next(i for i, x in enumerate(out) if "Pages missing" in x)]
-    )
+    assert "Pages missing from Google or Bing (20)" in out
     rows = [x for x in out if x.startswith("| a.dev/")]
     assert len(rows) == 15 and rows[0].startswith("| a.dev/00")
     assert rows[-1].startswith("| a.dev/14")
@@ -216,6 +242,7 @@ def test_issues_reads_the_stored_findings_without_network(
     d = json.loads(out)
     assert code == 1 and d["exit"] == 1
     assert d["snapshot"] == {"id": 2, "started": T3, "finished": T3}
+
     assert [(x["severity"], x["where"]) for x in d["findings"]] == [
         ("error", "b.dev/y"),
         ("warning", "a.dev/x"),
@@ -293,18 +320,15 @@ def test_status_missing_table_mixes_sites_sorted_by_host_then_url(
         f"s{n:02d}.dev/" for n in range(12)
     ]
     assert not any(x.startswith("and ") for x in out)  # 12 fit in 15 rows
-    assert (
-        "and 2 more; indexwatch ui lists every page" not in out
-    )  # nothing is cut below the limit
 
 
-def test_status_next_is_sync_for_an_old_snapshot_else_issues_when_there_are_findings(
+def test_status_ends_with_no_next_line_old_snapshot_or_fresh(
     cfg, monkeypatch, capsys, tmp_path
 ):
     conf(cfg, tmp_path)
     put_snapshot(tmp_path, T3, {"a.dev": {"/": {"g_indexed": 1}}})
     old = run_cli(monkeypatch, capsys, "status")[1].splitlines()
-    assert old[-1] == "Next: indexwatch sync"
+    assert not any(x.startswith("Next:") for x in old)
 
     now = datetime.datetime.now(datetime.UTC).strftime(store.STAMP)
     put_snapshot(
@@ -314,7 +338,7 @@ def test_status_next_is_sync_for_an_old_snapshot_else_issues_when_there_are_find
         {"a.dev": [("title-missing", "warning", "a.dev/")]},
     )
     fresh = run_cli(monkeypatch, capsys, "status")[1].splitlines()
-    assert fresh[-1] == "Next: indexwatch issues"
+    assert not any(x.startswith("Next:") for x in fresh)
 
 
 def test_a_google_state_has_a_short_name_and_a_new_one_stays_as_google_wrote_it():

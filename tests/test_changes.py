@@ -2,6 +2,8 @@
 
 Shared fixtures come from conftest.py; plain helpers from helpers.py."""
 
+import re
+
 import pytest
 from helpers import (
     T1,
@@ -47,6 +49,7 @@ def owned_by_other_host(tmp_path, first, second):
             store.put_site(conn, snap, host, {"pages": 0})
             store.set_pages(conn, snap, host, {url: None} if host == owner else {})
         store.update_page(conn, snap, url, **cols)
+
     conn.commit()
     conn.close()
 
@@ -424,13 +427,13 @@ def test_changes_text_is_short_and_worst_news_first(cfg, monkeypatch, capsys, tm
     )
 
     body = [x.strip() for x in lines[2:]]
-    assert body[0] == "a.dev"
+    assert body[0].startswith("a.dev --")
     kinds = [x.split("  ")[0] for x in body[1:4]]
     assert kinds == ["Google lost", "removed", "new finding"]  # bad news first
     assert body[4].startswith("Google gained")
-    assert body[-2:] == ["", "Next: indexwatch issues"]
+    assert not any(x.startswith("Next:") for x in body)
     assert (
-        body[-3]
+        body[-1]
         == "traffic       Google impressions 10 -> 14 (+4), clicks 2 -> 3 (+1); Bing impressions 5 (same), clicks 1 (same)"
     )
     assert "b.dev" not in out  # a site without changes is left out
@@ -459,8 +462,6 @@ def test_changes_nothing_changed_is_one_line_and_exit_0(
     assert code == 0
     assert out.splitlines() == [
         "changes from 2026-11-10 08:00 to 2026-11-16 08:00 UTC (6 days apart): nothing changed",
-        "",
-        "Next: indexwatch sync",
     ]
 
 
@@ -727,7 +728,7 @@ def test_changes_prints_a_site_traffic_line_exactly_when_traffic_differs(
     )
 
     code, out, _ = run_cli(monkeypatch, capsys, "changes")
-    lines = [x.strip() for x in out.splitlines()]
+    lines = [re.sub(r"^(\S+) -{3,}$", r"\1", x.strip()) for x in out.splitlines()]
     assert lines[0].endswith("2 changes on 2 sites")
 
     blocks = {}

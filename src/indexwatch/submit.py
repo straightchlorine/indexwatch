@@ -26,12 +26,18 @@ def send(name, method, body):
     code, resp = bing_api.bing(
         method, body, tries=1
     )  # no retry on a POST: after a read timeout it may have gone through and spent quota
-    res = "submitted" if code == 200 else f"HTTP {code} {resp}"
+    res = (
+        "submitted"
+        if code == 200
+        else f"HTTP {code} {' '.join(output.redact(resp).split())[:80]}"
+    )
     what = body["feedUrl"] if "feedUrl" in body else f"{len(body['urlList'])} urls"
+
     output.note(
         f"{method} {body['siteUrl']} {what}: {res}"
     )  # logged now, so a later crash still leaves the record
     log_write(name, f"bing {method} {body['siteUrl']} {what}", res)
+
     return res
 
 
@@ -40,6 +46,7 @@ def plan_bing_submit(a, urls, reserve):
     leave `reserve` of the day's quota unused."""
     sites = bing_api.bing_sites()
     name = output.command_name(a)
+
     d = {
         "apply": a.apply,
         "stale_days": a.stale_days,
@@ -47,6 +54,7 @@ def plan_bing_submit(a, urls, reserve):
         "sitemaps": [],
         "urls": [],
     }
+
     stop = bing_api.LookupStop()
     with output.live_progress(
         "checking sitemaps"
@@ -74,6 +82,7 @@ def plan_sitemaps(a, name, site):
         ]
 
     feeds = {f["Url"]: f for f in rows}
+
     planned = []
     for sm in web.sitemaps_of(site):
         if why := sitemap_reason(a, feeds.get(sm)):
@@ -137,6 +146,7 @@ def plan_urls(a, name, site, reserve, stop):
         if a.apply and cands[:room]
         else None
     )
+
     return {
         "site": site,
         "quota": quota,
@@ -198,22 +208,12 @@ def banner(apply, stale_days):
     if apply:
         return f"[apply]APPLY[/]: sitemaps count as stale after {stale_days} days."
 
-    return f"[dry]DRY RUN[/]: nothing is submitted. Sitemaps count as stale after {stale_days} days."
+    return f"[dry]DRY RUN[/]: nothing is submitted; add --apply to submit. Sitemaps count as stale after {stale_days} days."
 
 
 def site_place(url, site):
     """A sitemap or page URL without the scheme, and without the host too when it is on `site`."""
     return output.short_place(output.short(url), urltools.bare(site).rstrip("/"))
-
-
-def planned_bing(d):
-    """Whether a Bing plan has anything to submit."""
-    return bool(d["sitemaps"] or any(u["candidates"] for u in d["urls"]))
-
-
-def apply_line(command):
-    """The closing line of a dry run that planned something."""
-    return output.next_line(output.cmd(command))
 
 
 def show_bing_submit(d):
@@ -239,13 +239,6 @@ def show_bing_submit(d):
             "Run the command again later: it looks up the URLs again and plans from what Bing says then."
         )
 
-    if planned_bing(d) and not d["apply"]:
-        output.out.print(
-            apply_line(
-                "indexwatch bing submit --apply" + (" --urls" if d["urls"] else "")
-            )
-        )
-
 
 def show_url_plan(d, u):
     """The URL submission planned for one site: a header line, what is left out, and each URL with its reason."""
@@ -268,6 +261,7 @@ def show_url_plan(d, u):
         f"\n{host}: {len(u['candidates'])} URL candidates, quota left {u['quota']} (reserve {d['reserve']}), "
         f"submitting {sending}" + (f" {result}" if result else "")
     )
+
     if left:
         output.out.print(f"  [unsure]{left} more URLs not checked: {escape(note)}[/]")
     if len(u["candidates"]) > u["room"]:
@@ -354,6 +348,7 @@ def google_sitemap_reason(a, m):
         if m and m.get("lastDownloaded")
         else None
     )
+
     if m is None:
         return "not in Search Console"
     if m.get("isPending"):
@@ -397,6 +392,7 @@ def plan_google_submit(a, svc, known, sites):
 def show_submit(d, a):
     """The text of `submit`; a = its arguments."""
     output.out.print(banner(a.apply, a.stale_days))
+
     for name in d["not_connected"]:
         how = config.bing_how() if name == "Bing" else config.google_how()
         output.out.print(
@@ -420,9 +416,6 @@ def show_submit(d, a):
     for host in d["no_property"]:
         output.out.print(f"\n[unsure]{escape(host)}[/]: not in Search Console, skipped")
 
-    if any(rows for _, rows in shown) and not d["apply"]:
-        output.out.print(apply_line("indexwatch submit --apply"))
-
 
 def show_engine(d, name, rows):
     """One engine's section of `submit`: its header, then its table, or that it has nothing to submit."""
@@ -440,6 +433,7 @@ def show_engine(d, name, rows):
         else ""
     )
     output.out.print(f"\n[google]GOOGLE[/]{note}")
+
     if rows:
         show_results(rows, ("sitemap", "reason", "result"))
     else:
@@ -453,6 +447,7 @@ def chosen_engines(a):
         config.bing_key()  # exit 2 with the message
     if a.google_only and not google_on:
         config.need_google()
+
     if not bing_on and not google_on:
         output.die(
             "neither engine is connected. Connect one or both:\n"
@@ -535,6 +530,7 @@ def show_list_sync(d):
     output.out.print(
         f"\n{len(d['add'])} to add, {len(d['remove'])} to remove, {len(d['stale'])} stale (never removed)"
     )
+
     if d["written"]:
         output.out.print(
             f"[good]written[/], previous content in {escape(d['list'])}.bak"
@@ -563,6 +559,7 @@ def cmd_list_sync(a):
     lines, newline, bom = url_list.read_list_lines(path)
     plan = url_list.plan_list(lines, sitemap)
     todo = bool(plan["add"] or plan["remove"])
+
     written = False
     if (
         a.apply and todo and not failed
@@ -610,4 +607,6 @@ def log_write(command, target, result):
         with os.fdopen(fd, "a", encoding="utf-8") as f:
             f.write(line + "\n")
     except OSError as e:
-        output.err.print(f"[bad]could not write writes.log:[/] {escape(str(e))}")
+        text = f"could not write writes.log: {output.msg(e)}"
+        output.FAILS.append(text)
+        output.note(text)

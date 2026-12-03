@@ -20,6 +20,13 @@ def old_database(folder, schema):
 
     raw.execute("INSERT INTO snapshot(started, finished) VALUES (?, ?)", (T, T))
     raw.execute("INSERT INTO site VALUES (1, 'a.dev', '{\"pages\": 1}')")
+    if (
+        schema == V1_SCHEMA
+    ):  # version 1 kept the day's failed inspections in a row of its own
+        raw.execute(
+            "INSERT INTO site VALUES (1, 'b.dev', "
+            '\'{"google": {"failed_today": {"day": "2026-11-01", "count": 2}}}\')'
+        )
     raw.execute(
         "INSERT INTO page(snapshot_id, url, host, title) VALUES (1, 'https://a.dev/', 'a.dev', 'T')"
     )
@@ -39,6 +46,7 @@ def shape(conn):
             "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
         )
     ]
+
     return {
         n: [tuple(r)[1:5] for r in conn.execute(f"PRAGMA table_info({n})")]
         for n in names
@@ -63,18 +71,36 @@ def test_an_older_file_is_migrated_and_keeps_its_rows(tmp_path, schema):
         fresh
     )  # the migration and a new file make the same tables
     assert [r[1] for r in conn.execute("PRAGMA table_info(page)")] == [*PAGE_COLS]
+    assert "inspect_calls" in shape(conn)
+    assert store.sites(conn, 1) == {
+        "a.dev": {"pages": 1}
+    }  # the half-written row is no site
 
+    assert store.inspect_calls(conn, T[:10], "sc-domain:a.dev") == 0
+    store.count_inspect_call(conn, T[:10], "sc-domain:a.dev")
+    conn.commit()
     conn.close()
     fresh.close()
 
+    conn = store.open_db(tmp_path / "data")  # opened again: nothing is done twice
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert store.inspect_calls(conn, T[:10], "sc-domain:a.dev") == 1
+    conn.close()
 
-def test_a_version_2_file_is_read_as_a_migrated_copy_and_stays_unchanged(tmp_path):
+
+@pytest.mark.parametrize(("schema", "version"), [(V1_SCHEMA, 1), (V2_SCHEMA, 2)])
+def test_an_older_file_is_read_as_a_migrated_copy_and_stays_unchanged(
+    tmp_path, schema, version
+):
     folder = tmp_path / "data"
-    old_database(folder, V2_SCHEMA)
+    old_database(folder, schema)
     before = (folder / "history.db").read_bytes()
     conn = store.open_ro(folder)
 
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert [s["id"] for s in store.snapshots(conn)] == [1]
+    assert store.sites(conn, 1) == {"a.dev": {"pages": 1}}  # the copy is migrated too
+    assert "inspect_calls" in shape(conn)
     assert store.pages(conn, 1)[0]["hreflang"] is None
     assert store.known_urls(conn) == [] and store.reports(conn) == []
 
@@ -85,8 +111,9 @@ def test_a_version_2_file_is_read_as_a_migrated_copy_and_stays_unchanged(tmp_pat
     assert (folder / "history.db").read_bytes() == before
 
     raw = sqlite3.connect(folder / "history.db")
-    assert raw.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert raw.execute("PRAGMA user_version").fetchone()[0] == version
     assert NEW_TABLES.isdisjoint(shape(raw))
+    assert ("inspect_calls" in shape(raw)) == (version == 2)
     assert not (folder / "history.db-wal").exists()
     raw.close()
 
@@ -99,19 +126,38 @@ def test_a_current_file_is_opened_read_only_as_it_is(tmp_path):
     conn.close()
 
 
-def test_a_version_3_file_without_a_new_table_is_damaged(tmp_path):
-    conn = store.open_db(tmp_path / "data")
-    conn.execute("DROP TABLE known_url")
-    conn.commit()
-    conn.close()
-    with pytest.raises(store.StoreError, match="damaged .no table known_url"):
-        store.open_db(tmp_path / "data")
+@pytest.mark.parametrize(
+    ("dropped", "missing"),
+    [
+        (None, "finding, page, site"),
+        ("inspect_calls", "inspect_calls"),
+        ("known_url", "known_url"),
+    ],
+)
+def test_a_file_without_its_tables_is_damaged_not_migrated(tmp_path, dropped, missing):
+    folder = tmp_path / "data"
+    if dropped:
+        conn = store.open_db(folder)
+        conn.execute(f"DROP TABLE {dropped}")
+        conn.commit()
+        conn.close()
+    else:  # a version 1 file with one table of its own
+        folder.mkdir()
+        raw = sqlite3.connect(folder / "history.db")
+        raw.execute("CREATE TABLE snapshot(id INTEGER)")
+        raw.execute("PRAGMA user_version = 1")
+        raw.close()
+
+    for opener in (store.open_db, store.open_ro):
+        with pytest.raises(store.StoreError, match=f"damaged .no table {missing}"):
+            opener(folder)
 
 
 # ---------------------------------------------------------------- findings with extra keys
 def test_the_extra_keys_of_a_finding_round_trip_in_data(tmp_path):
     conn = store.open_db(tmp_path)
     snap, _ = store.open_snapshot(conn, T)
+
     plain = output.fnd("title-length", "info", "Page", "a.dev/p", "f", "a")
     rich = {
         **output.fnd("google-not-indexed", "warning", "Google", "a.dev/q", "g", "b"),
@@ -154,23 +200,51 @@ def test_a_carried_site_keeps_the_extra_keys_of_its_findings(tmp_path):
     conn.close()
 
 
-def test_a_page_row_copies_the_audit_columns_forward(tmp_path):
+def test_a_new_page_row_is_a_copy_of_the_urls_latest_earlier_row(tmp_path):
     conn = store.open_db(tmp_path)
+    x, y = "https://a.dev/x", "https://a.dev/y"
     s1, _ = store.open_snapshot(conn, T)
-    store.set_pages(conn, s1, "a.dev", {"https://a.dev/": ""})
+    store.set_pages(conn, s1, "a.dev", {x: "2026-01-01"})
     store.update_page(
         conn,
         s1,
-        "https://a.dev/",
+        x,
+        g_state="indexed",
+        g_indexed=0,
+        g_checked="2026-11-01",
+        title="T",
         html_hash="abc",
         hreflang='{"lang": "en", "links": []}',
     )
+    keep = output.fnd("google-not-indexed", "warning", "Google", "a.dev/x", "s", "a")
+    store.replace_findings(conn, s1, "a.dev", [keep])
     store.finish_snapshot(conn, s1, T)
 
-    s2, _ = store.open_snapshot(conn, "2026-11-02T08:00:00Z")
-    store.set_pages(conn, s2, "a.dev", {"https://a.dev/": ""})
-    row = store.pages(conn, s2)[0]
-    assert row["html_hash"] == "abc" and row["hreflang"] == '{"lang": "en", "links": []}'
+    s2, resumed = store.open_snapshot(conn, "2026-11-02T08:00:00Z")
+    assert (s2, resumed) == (2, False)
+    store.set_pages(conn, s2, "a.dev", {})  # the page leaves the sitemap
+    store.finish_snapshot(conn, s2, "x")
+
+    s3, _ = store.open_snapshot(conn, "2026-11-03T08:00:00Z")
+    store.set_pages(conn, s3, "a.dev", {x: "2026-11-02", y: ""})
+    store.set_pages(conn, s3, "a.dev", {x: "2026-11-02", y: ""})  # again (a resume)
+    rows = {r["url"]: dict(r) for r in store.pages(conn, s3)}
+
+    assert set(rows) == {x, y}
+    assert (rows[x]["g_state"], rows[x]["g_indexed"], rows[x]["g_checked"]) == (
+        "indexed",
+        0,
+        "2026-11-01",
+    )
+    assert rows[x]["title"] == "T" and rows[x]["html_hash"] == "abc"
+    assert rows[x]["hreflang"] == '{"lang": "en", "links": []}'
+    assert rows[x]["lastmod"] == "2026-11-02"  # the sitemap's value, not the copy's
+    assert rows[y]["g_checked"] is None
+    assert store.get_findings(conn, s3) == []
+    assert store.pages(conn, s2) == []
+
+    with pytest.raises(ValueError):
+        store.update_page(conn, s3, x, nope="evil")
     conn.close()
 
 
@@ -238,21 +312,34 @@ def test_answers_asks_for_many_keys_in_few_queries_and_the_later_key_of_a_url_wi
     conn.close()
 
 
-def test_calls_left_is_the_budget_minus_the_days_calls(tmp_path):
+def test_the_inspection_ledger_counts_per_day_and_property_and_the_budget_is_what_is_left(
+    tmp_path,
+):
     conn = store.open_db(tmp_path)
-    p = "sc-domain:a.dev"
-    assert store.calls_left(conn, "2026-11-01", p, 5) == 5
+    a, b = "sc-domain:a.dev", "sc-domain:b.dev"
+    assert store.inspect_calls(conn, "2026-11-01", a) == 0
+    assert store.calls_left(conn, "2026-11-01", a, 5) == 5
 
-    for _ in range(3):
-        store.count_inspect_call(conn, "2026-11-01", p)
+    for day, prop in (
+        ("2026-11-01", a),
+        ("2026-11-01", a),
+        ("2026-11-01", b),
+        ("2026-11-02", a),
+    ):
+        store.count_inspect_call(conn, day, prop)
+    conn.commit()
 
-    assert store.calls_left(conn, "2026-11-01", p, 5) == 2
-    assert store.calls_left(conn, "2026-11-02", p, 5) == 5
-    assert store.calls_left(conn, "2026-11-01", "sc-domain:b.dev", 5) == 5
+    cells = [("2026-11-01", a), ("2026-11-01", b), ("2026-11-02", a), ("2026-11-02", b)]
+    assert [store.inspect_calls(conn, d, p) for d, p in cells] == [2, 1, 1, 0]
+    assert [store.calls_left(conn, d, p, 5) for d, p in cells] == [3, 4, 4, 5]
+
+    store.count_inspect_call(conn, "2026-11-01", a)
+    conn.rollback()  # the caller commits it with the page row, so it goes with it
+    assert store.inspect_calls(conn, "2026-11-01", a) == 2
 
     for _ in range(4):
-        store.count_inspect_call(conn, "2026-11-01", p)
-    assert store.calls_left(conn, "2026-11-01", p, 5) == 0  # never negative
+        store.count_inspect_call(conn, "2026-11-01", a)
+    assert store.calls_left(conn, "2026-11-01", a, 5) == 0  # never negative
     conn.close()
 
 

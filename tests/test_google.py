@@ -104,6 +104,7 @@ def test_ex_retries_a_rate_limit_answer_but_not_a_missing_permission(cfg, monkey
 def test_traffic_window_holds_exactly_the_days_asked_for(today, monkeypatch):
     bodies = analytics(monkeypatch, lambda body: [])
     google_api.google_page_traffic(gather.TRAFFIC_DAYS, "sc-domain:a.dev")
+
     first, last = (
         datetime.date.fromisoformat(bodies[0][k]) for k in ("startDate", "endDate")
     )
@@ -245,6 +246,7 @@ def test_perf_headings_columns_and_page_paths(cfg, today, monkeypatch, capsys):
     perf_service(monkeypatch, [row("https://a.dev/p", 4, 40)], [row("q", 1, 10)])
     code, out, _ = run_cli(monkeypatch, capsys, "google", "perf")
     assert code == 0
+
     for heading in (
         "Sitemaps",
         "Clicks and impressions",
@@ -284,6 +286,7 @@ def http_bing_world(cfg, monkeypatch, tmp_path):
     cfg(f'data_dir = "{tmp_path / "data"}"\n')
     w = World(monkeypatch)
     w.table["http://a.dev/robots.txt"] = b"Sitemap: https://a.dev/s.xml\n"
+
     bing_answer = w.bing_answer
 
     def answer(url):
@@ -357,6 +360,7 @@ def test_a_host_google_does_not_list_is_still_not_in_search_console(
 ):
     cfg(f'data_dir = "{tmp_path / "data"}"\n')
     w = World(monkeypatch)
+
     service = w.service
 
     def no_sites():
@@ -678,7 +682,9 @@ def test_submit_text_says_which_hosts_are_not_in_search_console(
     assert submit.cmd_submit(sub_args(bing_only=False, json=False)) == 0
 
     out = capsys.readouterr().out
-    assert out.startswith("DRY RUN: nothing is submitted. Sitemaps count as stale after")
+    assert out.startswith(
+        "DRY RUN: nothing is submitted; add --apply to submit. Sitemaps count as stale after"
+    )
     assert out[out.index("GOOGLE") :] == (
         "GOOGLE\n"
         "+-------------+-----------------------+--------+\n"
@@ -688,8 +694,6 @@ def test_submit_text_says_which_hosts_are_not_in_search_console(
         "+-------------+-----------------------+--------+\n"
         "\n"
         "b.dev: not in Search Console, skipped\n"
-        "\n"
-        "Next: indexwatch submit --apply\n"
     )
 
 
@@ -799,6 +803,7 @@ def test_sync_goes_on_when_the_google_client_cannot_be_used(
     code, doc, err = sync_json(monkeypatch, capsys, "--fresh")
     assert code == 3 and doc["snapshot"] == 2
     assert any("indexwatch connect google again" in x for x in doc["errors"])
+
     snaps = db(tmp_path, "SELECT finished FROM snapshot ORDER BY id")
     assert all(x["finished"] for x in snaps)
 
@@ -921,6 +926,7 @@ def test_sync_stores_each_answer_by_url_and_day_and_none_for_a_failure(
     ]  # the failed one has no answer
     assert got["https://a.dev/a"] == gsc("inspections.json")[REAL]
     assert got["https://a.dev/"]["indexStatusResult"]["verdict"] == "PASS"
+
     row_ = db(tmp_path, "SELECT property FROM inspection WHERE url='https://a.dev/a'")[0]
     assert row_["property"] == "sc-domain:a.dev"
     conn.close()

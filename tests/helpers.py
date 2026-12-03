@@ -339,6 +339,7 @@ def run_cli(monkeypatch, capsys, *argv, stdin=None):
 
     with pytest.raises(SystemExit) as e:
         cli.main()
+
     cap = capsys.readouterr()
     return e.value.code, cap.out, cap.err
 
@@ -909,6 +910,7 @@ def fake_google(monkeypatch, svc=None, flow_creds=None):
     def from_user(path, scopes=None):
         rec.user.append(str(path))
         info = json.loads(Path(path).read_text())
+
         creds = rec.user_creds or Creds(
             token=info.get("token"), expired=False, scopes=info.get("scopes")
         )

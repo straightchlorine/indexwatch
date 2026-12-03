@@ -115,6 +115,7 @@ def sites_view(hosts, columns):
             "b_clicks": 0,
         }
     ]
+
     rows = [snapshots.status_row(h, pages, []) for h in hosts]
     total = snapshots.status_row("total", pages * len(hosts), [])
     data = tui_data.Data(
@@ -150,9 +151,7 @@ def test_the_hints_fill_a_column_of_five_then_start_the_next_and_pad_the_keys():
     lines = tui_data.hint_text("sites", 80).plain.splitlines()
     assert len(lines) == 5
     assert lines[0].startswith("<enter> open") and lines[1].startswith("</>     filter")
-    assert (
-        lines[0].rstrip().endswith("<q> quit") and lines[1].rstrip() == lines[1].rstrip()
-    )
+    assert lines[0].rstrip().endswith("<q> quit")
     assert all("<q>" not in x for x in lines[1:])
 
     pages = tui_data.hint_text("pages", 80).plain.splitlines()
@@ -199,7 +198,15 @@ def test_the_issues_title_counts_groups_and_not_their_member_rows():
     group = tui_data.Row("g1", [Text("g")], group="g1", head=True)
     member = tui_data.Row("g1:0", [Text("m")], group="g1")
     title = tui_data.frame_title(None, frame("issues"), [group, member, member])
-    assert title.plain == "Issues[1 groups]"
+    assert title.plain == "Issues[1 group]"
+
+
+def test_the_issues_title_says_groups_when_there_are_several():
+    heads = [
+        tui_data.Row(f"g{n}", [Text("g")], group=f"g{n}", head=True) for n in (1, 2)
+    ]
+    title = tui_data.frame_title(None, frame("issues"), heads)
+    assert title.plain == "Issues[2 groups]"
 
 
 def test_the_page_title_has_its_path():
@@ -248,6 +255,14 @@ def test_the_path_column_of_pages_is_cut_in_the_middle():
         and got[0][0].endswith("index.html")
         and "..." in got[0][0]
     )
+
+
+def test_a_capped_right_aligned_cell_that_is_cut_keeps_its_alignment():
+    cols = [("path", False, None), ("pages", True, 5)]
+    rows = [tui_data.Row("1", [Text("/a"), Text("1234567890", justify="right")])]
+    cell = tui_data.fit_cells(cols, rows, 60)[0][1]
+    assert cell.plain.endswith("…") and cell_len(cell.plain) == 5
+    assert cell.justify == "right"
 
 
 def test_the_issues_severity_uses_the_labels_of_the_cli():

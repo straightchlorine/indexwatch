@@ -31,6 +31,7 @@ def snap(tmp_path, finished, findings, hosts=("a.dev",), data=None):
     conn = store.open_db(tmp_path / "data")
     for host, fs in findings.items():
         store.replace_findings(conn, n, host, fs)
+
     conn.commit()
     conn.close()
     return n
@@ -84,6 +85,7 @@ def test_a_group_is_a_site_a_code_a_reason_an_action_and_a_url_pattern():
 
     assert [g["id"] for g in groups] == [f"g{n}" for n in range(1, 10)]
     assert [g["site"] for g in groups][-1] == ""  # the findings of no site come last
+
     three = by(groups, pattern="/en/{slug}/ and /02-eda/")
     assert (three["kind"], three["severity"], three["source"], three["action"]) == (
         "pages",
@@ -118,6 +120,7 @@ def test_a_group_of_one_page_joins_the_group_of_the_same_site_state_and_fix():
         "a.dev/blog/post/",
         "a.dev/p0/",
     ]
+
     assert by(groups, site="b.dev")["count"] == 1
     assert by(groups, site="a.dev", action="another fix")["pattern"] == "/other/x"
     assert by(groups, site="a.dev", reason="Soft 404")["pattern"] == "/z/"
@@ -162,6 +165,7 @@ def test_the_worst_severity_is_the_groups_and_examples_stop_at_three_unless_memb
     f = [nf(f"a.dev/p{n}", sev="error" if n == 4 else "warning") for n in range(6)]
     (g,) = output.group_findings(f)
     assert g["severity"] == "error" and len(g["examples"]) == 3 and g["count"] == 6
+
     (g,) = output.group_findings(f, members=True)
     assert len(g["members"]) == 6 and g["members"][0]["where"] == "a.dev/p0"
 
@@ -293,6 +297,7 @@ def test_findings_doc_adds_groups_and_leaves_findings_and_counts_alone():
     doc = output.findings_doc(f)
     assert list(doc) == ["findings", "counts", "groups"]
     assert doc["counts"] == {"error": 1, "warning": 1, "info": 1}
+
     assert [x["where"] for x in doc["findings"]] == ["a.dev/a", "a.dev/b", "a.dev/c"]
     assert all(
         list(x)[:6] == ["code", "severity", "source", "where", "finding", "action"]
@@ -316,6 +321,7 @@ def test_issues_prints_a_group_with_three_examples_the_fix_and_the_link(
 
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     assert code == 0
+
     lines = out.splitlines()
     i = next(n for n, x in enumerate(lines) if x.startswith("a.dev ---"))
     assert lines[i + 1] == f"WARN  {CRAWLED}: 5 pages like /en/{{slug}}"
@@ -326,14 +332,16 @@ def test_issues_prints_a_group_with_three_examples_the_fix_and_the_link(
         "",
         "Search Console: https://search.google.com/search-console/index?resource_id=sc-domain%3Aa.dev",
     ]
-    assert lines[-3] == "1 group from 5 findings: 0 errors, 5 warnings, 0 notes"
-    assert lines[-1] == "Next: indexwatch issues --all"
+    assert (
+        lines[-1]
+        == "1 group from 5 findings: 0 errors, 5 warnings, 0 notes (more with --all)"
+    )
 
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--all")
     assert [x for x in out.splitlines() if x.startswith("  /en/")] == [
         f"  /en/p{n}  detail {n}" for n in range(5)
     ]
-    assert "shows every finding" not in out
+    assert "more with --all" not in out and "Next:" not in out
 
 
 LONG = (
@@ -351,6 +359,7 @@ def wrapped_issues(cfg, monkeypatch, capsys, tmp_path, width):
         {"a.dev": [nf("a.dev/en/03-regression-laptime/", detail=LONG)]},
         data={"a.dev": {"pages": 1, "google": {"property": "sc-domain:example.dev"}}},
     )
+
     monkeypatch.setattr(output.out, "width", width)
     code, out, _ = run_cli(monkeypatch, capsys, "issues")
     return out.splitlines()
@@ -427,7 +436,6 @@ def test_issues_hides_what_a_root_cause_explains_until_all(
 def test_issues_shows_the_trend_against_the_snapshot_before(
     cfg, monkeypatch, capsys, tmp_path
 ):
-
     conf(cfg, tmp_path)
     snap(
         tmp_path,
@@ -497,6 +505,7 @@ def test_issues_json_keeps_every_finding_and_adds_the_groups(
 
     code, out, _ = run_cli(monkeypatch, capsys, "issues", "--json")
     doc = json.loads(out)
+
     assert code == 1 and doc["exit"] == 1
     assert [x["where"] for x in doc["findings"]] == ["a.dev/s.xml", "a.dev/a", "a.dev/b"]
     assert doc["counts"] == {"error": 1, "warning": 2, "info": 0}
@@ -557,6 +566,7 @@ def test_the_host_of_an_untracked_site_is_marked(cfg, monkeypatch, capsys, tmp_p
 
     snap(tmp_path, T3, {"": f})
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
+
     assert "\nother.dev (not tracked) ---" in out
     assert 'fix: track it: add [sites."other.dev"] to the config' in out
 
@@ -578,6 +588,7 @@ def test_a_host_with_many_urls_is_one_host_not_a_thousand_findings(
 
     snap(tmp_path, T3, {"": f})
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
+
     assert "a host with Google search data is not tracked" in out
     assert "1219 findings" not in out and "more" not in out
 
@@ -646,6 +657,7 @@ def test_two_findings_on_one_page_are_not_two_pages_in_the_issues_text(
 
     snap(tmp_path, T3, {"a.dev": rich})
     _, out, _ = run_cli(monkeypatch, capsys, "issues")
+
     assert "rich results problem: 2 findings on 1 page" in out and "2 pages" not in out
     assert out.count("/blog/bad") == 2
     assert 'Missing field "name"' in out and 'Missing field "item"' in out
@@ -753,9 +765,9 @@ def test_changes_shows_a_place_without_its_host_and_no_site_as_no_site(
     out = run_cli(monkeypatch, capsys, "changes")[1]
 
     assert (
-        "WARN " in out and "  /  (" in out and "  /x  (" in out
+        "WARN " in out and "  (site)  (" in out and "  /x  (" in out
     )  # the place, then the finding text
-    assert "\n(no site)\n" in out
+    assert "\n(no site) ---" in out  # the no-site heading is a rule too, as in issues
 
 
 def test_a_new_finding_is_as_loud_as_its_severity():
@@ -791,7 +803,7 @@ def test_a_one_finding_group_prints_as_one_line_without_a_repeated_title(
     lines = run_cli(monkeypatch, capsys, "issues")[1].splitlines()
     i = next(n for n, x in enumerate(lines) if x.startswith("a.dev ---"))
 
-    assert lines[i + 1] == "WARN  /  description is 184 characters (over 160)"
+    assert lines[i + 1] == "WARN  (site)  description is 184 characters (over 160)"
     assert lines[i + 2] == "  fix: shorten it"
     assert not any("description over 160 characters" in x for x in lines)
 
@@ -821,12 +833,33 @@ def test_two_groups_with_one_link_print_it_once_after_the_groups(
     )
 
 
-def test_one_or_more_reads_singular_for_one_and_plural_otherwise():
-    from indexwatch import engines
+# ---------------------------------------------------------------- one-line groups and places
+@pytest.mark.parametrize(
+    "detail, label, want",
+    [
+        ("6 pages without og:image", "pages without og:image", True),
+        ("returns 404", "return 404", True),
+        ("slow to load", "pages without og:image", False),
+        ("", "pages without og:image", False),
+    ],
+)
+def test_a_detail_says_the_title_when_it_has_all_its_words(detail, label, want):
+    assert output.says_title(detail, label) is want
 
-    assert engines.one_or_more(1, "URLs return 4xx") == "URL returns 4xx"
-    assert engines.one_or_more(1, "URLs blocked by robots.txt") == (
-        "URL blocked by robots.txt"
-    )
-    assert engines.one_or_more(1, "connection timeouts") == "connection timeout"
-    assert engines.one_or_more(2, "URLs return 4xx") == "URLs return 4xx"
+
+def test_a_group_of_several_findings_is_not_one_line(capsys):
+    fs = [nf(f"a.dev/p{n}", code="shell", finding="x") for n in range(2)]
+    (g,) = output.group_findings(fs)
+    g["examples"] = g["examples"][:1]
+    g["examples"][0]["detail"] = g["reason"] or output.CODES[g["code"]]
+
+    output.show_group(g)
+    first = capsys.readouterr().out.splitlines()[0]
+
+    assert "2 " in first and "/p0" not in first
+
+
+def test_a_finding_about_the_site_is_site_and_the_home_page_is_a_slash():
+    assert output.place_of("a.dev", "a.dev") == "(site)"
+    assert output.place_of("a.dev/", "a.dev") == "/"
+    assert output.place_of("a.dev/work", "a.dev") == "/work"

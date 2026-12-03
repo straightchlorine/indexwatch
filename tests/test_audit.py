@@ -33,6 +33,7 @@ def codes(result):
 def test_text_of_uses_meta_charset_without_header_charset():
     body = '<meta charset="iso-8859-1"><title>Grüße</title>'.encode("latin-1")
     assert "Grüße" in web.text_of(body, "text/html")
+
     http_equiv = (
         '<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">Äpfel'
     ).encode("latin-1")
@@ -503,33 +504,6 @@ def test_site_host_findings_passes_the_icons_and_inline_flag_of_that_host(
     ]
 
 
-@pytest.mark.parametrize(
-    ("reachable", "errors", "connected", "expected"),
-    [
-        (
-            False,
-            0,
-            True,
-            "Check the address and that the site is up, then run check again.",
-        ),
-        (True, 0, True, "Run indexwatch sync to keep a history of these sites."),
-        (
-            True,
-            2,
-            False,
-            "Fix the errors, then run check again. To add index and crawl data, run indexwatch connect bing or indexwatch connect google.",
-        ),
-    ],
-)
-def test_check_next_sentence(reachable, errors, connected, expected):
-    d = {
-        "sites": [{"reachable": reachable, "counts": {"error": errors}}],
-        "connected": {"bing": connected, "google": connected},
-    }
-
-    assert audit.check_next(d) == expected
-
-
 def test_audit_with_fake_network(cfg, monkeypatch):
     cfg('[sites."api.example.com"]\napi = "https://api.example.com/api/stats"\n')
     html = {"content-type": "text/html"}
@@ -896,10 +870,12 @@ def test_a_page_that_is_not_html_or_not_200_has_no_hash(monkeypatch):
 def shell_findings(cfg, monkeypatch, paths, page=None):
     """The findings of the audit of a host whose routes serve the page `page` (the wiki shell)."""
     cfg("")
+
     host = "wiki.example.dev"
     table = page_table(host, paths)
     for path in paths:
         table[f"https://{host}{path}"] = (200, (page or SHELL).encode(), HTMLH)
+
     serve(monkeypatch, table)
     return audit.audit_findings([f"https://{host}{p}" for p in paths], guess_api=False)
 
@@ -952,6 +928,7 @@ def test_routes_with_their_own_html_are_not_a_shell(cfg, monkeypatch):
     paths = ["/", "/a", "/b", "/c"]
     table = page_table(host, paths)  # every page has its own title and text
     serve(monkeypatch, table)
+
     f = audit.audit_findings([f"https://{host}{p}" for p in paths], guess_api=False)
     assert "app-shell" not in {x["code"] for x in f}
 
@@ -961,6 +938,7 @@ def test_a_shared_canonical_is_part_of_the_shell(cfg, monkeypatch):
         "<title>", '<link rel="canonical" href="https://wiki.example.dev/"><title>'
     )
     f = shell_findings(cfg, monkeypatch, ["/t/A", "/t/B", "/t/C"], page)
+
     (root,) = [x for x in f if x["code"] == "app-shell"]
     assert not root["finding"].endswith("no canonical")
     shared = [x for x in f if x["code"] == "canonical-shared"]
@@ -1117,3 +1095,9 @@ def test_the_sitemap_pairs_of_a_page_are_kept_in_its_hreflang_json_when_it_has_a
         "lang": "en",
         "links": [],
     }  # no key without pairs
+
+
+def test_one_url_sitemap_says_1_url_not_1_urls():
+    f = audit.sitemap_findings("a.dev/s.xml", [("https://a.dev/", "")])
+
+    assert f[0]["finding"] == "1 of 1 URL has no lastmod"

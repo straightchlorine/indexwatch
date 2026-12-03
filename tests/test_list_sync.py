@@ -18,6 +18,7 @@ def test_plan_is_linear_for_stale_lines_and_adds(monkeypatch):
     n = 4000
     lines = [f"https://a.dev/stale{i}" for i in range(n)]
     sitemap = [f"https://b.dev/p{i}" for i in range(n)]
+
     keys = []
     real = url_list.list_key
     monkeypatch.setattr(url_list, "list_key", lambda u: keys.append(u) or real(u))
@@ -331,28 +332,13 @@ def test_list_sync_text_apply_with_a_failed_sitemap_says_nothing_was_written(
     assert "written, previous" not in out
 
 
-def test_list_sync_failed_sitemap_exits_3_and_writes_nothing(cfg, monkeypatch, tmp_path):
-    cfg("")
-    f = tmp_path / "list.txt"
-    f.write_text("https://a.dev/1\n")
-
-    assert (
-        run_list_sync(
-            monkeypatch, f, [], failed=["https://a.dev/sitemap.xml"], apply=True
-        )
-        == 3
-    )
-    assert (
-        f.read_text() == "https://a.dev/1\n" and not (tmp_path / "list.txt.bak").exists()
-    )
-
-
 def test_list_findings(cfg, tmp_path):
     cfg("")
     f = tmp_path / "list.txt"
     f.write_text(
         "https://a.dev/1\nhttps://a.dev/#t\nhttps://a.dev/1\nhttps://a.dev/old\n"
     )
+
     got = url_list.list_findings(f, ["https://a.dev/1", "https://a.dev/2"], [])
     assert [(x["severity"], x["source"]) for x in got] == [("warning", "List")] * 2 + [
         ("info", "List")

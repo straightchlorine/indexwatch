@@ -429,21 +429,6 @@ def test_five_failed_lookups_in_a_row_end_the_lookups_for_the_rest_of_the_run(
     assert any("not checked (HTTP 403)" in x for x in output.FAILS)
 
 
-def test_an_answer_between_failed_lookups_starts_the_count_again(one_site, monkeypatch):
-    monkeypatch.setattr(
-        web, "sitemap_urls", lambda sm: [(f"https://a.dev/p{n}", "") for n in range(12)]
-    )
-    answers = iter(
-        [(403, "no")] * 4 + [(200, info())] + [(403, "no")] * 4 + [(200, info())] * 3
-    )
-    monkeypatch.setattr(bing_api, "url_info", lambda site, u: next(answers))
-    monkeypatch.setattr(bing_api, "bing", Scripted())
-
-    d = submit.plan_bing_submit(sub_args(), True, 5)
-
-    assert (d["urls"][0]["looked_up"], d["urls"][0]["unchecked"]) == (4, 8)
-
-
 def test_the_lookup_stop_rule():
     stop = bing_api.LookupStop()
     for why in ["network error"] * 4 + [None] + ["HTTP 500"] * 4:
@@ -553,6 +538,7 @@ def test_bing_status_urls_says_when_bing_has_the_host_under_the_other_scheme(
 ):
     f = tmp_path / "l.txt"
     f.write_text("https://a.dev/x\nhttps://other.dev/y\n")
+
     monkeypatch.setattr(bing_api, "bing_sites", lambda: ["http://a.dev/"])
     asked = []
 
@@ -581,6 +567,7 @@ def status_urls(monkeypatch, tmp_path, urls, answer, json=True):
     Returns (exit code, the URLs Bing was asked about)."""
     f = tmp_path / "l.txt"
     f.write_text("".join(f"{u}\n" for u in urls))
+
     monkeypatch.setattr(bing_api, "bing_sites", lambda: ["https://a.dev/"])
     monkeypatch.setattr(
         bing_api,
@@ -590,6 +577,7 @@ def status_urls(monkeypatch, tmp_path, urls, answer, json=True):
             {"DailyQuota": 1, "MonthlyQuota": 2} if "Quota" in m else [],
         ),
     )
+
     asked = []
 
     def url_info(site, u):

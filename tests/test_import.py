@@ -254,6 +254,7 @@ def test_importing_the_real_overview_stores_it_and_prints_the_table(
         "through": "2026-11-23",
         "urls": 0,
     }
+
     assert (
         len(got["rows"]) == 9
         and got["rows"][2]["previous"] is None
@@ -282,6 +283,7 @@ def test_importing_the_real_overview_stores_it_and_prints_the_table(
         monkeypatch, capsys, "import", str(zipped(tmp_path, OVERVIEW))
     )
     assert code == 0
+
     assert f"Imported  {OVERVIEW}.zip  (report 1)" in out
     assert (
         "overview of sc-domain:example.dev, exported 2026-11-27, data to 2026-11-23"
@@ -793,6 +795,7 @@ def test_a_drilldown_is_stored_with_its_urls_and_they_become_known_urls(
     assert (
         got["rows"][0]["validation"] == "Failed" and got["rows"][0]["pages"] == 4
     )  # of the overview, the chart
+
     assert [
         r["url"]
         for r in db(
@@ -924,7 +927,8 @@ def test_without_a_path_and_without_an_export_it_says_where_it_looked(
     conf(cfg, tmp_path, f'import_dirs = ["{tmp_path / "dl"}", "{tmp_path / "mine"}"]\n')
 
     code, d, err = do(monkeypatch, capsys)
-    assert code == 2 and d["errors"]
+    assert code == 2 and len(d["errors"]) == 1 and "\n" not in d["errors"][0]
+    assert d["errors"][0].endswith("then run indexwatch import PATH.")
     assert (
         f"No Search Console export found in {tmp_path / 'dl'}, {tmp_path / 'mine'}."
         in err
@@ -1001,6 +1005,7 @@ def test_refresh_inspects_the_imported_urls_and_counts_fixed_changed_and_still(
         "left": 1,
         "validation": "Failed",
     }
+
     assert db(tmp_path, "SELECT calls FROM inspect_calls") == [{"calls": 4}]
     assert [
         r["checked"] for r in db(tmp_path, "SELECT checked FROM known_url ORDER BY url")
@@ -1407,6 +1412,7 @@ def test_the_urls_of_a_drilldown_outside_the_property_are_not_sent_to_google(
     code, d, err = do(monkeypatch, capsys, "--refresh")
     assert sorted(w.inspected) == sorted(inside) and d["imported"][1]["urls"] == 2
     assert "2 of 4 URLs are not in sc-domain:a.dev" in err
+
     assert sorted(r["url"] for r in db(tmp_path, "SELECT url FROM known_url")) == sorted(
         inside
     )
@@ -1530,6 +1536,7 @@ def test_issues_json_has_a_group_of_kind_report_for_each_reason_of_the_newest_ov
 
     assert [g["critical"] for g in groups] == [True] * 8 + [False]  # critical first
     assert [i["kind"] for i in d["imports"]] == ["overview", "overview"]
+
     assert d["imports"][0]["chart"][0] == {
         "name": "Not indexed",
         "value": 13174,
@@ -1612,6 +1619,7 @@ def test_a_report_group_whose_urls_carry_a_parameter_says_which_root_explains_it
             )
         ],
     )
+
     conn.commit()
     conn.close()
 
@@ -1844,6 +1852,7 @@ def test_the_status_footer_names_the_numbers_of_the_report(
     other = folder(tmp_path, "b.dev-Coverage-2026-11-27", where="more")
     (other / "Chart.csv").write_text("Date,Not indexed,Indexed\r\n2026-11-01,3,4\r\n")
     do(monkeypatch, capsys, str(other))
+
     _, out, _ = run_cli(monkeypatch, capsys, "status")
     assert (
         "Search Console report of sc-domain:b.dev: 3 not indexed, 4 indexed (exported"

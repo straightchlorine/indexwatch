@@ -21,7 +21,7 @@ def test_check_with_no_config_no_keys_no_google_libs(bare_env, monkeypatch, caps
 
     text = " ".join(out.split())
     assert "a.dev: 2 pages checked, 0 errors" in text
-    assert "indexwatch connect bing" in text and "indexwatch connect google" in text
+    assert "Next:" not in text and "indexwatch connect" not in text
     assert "https://a.dev/s.xml" in seen and "https://a.dev/a" in seen
 
 
@@ -51,6 +51,7 @@ def test_check_json_shape_and_one_finding_per_sitemap_problem(
         "findings",
         "counts",
     } <= set(site)
+
     assert site["site"] == "https://a.dev"
     assert (site["pages_total"], site["pages_checked"]) == (4, 4)
     assert site["sitemaps"] == [{"sitemap": "https://a.dev/s.xml", "urls": 4}]
@@ -230,3 +231,17 @@ def test_check_bad_arguments_exit_2_before_any_fetch(
 
 def test_check_without_arguments_is_a_usage_error(bare_env, monkeypatch, capsys):
     assert run_cli(monkeypatch, capsys, "check")[0] == 2
+
+
+def test_an_unreachable_site_says_to_check_the_address_and_nothing_else(
+    cfg, monkeypatch, capsys
+):
+    serve(
+        monkeypatch,
+        {"https://down.example.dev/robots.txt": urllib.error.URLError("refused")},
+    )
+    code, out, _ = run_cli(monkeypatch, capsys, "check", "down.example.dev")
+
+    text = " ".join(out.split())
+    assert "Check the address and that the site is up, then run check again." in text
+    assert "Next:" not in text and "Fix the errors" not in text

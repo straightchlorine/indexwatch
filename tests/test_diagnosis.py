@@ -1600,9 +1600,10 @@ def test_known_urls_become_one_finding_per_state_and_pattern():
         "wiki.example.dev/t/Emily_Gravett",
         "wiki.example.dev/t/Bankhead_Tunnel",
     ]
-    assert unknown["examples"][0]["link"] is None or unknown["examples"][0][
-        "link"
-    ].startswith("https://")
+    assert (
+        unknown["examples"][0]["link"]
+        == RAW[f"{WIKI}/t/Emily_Gravett"]["inspectionResultLink"]
+    )
 
     crawled = by[("Crawled - currently not indexed", "wiki.example.dev/t/{slug}")]
     assert crawled["count"] == 2 and crawled["severity"] == "info"

@@ -312,6 +312,7 @@ def perf_top(svc, site, end, days, top, dimension):
             "rowLimit": top + 20,
         },
     )
+
     return [
         {
             "clicks": r["clicks"],
@@ -367,6 +368,7 @@ def show_google_perf(d):
         title="Sitemaps",
         right=("errors", "warnings"),
     )
+
     for m in sorted(d["sitemaps"], key=lambda m: m["sitemap"]):
         cells = [
             output.short(m["sitemap"]),
@@ -388,6 +390,7 @@ def show_google_perf(d):
         right=("clicks", "impressions"),
         title="Clicks and impressions",
     )
+
     for w in d["windows"]:
         t.add_row(
             WINDOW_LABELS.get(w["window"], w["window"]),
@@ -405,6 +408,7 @@ def show_google_perf(d):
         right=("clicks", "impressions"),
         title="By month",
     )
+
     for m in d["months"]:
         mt.add_row(m["month"], output.num(m["clicks"]), output.num(m["impressions"]))
 
@@ -417,6 +421,7 @@ def show_google_perf(d):
     ):
         site = perf_site(d[key]) if by == "page" else None
         host = f" on {output.short(site).rstrip('/')}" if site else ""
+
         tt = output.table(
             "clicks",
             "impressions",
@@ -425,16 +430,20 @@ def show_google_perf(d):
             title=f"Top {word}{host}, last {d['days']} days",
             right=("clicks", "impressions", "position"),
         )
+
         for r in d[key]:
             tt.add_row(
                 output.num(r["clicks"], "good"),
                 output.num(r["impressions"]),
                 f"{r['position']:.1f}",
-                output.short_place(r[by], site) if site else output.short(r[by]),
+                output.safe(output.short_place(r[by], site))
+                if site
+                else output.short(r[by]),
             )
 
         output.out.print()
         output.out.print(tt)
+
         if by == "query":
             output.out.print(
                 "[muted]queries starting with site: are hidden here, but counted in the totals above[/]"
@@ -515,10 +524,12 @@ def one_or_more(n, what):
     """A CRAWL_COUNTS text for n of them: "URLs return 4xx", and for 1 "URL returns 4xx", "connection timeout"."""
     if n != 1:
         return what
+
     if what.startswith("URLs return "):
         return "URL returns " + what.removeprefix("URLs return ")
     if what.startswith("URLs "):
         return "URL " + what.removeprefix("URLs ")
+
     return what.removesuffix("s")
 
 
@@ -717,6 +728,7 @@ def crawl_stats_findings(host, rows, own):
     if errs:
         last = max(bing_api.day(r["Date"]) for r in errs)
         total = sum(r["CrawlErrors"] for r in errs)
+
         f.append(
             output.fnd(
                 "bing-crawl-errors",

@@ -308,12 +308,14 @@ def sites_rows(data, narrow):
         if e not in hide
     ]
     cols.append(("err/warn", True, 9))
+
     if not narrow:
         cols += [
             (output.tag(e, "impr"), True, 14)
             for e in ("google", "bing")
             if e not in hide
         ]
+
     cols.append(("changes" if narrow else "changes since previous", False, None))
 
     rows = [site_row(data, r, per, narrow, hide) for r in all_rows]
@@ -346,6 +348,7 @@ def site_row(data, r, per, narrow, hide=()):
     nc = row_not_connected(data, r)
     f = data.counts if total else r["findings"]
     engines = [e for e in ("google", "bing") if e not in hide]
+
     cells = [
         txt("total" if total else host, style=output.STYLE["strong"] if total else ""),
         txt(r["pages"], True),
@@ -443,6 +446,7 @@ def pages_rows(data, host, sort, narrow):
         cols.append(("Bing", False, 13))
         if not narrow:
             cols.append(("Bing crawl", False, 12))
+
     if google:
         cols.append((output.tag("google", "impr"), True, 12))
     cols += [("finds", True, 5), ("changed", False, 7)]
@@ -672,6 +676,7 @@ def fit_cells(cols, rows, columns):
     its end to "…"."""
     count = len(cols)
     flexible = [i for i, (_, _, cap) in enumerate(cols) if cap is None]
+
     heads = [
         Text.from_markup(title).cell_len for title, _, _ in cols
     ]  # a title is markup (an engine tag)
@@ -692,8 +697,8 @@ def fit_cells(cols, rows, columns):
             - 2
             - sum(w for i, w in enumerate(widths) if i not in flexible)
         )
-        floor = heads[last] if last == count - 1 else max(12, heads[last])
 
+        floor = heads[last] if last == count - 1 else max(12, heads[last])
         budget = room - floor
         for i in early:
             widths[i] = min(natural[i], 40, max(heads[i], budget))
@@ -722,6 +727,7 @@ def page_text(data, url):
     p = data.by_url[url]
     nc = data.sites.get(p["host"], {}).get("not_connected", [])
     out = Text()
+
     out.append(f"{output.printable(url)}\n", style=output.STYLE["strong"])
     title = (p["title"] or "(no title)") if p["a_checked"] else NOT_CHECKED
     out.append(f"{output.printable(title)}\n\n", style=output.STYLE["muted"])
@@ -747,6 +753,7 @@ def page_text(data, url):
     for x in found:
         out.append(f"  {x['severity']:<8}", style=output.STYLE[x["severity"]])
         out.append(output.printable(f"{x['code']}  {x['finding']}") + "\n")
+
         if x.get("detail") and x["detail"] != x["finding"]:
             out.append(output.printable(f"    {x['detail']}") + "\n")
 
@@ -805,6 +812,7 @@ def google_lines(out, p, url, link, answer=None):
 
     page_line(out, "we checked", p["g_checked"] or NOT_CHECKED)
     idx = (answer or {}).get("indexStatusResult") or {}
+
     if link:
         page_line(out, "console link", link)
     if idx.get("userCanonical"):
@@ -1001,7 +1009,9 @@ def frame_title(data, frame, rows):
         title.append(")")
 
     if kind != "page":
-        unit = " groups" if kind == "issues" else ""
+        unit = (
+            output.plural(count, "group")[len(str(count)) :] if kind == "issues" else ""
+        )
         title.append("[")
         title.append(f"{count}{unit}", style=f"bold {COLORS['count']}")
         title.append("]")
@@ -1034,6 +1044,7 @@ def sync_message(code, body):
 
     if code in (0, 1):
         return ": ".join(x for x in ("sync finished", count) if x)
+
     # the snapshot is stored; an API call failed
     if code == 3 and changes is not None:
         return ": ".join(x for x in ("sync finished with errors", count, first) if x)

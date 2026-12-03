@@ -9,12 +9,12 @@ Which of your pages Google and Bing have indexed, from the command line.
 </div>
 
 <p align="center">
-  <img src="https://codeberg.org/piotrkrzysztof/indexwatch/raw/branch/master/docs/screenshot.png"
-       alt="Terminal: indexwatch status shows three sites with their pages indexed in Google and known to Bing, traffic and finding counts; indexwatch issues lists a sitemap missing from Search Console, a sitemap URL that answers 404 and a page Google crawled but did not index, each with its fix."
+  <img src="https://codeberg.org/piotrkrzysztof/indexwatch/raw/branch/master/docs/status.png"
+       alt="Terminal: indexwatch status shows six sites with their pages indexed in Google and known to Bing, impressions, clicks and finding counts, then a table of the pages Google or Bing are missing, each with Google's reason."
        width="800">
 </p>
 
-<p align="center"><sub>Made-up sites in a history built for the screenshot. The layout and colours are the tool's own output.</sub></p>
+<p align="center"><sub>Made-up sites in a history built for the screenshots. The layout and colours are the tool's own output.</sub></p>
 
 `indexwatch` reads the sitemaps of your sites and shows, page by page, whether
 Google has indexed the page and whether Bing knows it, what changed since the
@@ -47,11 +47,36 @@ machine.
 - A terminal UI on the stored snapshots, which needs no network
 - `--json` on every command but `ui`, and fixed exit codes, for scripts and cron
 
+## In the terminal
+
+`indexwatch ui` (or `indexwatch` alone) opens a terminal UI over the stored
+snapshots: the sites, then the pages of a site, the changes and the issues.
+
+<p align="center">
+  <img src="https://codeberg.org/piotrkrzysztof/indexwatch/raw/branch/master/docs/tui-sites.png"
+       alt="indexwatch ui, sites view: snapshot facts and key hints at the top, a framed table of six sites with Google indexed, Bing known, errors and warnings, impressions and the changes since the previous snapshot."
+       width="800">
+</p>
+<p align="center">
+  <img src="https://codeberg.org/piotrkrzysztof/indexwatch/raw/branch/master/docs/tui-pages.png"
+       alt="indexwatch ui, pages view of docs.example.dev: each page with its Google state, Google crawl date, Bing state, Bing crawl date, impressions and findings; crawled, unknown and discovered pages stand out."
+       width="800">
+</p>
+
+`indexwatch issues` groups the findings by site, each with its fix:
+
+<p align="center">
+  <img src="https://codeberg.org/piotrkrzysztof/indexwatch/raw/branch/master/docs/issues.png"
+       alt="indexwatch issues for docs.example.dev: pages Google crawled or discovered but did not index, a URL unknown to Google, two h1 elements, a title over 60 characters and a short description, each with the page and a fix."
+       width="800">
+</p>
+
 ## Getting started
 
 Python 3.11 or newer is required. For Google you need a service account that
-your Search Console property lets in (15 to 25 minutes, once). For Bing you need
-the API key from Bing Webmaster Tools (Settings, API Access).
+your Search Console property lets in (`indexwatch connect google` walks you
+through it, once). For Bing you need the API key from Bing Webmaster Tools
+(Settings, API Access).
 
 ```bash
 pip install indexwatch          # or: uv tool install indexwatch
@@ -66,10 +91,10 @@ indexwatch issues               # the findings in groups, each with a fix
 indexwatch                      # the terminal UI
 ```
 
-The first sync of about 120 pages takes 25 to 30 minutes: Bing allows about one
-URL lookup per 3 seconds, and a Google inspection takes several seconds. A
-second run on the same day takes under 2 minutes, because values checked within
-the last day are kept. An interrupted sync continues where it stopped.
+The first sync takes a while: Bing throttles its URL lookups and each Google
+inspection takes a few seconds, so the progress line shows how much is left.
+Later runs are quick, because values checked within the last day are kept. An
+interrupted sync continues where it stopped.
 
 Toward Google and Bing everything is read-only, except `submit --apply`,
 `bing submit --apply` and `list sync --apply`.
@@ -94,19 +119,6 @@ Unknown keys and values of the wrong kind are an error.
 | `property` | override the Search Console property |
 | `import_dirs` | the folders `import` looks in for an export, when you give no path (default `~/Downloads` and the config folder) |
 | `[sites."example.com"]` | per site: `sitemaps` (a list of URLs), `pages`, `api`, `notes` |
-
-## Who is it for?
-
-Someone with a handful of sites who wants to see, page by page, how Google and
-Bing treat them, without opening two web consoles every week. It is meant for
-sites you own, and it is tested on Linux only.
-
-It reads the raw HTML and does not run JavaScript, and it audits only the pages
-in your sitemaps.
-
-## License
-
-MIT License. See [LICENSE](https://codeberg.org/piotrkrzysztof/indexwatch/src/branch/master/LICENSE) for details.
 
 ---
 

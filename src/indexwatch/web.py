@@ -327,6 +327,7 @@ def read_index(sm, st, kids, failed, parents, seen, alternates):
         if len(seen) >= SITEMAP_CHILDREN:
             cut += 1
             continue
+
         seen.add(k)
         rows += sitemap_urls(k, failed, False, path, seen, alternates) or []
 

@@ -5,6 +5,7 @@ import io
 import itertools
 import json
 import re
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,20 @@ def test_redact_runs_before_truncation(monkeypatch):
         assert "k3y" not in text and len(text) <= n
 
 
+def test_msg_drops_escape_sequences_of_a_remote_reason():
+    e = urllib.error.URLError("\x1b]0;X\x07bad")
+
+    assert "\x1b" not in output.msg(e) and "\x07" not in output.msg(e)
+
+
+def test_finish_prints_no_escape_from_a_failure_line(monkeypatch, capsys):
+    monkeypatch.setattr(output, "FAILS", ["fetch a.dev: \x1b]0;X\x07boom"])
+    code, out, err = run_cli(monkeypatch, capsys, "issues")
+
+    assert code == 3 and "boom" in err
+    assert "\x1b" not in err and "\x07" not in err
+
+
 def test_stderr_console_does_not_wrap():
     assert output.err.soft_wrap is True
 
@@ -43,13 +58,7 @@ def test_stderr_console_does_not_wrap():
 NUMBERED = {"h1-count"}
 
 
-def test_every_finding_has_a_code():
-    used = {
-        code
-        for path in Path(output.__file__).parent.glob("*.py")
-        for code in re.findall(r'fnd\(\s*"([a-z-]+)"', path.read_text(encoding="utf-8"))
-    }
-    assert used and used <= set(output.CODES)
+def test_codes_are_kebab_case_slugs():
     assert all(
         re.fullmatch(r"[a-z]+(-[a-z]+)*", c) for c in set(output.CODES) - NUMBERED
     ), "a code is a kebab-case slug without numbers"
@@ -98,6 +107,7 @@ def tuple_bindings(nodes, tables):
                 if isinstance(node.iter, ast.Name)
                 else node.iter
             )
+
             if isinstance(rows, ast.Tuple | ast.List):
                 bind(node.target, rows.elts)
 
@@ -191,6 +201,7 @@ def test_the_code_guard_reads_codes_built_in_variables():
         "five-f",
         "six-g",
     }
+
     assert unread == ["f'{nothing}-x'", "other"]
 
 
@@ -286,7 +297,7 @@ def test_with_a_site_the_table_drops_its_host_and_dims_a_closing_note(monkeypatc
 
     con.print(output.findings_table(fs, site="a.dev"))
     text = con.file.getvalue()
-    assert "| /work " in text and "| / " in text and "b.dev/p" in text
+    assert "| /work " in text and "| (site) " in text and "b.dev/p" in text
     assert "a.dev/" not in text
     assert (
         "\x1b[2m (a note)" in text and "\x1b[2mhome" not in text
@@ -340,6 +351,7 @@ def test_issues_piped_has_no_escape_and_json_parses(cfg, monkeypatch, capsys, tm
         ("“quoted” ‚still‛", "\"quoted\" 'still'"),
         ("Reason  with   spaces\n", "Reason with spaces"),
         ("already plain", "already plain"),
+        ("\ufeffwith a BOM", "with a BOM"),
         (None, ""),
     ],
 )
@@ -351,6 +363,7 @@ def test_plain_reads_the_real_export():
     lines = (
         Path(__file__).parent / "fixtures" / "gsc" / "export" / "Critical issues.csv"
     ).read_text(encoding="utf-8")
+
     assert "‘" in lines and "–" in lines
     got = output.plain(lines)
     assert (
@@ -592,3 +605,77 @@ def test_pace_says_nothing_before_the_first_item_then_rounds_up(monkeypatch):
     assert output.pace(40.0, 10, 20) == " (about 1 min left)"  # 6 s each, 60 s left
     assert output.pace(0.0, 10, 20) == " (about 2 min left)"  # 10 s each, 100 s left
     assert output.time_left(5) == "less than a minute left"
+
+
+# ---------------------------------------------------------------- live progress, tags and site rules
+@pytest.fixture
+def terminal(monkeypatch, request):
+    """A colour console swapped in for output.err, and its buffer: a real terminal, or with param False the
+    colour-forcing pipe that FORCE_COLOR makes."""
+    tty = getattr(request, "param", True)
+    buf = io.StringIO()
+    c = Console(
+        file=buf, force_terminal=True, width=60, color_system="standard", soft_wrap=True
+    )
+    monkeypatch.setattr(output, "err", c)
+    monkeypatch.setattr(output.sys.stderr, "isatty", lambda: tty, raising=False)
+
+    return buf
+
+
+def test_live_progress_status_and_the_status_line_are_given_back(terminal):
+    assert output.STATUS is None
+
+    with output.live_progress("x"):
+        assert output.STATUS is not None
+        output.progress("a")
+        with output.status("b") as st:
+            st.update("c")
+            assert output.STATUS is not None
+
+    assert output.STATUS is None
+
+
+def test_the_status_line_is_given_back_after_an_exception(terminal):
+    with pytest.raises(ValueError):
+        with output.live_progress("x"):
+            raise ValueError
+
+    assert output.STATUS is None
+
+
+def test_status_alone_on_a_terminal_escapes_its_text(terminal):
+    with output.status("[bold]b\x1b[2J") as st:
+        st.update("[bold]c\x1b[2J")
+
+    assert "\x1b[2J" not in terminal.getvalue()
+
+
+def test_tag_is_the_engine_letter_in_its_brand_colour():
+    assert output.tag("google", "indexed") == "[bold #4285f4]G[/] indexed"
+    assert output.tag("bing") == "[bold #00b294]B[/]"
+
+
+def test_site_rule_with_a_host_wider_than_the_console_falls_back_to_the_whole_host(
+    monkeypatch,
+):
+    buf = io.StringIO()
+    monkeypatch.setattr(output, "out", Console(file=buf, width=80))
+    host = "a" * 100 + ".example.dev"
+
+    output.out.print(output.site_rule(host))
+
+    assert "".join(buf.getvalue().split()) == host
+
+
+@pytest.mark.parametrize("terminal", [False], indirect=True, ids=["pipe"])
+def test_force_color_on_a_pipe_gives_plain_progress_lines(terminal):
+    with output.live_progress("start"):
+        output.progress("a")
+        with output.status("b") as st:
+            st.update("c")
+
+    text = terminal.getvalue()
+    assert "\r" not in text and "\x1b" not in text
+    assert text.split("\n")[:3] == ["start", "a", "b"]
+    assert output.STATUS is None

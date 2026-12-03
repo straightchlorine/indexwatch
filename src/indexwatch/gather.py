@@ -152,11 +152,22 @@ def read_site(run, host):
     if got is None:
         return
 
-    urls, listed = {}, {}
+    urls, listed, elsewhere = {}, {}, []
     for sm, rows in got:
         for loc, lm in rows or []:
+            # any scheme: a site can list its http pages; a host nobody tracks is never fetched
+            if urltools.host(loc) not in run.tracked:
+                elsewhere.append(loc)
+                continue
+
             urls.setdefault(loc, lm)
             listed.setdefault(loc, sm)
+
+    if elsewhere:
+        output.note(
+            f"{host}: {output.plural(len(elsewhere), 'sitemap URL')} left out, "
+            f"such as {output.printable(urltools.bare(elsewhere[0]))} (not fetched: not a tracked site)"
+        )
 
     urls = store.set_pages(
         run.conn, run.snap, host, urls
@@ -173,6 +184,7 @@ def read_site(run, host):
         {u: listed[u] for u in urls},
         alternates,
     )
+
     run.data[host] = {
         "pages": len(urls),
         "sitemaps": [
@@ -194,9 +206,10 @@ def read_sitemaps(run, host, base, alternates):
     n0, failed = len(output.FAILS), []
     got = web.site_sitemaps(base, failed, alternates)
     if failed or len(output.FAILS) > n0:
-        why = "; ".join(output.redact(x) for x in output.FAILS[n0:][:2]) or (
-            f"sitemap {urltools.bare(failed[0])} not read"
-        )
+        why = "; ".join(
+            output.printable(output.redact(x)) for x in output.FAILS[n0:][:2]
+        ) or (f"sitemap {urltools.bare(failed[0])} not read")
+
         output.FAILS.append(
             f"{host}: the sitemaps were not read, its pages are carried forward"
         )
@@ -232,6 +245,7 @@ def audit_pages(run, host, read):
                 run.conn, run.snap, u, a_checked=str(config.TODAY), **facts
             )
             run.conn.commit()  # no transaction stays open while the next page is fetched
+
             if p:
                 audit.note_page(read.extras, u, p)
         else:
@@ -296,6 +310,7 @@ def read_google(run, google_on, dfail):
         for h in run.reads:
             if svc is not None and (p := google_property(run, google.props, h)):
                 google.prop[h] = p
+
         for p in dict.fromkeys(google.prop.values()):
             read_google_property(run, google, svc, p)
 
@@ -374,6 +389,7 @@ def note_search(run, google, p, seen):
         ],
         str(config.TODAY),
     )
+
     google.search[p] = seen
     google.untracked[p] = {}
     for u in seen:
@@ -393,6 +409,7 @@ def inspect_google(run, google):
     google.failed_before = {
         h: failed_urls_before(run.conn, h, run.snap) for h in google.prop
     }
+
     if not (google.on and google.prop):
         return
 
@@ -486,6 +503,7 @@ class Inspector:
             if len(batch) < len(want)
             else None
         )
+
         return len(batch) + self.inspect_known(p)
 
     def inspect_known(self, p):
@@ -523,6 +541,7 @@ class Inspector:
             counts["inspected"] += k["url"] in got["inspected"]
             counts["failed"] += k["url"] in got["failed"]
             counts["left"] += k["url"] not in got["inspected"] | got["failed"]
+
         for answer in got.get("answers", {}).values():
             google.links.setdefault(p, set()).update(linked_urls(answer))
 
@@ -666,6 +685,7 @@ def look_up_bing(run, bing):
         for h in run.reads
         if h in bing.site_of
     }
+
     if not (bing.on and bing.now):
         return
 
@@ -676,6 +696,7 @@ def look_up_bing(run, bing):
         and bing_api.bing_site_of(p["url"], bing.sites)
     ]
     rows.sort(key=lambda p: p["b_checked"] or "")
+
     stop, reasons = bing_api.LookupStop(), []
     start = time.monotonic()
     for n, p in enumerate(rows, 1):
@@ -683,6 +704,7 @@ def look_up_bing(run, bing):
             bing.now[p["host"]]["left"] += 1
             bing.now[p["host"]]["stopped"] = stop.why
             continue
+
         if n % 10 == 1:
             output.progress(
                 f"Bing: looking up pages {n}/{len(rows)}{output.pace(start, n - 1, len(rows))}"

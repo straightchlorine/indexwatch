@@ -38,6 +38,7 @@ indexwatch = "indexwatch.cli:main"
 Homepage = "https://codeberg.org/piotrkrzysztof/indexwatch"
 Source = "https://codeberg.org/piotrkrzysztof/indexwatch"
 Issues = "https://codeberg.org/piotrkrzysztof/indexwatch/issues"
+Author = "https://piotrkrzysztof.dev"
 
 [dependency-groups]
 dev = [

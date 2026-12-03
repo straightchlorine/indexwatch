@@ -257,6 +257,7 @@ def test_sitemap_index_past_the_depth_limit_says_so(cfg, monkeypatch):
     }
     t["https://a.dev/i4"] = (200, {}, urlset("https://a.dev/deep"))
     fake_net(monkeypatch, t)
+
     failed = []
     assert web.sitemap_urls("https://a.dev/i0", failed) == []
     assert output.FAILS == [
@@ -411,6 +412,7 @@ def test_transient():
     assert web.transient(http_error("u", 429))
     assert web.transient(http_error("u", 503))
     assert not web.transient(http_error("u", 403))
+
     e = http_error("u", 400)
     e.body = '{"Message":"Throttle user"}'
     assert web.transient(e)
@@ -562,6 +564,7 @@ def test_fetch_full_host_is_skipped_after_three_network_failures(cfg, monkeypatc
     assert (
         len(calls) == 6 and len(output.FAILS) == 3
     )  # tries=2 each; one failure never wrote the host off
+
     for n in range(2):
         assert web.fetch_full(f"https://dead.dev/s{n}") == (
             0,
@@ -898,11 +901,13 @@ def test_redirect_to_ftp_is_not_followed(cfg, monkeypatch):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     monkeypatch.setattr(urllib.request, "_opener", None)
     urllib.request.install_opener(urllib.request.build_opener(web.WebRedirects))
+
     try:
         st, final, _, _ = web.fetch_full(f"http://127.0.0.1:{srv.server_port}/")
     finally:
         srv.shutdown()
         srv.server_close()
+
     assert st == 302 and output.FAILS == [] and not web.DEAD
 
 

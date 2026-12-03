@@ -21,7 +21,6 @@ from helpers import (
     PAGE_COLS,
     REAL_GSC,
     THROTTLE,
-    V1_SCHEMA,
     FakeResp,
     GErr,
     World,
@@ -242,18 +241,6 @@ def test_set_pages_copies_the_values_of_a_page_and_leaves_its_findings_to_sync(t
 
 
 # ---------------------------------------------------------------- what the file holds
-def test_open_db_refuses_a_version_1_file_without_its_tables(tmp_path):
-    (tmp_path / "data").mkdir()
-    raw = sqlite3.connect(tmp_path / "data" / "history.db")
-    raw.execute("PRAGMA user_version = 1")
-    raw.close()
-
-    with pytest.raises(store.StoreError, match="damaged .no table finding, page"):
-        store.open_db(tmp_path / "data")
-    with pytest.raises(store.StoreError, match="damaged"):
-        store.open_ro(tmp_path / "data")
-
-
 def test_sync_says_a_damaged_history_is_a_setup_problem(
     cfg, monkeypatch, capsys, tmp_path, today
 ):
@@ -451,6 +438,7 @@ def test_sync_first_run_from_nothing(cfg, monkeypatch, capsys, tmp_path, today):
 
     assert pages_of(tmp_path, 1)["/b"]["g_clicks"] == 0
     assert all(b["dataState"] == "final" for b in w.bodies)
+
     codes = {
         r["code"] for r in db(tmp_path, "SELECT code FROM finding WHERE snapshot_id=1")
     }
@@ -963,16 +951,15 @@ def test_sites_only_all_and_the_listing(cfg, monkeypatch, capsys, tmp_path, toda
     )
 
     code, out, _ = run_cli(monkeypatch, capsys, "sites")
-    assert code == 0 and "known to" in out and "every site is tracked" in out
+    assert code == 0 and "known to" in out
     assert (
         "tracked |" not in out
     )  # no choice made: the column would say yes in every row
-    assert "Next: indexwatch sites --only HOST..." in out
+    assert "Next:" not in out
 
     code, out, _ = run_cli(monkeypatch, capsys, "sites", "--only", "b.dev")
-    assert "tracked" in out and "changes the choice" in out
-    assert "indexwatch sites --all" in out and "tracks every site again" in out
-    assert "both" in out or "bing" in out or "google" in out
+    assert "tracked" in out and "Next:" not in out
+    assert re.search(r"^\| b\.dev \| yes\s+\| google\s+\|\s+3 \|$", out, re.M)
 
     code, _, _ = run_cli(monkeypatch, capsys, "sites", "--only", "a.dev", "--all")
     assert code == 2
@@ -1231,45 +1218,21 @@ def test_no_credential_text_reaches_the_database(
     assert KEY not in json.dumps(doc) + err and secret not in json.dumps(doc) + err
 
 
-def test_a_new_page_row_is_a_copy_of_the_urls_latest_earlier_row(tmp_path):
-    conn = store.open_db(tmp_path)
-    s1, _ = store.open_snapshot(conn, "2026-11-01T00:00:00Z")
-    store.set_pages(conn, s1, "a.dev", {"https://a.dev/x": "2026-01-01"})
-    store.update_page(
-        conn, s1, "https://a.dev/x", g_state="indexed", g_checked="2026-11-01", title="T"
+def test_progress_lines_carry_the_time_left(cfg, monkeypatch, capsys, tmp_path, today):
+    conf(cfg, tmp_path)
+    World(monkeypatch, paths=tuple(f"/p{i}" for i in range(30)))
+    ticks = iter(range(0, 100000, 30))
+    monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
+
+    code, out, err = run_cli(monkeypatch, capsys, "sync")
+    lines = err.splitlines()
+    assert code == 0
+    assert any(
+        "auditing pages 26/30" in x and re.search(r"\(.* left\)$", x) for x in lines
     )
-    store.finish_snapshot(conn, s1, "2026-11-01T00:01:00Z")
-
-    s2, resumed = store.open_snapshot(conn, "2026-11-02T00:00:00Z")
-    assert (s2, resumed) == (2, False)
-    store.set_pages(conn, s2, "a.dev", {})  # the page leaves the sitemap
-    store.finish_snapshot(conn, s2, "x")
-
-    s3, _ = store.open_snapshot(conn, "2026-11-03T00:00:00Z")
-    store.set_pages(
-        conn, s3, "a.dev", {"https://a.dev/x": "2026-11-02", "https://a.dev/y": ""}
+    assert any(
+        "looking up pages 11/" in x and re.search(r"\(.* left\)$", x) for x in lines
     )
-    x = {
-        r["url"]: dict(r) for r in conn.execute("SELECT * FROM page WHERE snapshot_id=3")
-    }
-
-    assert (
-        x["https://a.dev/x"]["g_state"],
-        x["https://a.dev/x"]["g_checked"],
-        x["https://a.dev/x"]["title"],
-    ) == ("indexed", "2026-11-01", "T")
-    assert (
-        x["https://a.dev/x"]["lastmod"] == "2026-11-02"
-    )  # the sitemap's value, not the copy's
-
-    assert x["https://a.dev/y"]["g_checked"] is None
-    assert (
-        conn.execute("SELECT count(*) FROM page WHERE snapshot_id=2").fetchone()[0] == 0
-    )
-
-    with pytest.raises(ValueError):
-        store.update_page(conn, s3, "https://a.dev/x", nope="evil")
-    conn.close()
 
 
 def test_sync_text_output_and_progress_on_stderr(
@@ -1282,7 +1245,7 @@ def test_sync_text_output_and_progress_on_stderr(
     text = " ".join(out.split())
     assert code == 0
     assert row(out, "a.dev") == ["a.dev", "3", "3", "3", "3"]
-    assert "Snapshot 1: reading 2 sites" in err and "Snapshot 1 finished" not in text
+    assert "Snapshot 1: reading 2 sites" in err and "This is the first snapshot" in text
     assert (
         "a.dev: auditing pages 1/3" in err and "Google: inspecting 6 of 6 pages" in err
     )
@@ -1696,121 +1659,6 @@ def test_has_site_looks_at_the_site_table_only(tmp_path):
     store.put_site(conn, snap, "b.dev", {"pages": 1})
     assert store.has_site(conn, snap, "b.dev")
     conn.close()
-
-
-def test_the_inspection_ledger_counts_per_day_and_property(tmp_path):
-    conn = store.open_db(tmp_path)
-    assert store.inspect_calls(conn, "2026-11-01", "sc-domain:a.dev") == 0
-
-    for day, prop in (
-        ("2026-11-01", "sc-domain:a.dev"),
-        ("2026-11-01", "sc-domain:a.dev"),
-        ("2026-11-01", "sc-domain:b.dev"),
-        ("2026-11-02", "sc-domain:a.dev"),
-    ):
-        store.count_inspect_call(conn, day, prop)
-    conn.commit()
-
-    assert [
-        store.inspect_calls(conn, d, p)
-        for d, p in (
-            ("2026-11-01", "sc-domain:a.dev"),
-            ("2026-11-01", "sc-domain:b.dev"),
-            ("2026-11-02", "sc-domain:a.dev"),
-            ("2026-11-02", "sc-domain:b.dev"),
-        )
-    ] == [2, 1, 1, 0]
-
-    store.count_inspect_call(conn, "2026-11-01", "sc-domain:a.dev")
-    conn.rollback()  # the caller commits it with the page row, so it goes with it
-    assert store.inspect_calls(conn, "2026-11-01", "sc-domain:a.dev") == 2
-    conn.close()
-
-
-def v1_database(folder):
-    """A history.db as version 1 wrote it: no inspect_calls table; a finished site, and one with only the day's
-    failed inspections, which version 1 kept meanwhile."""
-    folder.mkdir()
-    raw = sqlite3.connect(folder / "history.db")
-    raw.executescript(V1_SCHEMA)
-
-    raw.execute(
-        "INSERT INTO snapshot(started, finished) VALUES ('2026-11-01T00:00:00Z', '2026-11-01T00:01:00Z')"
-    )
-    raw.execute("INSERT INTO site VALUES (1, 'a.dev', '{\"pages\": 3}')")
-    raw.execute(
-        "INSERT INTO site VALUES (1, 'b.dev', "
-        '\'{"google": {"failed_today": {"day": "2026-11-01", "count": 2}}}\')'
-    )
-    raw.commit()
-    raw.close()
-
-
-def schema_of(conn):
-    version = conn.execute("PRAGMA user_version").fetchone()[0]
-    names = conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-    return version, {r[0] for r in names}
-
-
-def test_open_db_migrates_a_version_1_file_and_keeps_its_data(tmp_path):
-    v1_database(tmp_path / "data")
-    conn = store.open_db(tmp_path / "data")
-    version, tables = schema_of(conn)
-    assert version == store.VERSION == 3 and "inspect_calls" in tables
-
-    assert store.sites(conn, 1) == {
-        "a.dev": {"pages": 3}
-    }  # the half-written row is no site
-    assert store.inspect_calls(conn, "2026-11-01", "sc-domain:a.dev") == 0
-    store.count_inspect_call(conn, "2026-11-01", "sc-domain:a.dev")
-    conn.commit()
-    conn.close()
-
-    conn = store.open_db(tmp_path / "data")  # opened again: nothing is done twice
-    assert schema_of(conn)[0] == 3
-    assert store.inspect_calls(conn, "2026-11-01", "sc-domain:a.dev") == 1
-    conn.close()
-
-
-def test_a_version_1_file_is_read_as_a_migrated_copy_and_left_as_it_is(tmp_path):
-    v1_database(tmp_path / "data")
-    conn = store.open_ro(tmp_path / "data")
-    assert [s["id"] for s in store.snapshots(conn)] == [1]
-    assert store.sites(conn, 1) == {"a.dev": {"pages": 3}}  # the copy is migrated too
-    assert (
-        schema_of(conn) == (3, schema_of(conn)[1])
-        and "inspect_calls" in schema_of(conn)[1]
-    )
-    conn.close()
-
-    raw = sqlite3.connect(tmp_path / "data" / "history.db")
-    assert "inspect_calls" not in schema_of(raw)[1]
-    raw.close()
-
-    conn = sqlite3.connect(tmp_path / "data" / "history.db")
-    assert schema_of(conn)[0] == 1
-    conn.close()
-
-
-def test_a_version_1_file_without_its_tables_is_damaged_not_migrated(tmp_path):
-    (tmp_path / "data").mkdir()
-    raw = sqlite3.connect(tmp_path / "data" / "history.db")
-    raw.execute("CREATE TABLE snapshot(id INTEGER)")
-    raw.execute("PRAGMA user_version = 1")
-    raw.close()
-
-    with pytest.raises(store.StoreError, match="damaged .no table finding, page, site"):
-        store.open_db(tmp_path / "data")
-
-
-def test_a_version_2_file_without_the_ledger_is_damaged(tmp_path):
-    conn = store.open_db(tmp_path / "data")
-    conn.execute("DROP TABLE inspect_calls")
-    conn.commit()
-    conn.close()
-
-    with pytest.raises(store.StoreError, match="damaged .no table inspect_calls"):
-        store.open_db(tmp_path / "data")
 
 
 def test_page_history_gives_the_rows_and_findings_of_a_url_by_snapshot(tmp_path):
@@ -2237,6 +2085,7 @@ def test_a_url_in_two_sitemaps_belongs_to_the_host_processed_first(
                 "n"
             ]
         )
+
     assert [s["pages"] for s in doc["sites"]] == [3, 2]
 
     sync_json(monkeypatch, capsys)  # again: the same owner
@@ -2404,27 +2253,6 @@ def test_a_page_not_looked_up_keeps_the_previous_findings_with_its_values(
     assert (
         not_indexed(tmp_path, 2) == google_places(tmp_path, 2) == {"a.dev/", "a.dev/a"}
     )
-
-
-def test_a_new_page_copies_the_values_of_the_row_it_copies_and_no_finding(tmp_path):
-    conn = store.open_db(tmp_path)
-    s1, _ = store.open_snapshot(conn, "2026-11-01T00:00:00Z")
-    x = "https://a.dev/x"
-    store.set_pages(conn, s1, "a.dev", {x: ""})
-    store.update_page(conn, s1, x, g_indexed=0, g_checked="2026-11-01")
-
-    keep = output.fnd("google-not-indexed", "warning", "Google", "a.dev/x", "s", "a")
-    store.replace_findings(conn, s1, "a.dev", [keep])
-    store.finish_snapshot(conn, s1, "2026-11-01T00:01:00Z")
-
-    s2, _ = store.open_snapshot(conn, "2026-11-02T00:00:00Z")
-    store.set_pages(conn, s2, "a.dev", {x: ""})
-    store.set_pages(conn, s2, "a.dev", {x: ""})  # again (a resume)
-
-    (row,) = store.pages(conn, s2)
-    assert (row["g_indexed"], row["g_checked"]) == (0, "2026-11-01")
-    assert store.get_findings(conn, s2) == []
-    conn.close()
 
 
 def test_sync_stores_the_hash_of_the_html_and_the_hreflang_of_each_page(

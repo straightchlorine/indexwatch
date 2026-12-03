@@ -485,7 +485,7 @@ def test_a_service_account_that_sees_no_property_is_not_a_failure(
     assert code == 0
     assert "cannot see any Search Console property" in out
     assert "robot@proj.iam.gserviceaccount.com" in out
-    assert "Users and permissions" in out and "indexwatch doctor" in out
+    assert "Users and permissions" in out and "Next:" not in out
     assert (conf_dir() / "credentials.json").exists()  # the key is stored and valid
 
 

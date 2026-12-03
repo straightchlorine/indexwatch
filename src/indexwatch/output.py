@@ -11,6 +11,7 @@ import time
 import types
 
 from rich import box
+from rich.cells import cell_len
 from rich.console import Console
 from rich.markup import escape
 from rich.rule import Rule
@@ -78,13 +79,18 @@ def note(text):
     err.print(escape(text), highlight=False)
 
 
+def live_terminal():
+    """True when stderr is a real terminal that can redraw a line; FORCE_COLOR makes a pipe look like one to Rich."""
+    return sys.stderr.isatty() and not err.is_dumb_terminal
+
+
 def progress(text):
     """One progress line on stderr, as it is, without markup or highlighting. Inside live_progress() on a terminal it
     replaces the status line instead."""
     if STATUS is not None:
-        STATUS.update(f"[muted]{escape(text)}[/]")
+        STATUS.update(f"[muted]{safe(text)}[/]")
     else:
-        err.print(escape(text), highlight=False)
+        err.print(safe(text), highlight=False)
 
 
 @contextlib.contextmanager
@@ -96,7 +102,14 @@ def status(text):
         yield types.SimpleNamespace(update=progress)
         return
 
-    with err.status(text) as st:
+    if not live_terminal():  # a pipe gets the first text once, not every update
+        progress(text)
+        yield types.SimpleNamespace(update=lambda t: None)
+        return
+
+    with err.status(f"[muted]{safe(text)}[/]") as st:
+        update = st.update
+        st.update = lambda t: update(f"[muted]{safe(t)}[/]")
         yield st
 
 
@@ -105,13 +118,13 @@ def live_progress(text=""):
     """`text` and then each progress line inside, on one status line. On a terminal, the progress lines inside replace each other on one status line with a spinner; anything else
     printed meanwhile stays, above it. Off a terminal (a pipe, the TUI that reads them) they stay one per line."""
     global STATUS
-    if not err.is_terminal:
+    if not live_terminal():
         if text:
             progress(text)
         yield
         return
 
-    with err.status(f"[muted]{escape(text)}[/]", spinner="dots") as STATUS:
+    with err.status(f"[muted]{safe(text)}[/]", spinner="dots") as STATUS:
         try:
             yield
         finally:
@@ -183,8 +196,8 @@ def plain(text):
 
 
 def msg(e, n=200):
-    """The exception as one redacted line of at most `n` characters."""
-    return " ".join(redact(f"{type(e).__name__}: {e}").split())[:n]
+    """The exception as one redacted, printable line of at most `n` characters."""
+    return " ".join(printable(redact(f"{type(e).__name__}: {e}")).split())[:n]
 
 
 class FitTable(Table):
@@ -348,7 +361,7 @@ def quietly(fn):
 
 def finish(a, doc, render, code=0):
     """Print the data as JSON, or render it, and return the exit code; 3 when an API call failed."""
-    errors = [redact(x) for x in dict.fromkeys(FAILS)]
+    errors = [printable(redact(x)) for x in dict.fromkeys(FAILS)]
     if errors:
         code = 3
 
@@ -770,18 +783,20 @@ ASIDE = re.compile(
 
 
 def findings_table(findings, title=None, site=None, source=True):
-    """The findings as a table. With `site`, a place on that site is shown without its host: /work, / for the home page.
+    """The findings as a table. With `site`, a place on that site is shown without its host: /work, / for the home page, (site) for the site itself.
     source=False leaves out the source column, for a table whose findings all come from one place."""
     cols = ("", "source", "where", "finding", "suggested action")
     t = table(*(c for c in cols if source or c != "source"), title=title)
     t.columns[0].justify = "center"
+
     for x in findings:
-        where = "/" if site and x["where"] == site else short_place(x["where"], site)
+        where = place_of(x["where"], site)
         src = (
             f"[{x['source'].lower()}]{x['source']}[/]"
             if x["source"] in ("Google", "Bing")
             else escape(x["source"])
         )
+
         t.add_row(
             f"[{x['severity']}]{LABELS[x['severity']]}[/]",
             *([src] if source else []),
@@ -902,8 +917,8 @@ def show_group(g, full=False, indent=""):
 
 
 def place_of(where, site):
-    """A place under its site's heading: the path, "/" for the site itself."""
-    return "/" if site and where == site else short_place(where, site)
+    """A place under its site's heading: the path ("/" for the home page), "(site)" for a finding about the site itself."""
+    return "(site)" if site and where == site else short_place(where, site)
 
 
 def show_links(groups):
@@ -920,8 +935,14 @@ def show_links(groups):
 
 def site_rule(title):
     """A site's heading across the width: "-- docs.example.dev -----", so that where one site ends shows at a glance."""
+    title = printable(title)
+    if (
+        cell_len(title) > out.width - 4
+    ):  # a rule would cut the host: a plain heading wraps it whole
+        return Text(title, style=STYLE["strong"])
+
     return Rule(
-        Text(printable(title), style=STYLE["strong"]),
+        Text(title, style=STYLE["strong"]),
         align="left",
         characters="-",
         style=STYLE["muted"],
@@ -962,11 +983,9 @@ def some_hidden(d, full):
     )
 
 
-def show_findings(d, full=False, closing=True):
-    """Print the groups of a findings document, then one line that counts them.
-
-    With findings hidden, the closing Next line says how to show them, unless `closing` is False and the caller prints it.
-    """
+def show_findings(d, full=False):
+    """Print the groups of a findings document, then one line that counts them. With findings hidden, the line ends
+    with a dim hint on how to show them."""
     if not d["findings"]:
         out.print("[good]nothing to report[/]")
         return
@@ -980,8 +999,6 @@ def show_findings(d, full=False, closing=True):
         "",
         f"{plural(shown, 'group')} from {plural(len(d['findings']), 'finding')}: "
         f"{count(c['error'], 'error', 'error')}, {count(c['warning'], 'warning', 'warning')}, "
-        f"{count(c['info'], 'note', 'info')}",
+        f"{count(c['info'], 'note', 'info')}"
+        + (" [muted](more with --all)[/]" if some_hidden(d, full) else ""),
     )
-
-    if closing and some_hidden(d, full):
-        out.print(next_line(cmd("indexwatch issues --all")))

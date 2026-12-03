@@ -7,8 +7,6 @@ import time
 import urllib.parse
 from html.parser import HTMLParser
 
-from rich.markup import escape
-
 from indexwatch import config, output, urltools, web
 
 W3C = re.compile(
@@ -32,6 +30,7 @@ class PageFacts(HTMLParser):
 
     def __init__(self, url=""):
         super().__init__()
+
         self.title = ""
         self.desc = None
         self.canonical = None
@@ -41,6 +40,7 @@ class PageFacts(HTMLParser):
         self.noindex = False
         self.viewport = False
         self.og_image = False
+
         self.ld = []
         self._in = None
         self._buf = ""
@@ -48,6 +48,7 @@ class PageFacts(HTMLParser):
         self._head = False
         self._skip = 0
         self._titled = False
+
         self.icons = []
         self.icon_inline = False
         self.url = url
@@ -798,6 +799,7 @@ def audit_findings(urls, guess_api=True):
             st.update(
                 f"auditing pages {n}/{len(urls)}" + output.pace(start, n - 1, len(urls))
             )
+
             if got := audit_page(u):
                 facts[u] = got[0]
                 f += got[1]
@@ -805,6 +807,7 @@ def audit_findings(urls, guess_api=True):
                     note_page(extras, u, got[2])
 
     f += og_findings(extras) + cross_findings(facts)
+
     with output.status("checking robots.txt and icons"):
         for base in dict.fromkeys(urltools.origin(u) for u in urls):
             f += site_host_findings(base, extras, guess_api)
@@ -884,7 +887,7 @@ def sitemap_findings(sm, rows):
             LASTMOD_FINDINGS[code][0],
             "Page",
             where,
-            f"{k} of {len(rows)} URLs "
+            f"{k} of {output.plural(len(rows), 'URL')} "
             + (text if k > 1 else "has" + text.removeprefix("have")),
             LASTMOD_FINDINGS[code][2],
         )
@@ -955,33 +958,6 @@ def cmd_check(a):
     return output.finish(a, d, show_check, 1 if bad else 0)
 
 
-def check_next(d):
-    """The sentence that closes the check text: what to do next."""
-    if not all(s["reachable"] for s in d["sites"]):
-        return "Check the address and that the site is up, then run check again."
-
-    off = [
-        f"indexwatch connect {name}"
-        for name, on in (
-            ("bing", d["connected"]["bing"]),
-            ("google", d["connected"]["google"]),
-        )
-        if not on
-    ]
-    nxt = (
-        "Fix the errors, then run check again. "
-        if any(s["counts"]["error"] for s in d["sites"])
-        else ""
-    )
-    nxt += (
-        "To add index and crawl data, run " + " or ".join(off) + "."
-        if off
-        else "Run indexwatch sync to keep a history of these sites."
-    )
-
-    return nxt
-
-
 def show_check(d):
     for s in d["sites"]:
         c, n, t = s["counts"], s["pages_checked"], s["pages_total"]
@@ -1013,7 +989,10 @@ def show_check(d):
                 )
             )
 
-    output.out.print(f"\n{escape(check_next(d))}")
+    if not all(s["reachable"] for s in d["sites"]):
+        output.out.print(
+            "\nCheck the address and that the site is up, then run check again."
+        )
 
 
 def lastmod_problem(lm):

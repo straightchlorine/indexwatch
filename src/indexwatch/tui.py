@@ -253,6 +253,7 @@ class IndexwatchApp(App):
             room = max(
                 self.columns - cell_len(self.message + gap) - len("sync: ") - 2, 10
             )
+
             line.append(
                 f"{gap}sync: {tui_data.cut(self.progress, room)}",
                 style=output.STYLE["muted"],
@@ -368,6 +369,7 @@ class IndexwatchApp(App):
                 self.header_label(title, right, arrow if i == sort else "")
                 for i, (title, right, _) in enumerate(cols)
             ]
+
             # fixed widths: no measuring at idle
             widths = [
                 max([label.cell_len, *(cell_len(cells[i].plain) for cells in shown)])
@@ -380,7 +382,6 @@ class IndexwatchApp(App):
 
             for i, label in enumerate(labels):
                 table.add_column(label, width=widths[i], key=str(i))
-
             for r, cells in zip(rows, shown, strict=True):
                 table.add_row(*cells, key=r.key)
 
@@ -412,6 +413,7 @@ class IndexwatchApp(App):
         del self.stack[1:]
         if kind != "sites":
             self.stack.append(self.frame(kind))
+
         self.close_line()
         self.say()
         self.fill()
@@ -589,6 +591,7 @@ class IndexwatchApp(App):
                 return
         else:
             opened = webbrowser.open(url)
+
         if opened:
             self.say(f"opened {shown}", "good")
         else:
@@ -664,6 +667,7 @@ class IndexwatchApp(App):
             "good": ("sync finished", f"bold white on {COLORS['ok_bg']}"),
             "unsure": ("sync errors", f"bold black on {COLORS['warn']}"),
         }[style]
+
         self.say(message, style)
         self.paint()
 

@@ -25,7 +25,7 @@ from helpers import (
     stored_key,
 )
 
-from indexwatch import bing_api, config, google_api, output, store
+from indexwatch import bing_api, config, doctor, google_api, output, store
 
 pytestmark = pytest.mark.usefixtures("home")
 
@@ -65,6 +65,7 @@ def test_doctor_with_nothing_set_up(monkeypatch, capsys):
 def test_doctor_bing_only(monkeypatch, capsys):
     monkeypatch.setenv("BING_API_KEY", BING_KEY)
     fake_bing(monkeypatch)
+
     code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 0 and BING_KEY not in out + err
     assert "Bing     connected      2 verified sites, 1 not verified" in out
@@ -92,6 +93,7 @@ def test_doctor_google_only_and_no_property(monkeypatch, capsys, tmp_path):
 def test_doctor_both_working(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("BING_API_KEY", BING_KEY)
     fake_bing(monkeypatch)
+
     fake_google(
         monkeypatch,
         Svc(
@@ -120,6 +122,7 @@ def test_doctor_both_working(monkeypatch, capsys, tmp_path):
     assert "tracked" not in out  # every site is tracked
     assert cells(out, "b.dev")[:3] == ["b.dev", "yes", "no property"]
     assert cells(out, "z.dev")[:3] == ["z.dev", "no", "https://z.dev/"]
+
     assert (
         out.strip().splitlines()[-1]
         == "Next: add b.dev as a property in Search Console, with robot@proj.iam.gserviceaccount.com as a user"
@@ -153,6 +156,7 @@ def test_doctor_does_not_count_a_bing_site_of_the_other_scheme(monkeypatch, caps
             {"Url": "https://b.dev/", "IsVerified": True},
         ],
     )
+
     fake_google(monkeypatch, Svc(entries(("sc-domain:a.dev", "siteFullUser"))))
     conf_dir().mkdir(parents=True)
     sa_key(conf_dir() / "credentials.json")
@@ -172,6 +176,7 @@ def test_doctor_does_not_count_a_bing_site_of_the_other_scheme(monkeypatch, caps
 def test_doctor_rejected_key_exits_1(monkeypatch, capsys):
     monkeypatch.setenv("BING_API_KEY", BING_KEY)
     fake_bing(monkeypatch, state="rejected")
+
     code, out, err = run_cli(monkeypatch, capsys, "doctor")
     assert code == 1 and "Bing     problem" in out and "is not accepted" in out
     assert (
@@ -187,6 +192,7 @@ def test_doctor_unreadable_credentials_exit_1(monkeypatch, capsys):
     fake_google(monkeypatch, Svc([]))
     conf_dir().mkdir(parents=True)
     (conf_dir() / "credentials.json").write_text("garbage")
+
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert code == 1 and "Google   problem" in out and "cannot be read" in out
 
@@ -223,6 +229,7 @@ def test_doctor_finishes_when_the_google_check_raises(monkeypatch, capsys):
             raise exc
 
         monkeypatch.setattr(google_api, "gsc", boom)
+
         output.FAILS.clear()
         got, out, err = run_cli(monkeypatch, capsys, "doctor")
         assert got == code and want in out and "Traceback" not in err
@@ -278,6 +285,7 @@ def test_doctor_and_the_commands_use_the_same_sentence_for_a_bad_key(
     bad = conf_dir() / "credentials.json"
     conf_dir().mkdir(parents=True)
     bad.write_text("garbage")
+
     _, out, _ = run_cli(monkeypatch, capsys, "doctor")
     assert config.unreadable_key(bad) in out
 
@@ -289,6 +297,7 @@ def test_a_bing_answer_that_is_not_json_makes_doctor_exit_3(monkeypatch, capsys)
         "urlopen",
         lambda req, timeout=None: FakeResp(req.full_url, [], b"<html>sign in</html>"),
     )
+
     code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     doc = json.loads(out)
     assert code == 3 and doc["exit"] == 3 and doc["bing"]["state"] == "network"
@@ -401,6 +410,7 @@ def test_doctor_lists_a_host_with_google_impressions_that_is_not_tracked(
         f"  wiki.a.dev has 2 URLs with Google impressions in the last 28 days; {TRACK}"
         in out.splitlines()
     )
+
     assert out.strip().splitlines()[-1] == (
         'Next: track wiki.a.dev, which has Google impressions: add [sites."wiki.a.dev"] to the config'
     )
@@ -420,6 +430,7 @@ def test_the_untracked_host_comes_after_the_per_site_checks_and_before_the_sitem
 ):
     untracked_setup(monkeypatch, {"sc-domain:a.dev": {"https://wiki.a.dev/t": 1}})
     sitemap_published(monkeypatch, status=404, text="")
+
     code, out, _ = run_cli(monkeypatch, capsys, "doctor", "--json")
     assert json.loads(out)["next"].startswith("track wiki.a.dev")
     code, out, _ = run_cli(monkeypatch, capsys, "doctor")
@@ -494,3 +505,21 @@ def test_a_search_data_failure_is_one_line_and_a_network_one_is_exit_3(
     doc = json.loads(out)
     assert code == 3 and doc["exit"] == 3 and doc["untracked"] == []
     assert len(doc["untracked_problems"]) == 1 and len(doc["errors"]) == 1
+
+
+def test_next_advice_has_bold_commands_and_a_plain_json_copy():
+    doc = {
+        "bing": {"state": "missing"},
+        "google": {"state": "missing"},
+        "sites": [],
+        "untracked": [],
+        "data": {"snapshots": 0},
+    }
+
+    assert doctor.next_markup(doc) == (
+        "run [strong]indexwatch connect bing[/], or [strong]indexwatch connect google[/]"
+    )
+    assert (
+        doctor.next_step(doc)
+        == "run indexwatch connect bing, or indexwatch connect google"
+    )

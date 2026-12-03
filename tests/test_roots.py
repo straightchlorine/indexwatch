@@ -48,6 +48,7 @@ def shop():
         u: f"{SHOP}/en/sitemap.xml" if "/en" in u else f"{SHOP}/sitemap.xml"
         for u in urls
     }
+
     pages = [page(u) for u in urls]
     return pages, listed, facts(pages, listed, NOT_IN_SEARCH_CONSOLE)
 
@@ -123,6 +124,7 @@ def test_the_size_parameter_of_wiki_is_one_root_cause(settings):
         "16 URLs Google knows carry ?size= (2000, 8000, 32000); "
         "for 14 of 14 inspected, your canonical drops ?size= and Google keeps it anyway"
     )
+
     assert root["action"] == (
         "remove ?size= from your internal links (or make it a fragment): "
         "Google keeps the URL your links use, and a canonical tag alone does not change that"
@@ -279,6 +281,7 @@ def test_the_query_root_does_not_hide_a_group_of_404s_that_carry_the_parameter(
         for x in everything
         if x["code"] == "google-urls-not-indexed"
     }
+
     assert under["Not found (404)"] is None
     assert under["Crawled - currently not indexed"] == (
         "google-query-duplicates wiki.example.dev: ?size="
@@ -423,6 +426,7 @@ def test_two_failed_sitemap_lists_in_a_row_do_not_make_a_sitemap_unsubmitted(
     conn = store.open_ro(tmp_path / "data")
     google = store.get_site(conn, 3, "a.dev")["google"]
     conn.close()
+
     assert [m["path"] for m in google["sitemaps"]] == ["https://a.dev/s.xml"]
     assert google["sitemaps_read"] == str(D0)  # the day the list was last read
 
@@ -591,6 +595,7 @@ def test_a_sitemap_without_pairs_still_gets_the_hreflang_finding_with_both_ways_
 
     f = stored(tmp_path)[("google-not-indexed", "a.dev/en/p")]
     assert "no hreflang between them" in f["detail"]
+
     assert (
         "page head"
         in db(tmp_path, "SELECT action FROM finding WHERE place='a.dev/en/p'")[0][

@@ -192,6 +192,7 @@ def test_no_arguments_without_a_snapshot_says_how_to_start(
         "indexwatch doctor",
         "indexwatch sync",
     )
+
     steps = [out.find(x) for x in order]
     assert min(steps) >= 0 and steps == sorted(
         steps
@@ -289,11 +290,13 @@ def command_problems(text, top):
                     node is top and bare in PROSE
                 ):
                     break  # an argument, or a sentence about indexwatch
+
                 if not set(names) <= set(choices):
                     problems.append(
                         f"{found.group(0)!r}: {node.prog} has no command {bare}"
                     )
                     break
+
                 node = choices[names[0]]
             elif not re.fullmatch(r"[\w.|=<>/-]+", bare):
                 break
@@ -485,6 +488,7 @@ def test_the_docs_name_only_commands_and_flags_the_parser_has(name):
     top, _ = cli.build_parser()
     text = (DOCS / name).read_text(encoding="utf-8")
     fenced = re.findall(r"^```[a-z]*\n(.*?)^```", text, flags=re.M | re.S)
+
     code = (
         re.findall(r"`([^`\n]+)`", text)
         + [x.strip() for x in text.splitlines() if x.startswith("    ")]

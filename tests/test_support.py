@@ -121,6 +121,7 @@ def indexwatch_imports(path):
             for alias in node.names:
                 if alias.name == "__version__" and alias.asname is None:
                     continue
+
                 if alias.asname is not None:
                     found.append((node.lineno, f"!alias {alias.name}"))
                 else:

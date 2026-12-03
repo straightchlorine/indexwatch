@@ -94,7 +94,7 @@ def test_first_run_with_both_environment_variables(monkeypatch, capsys, tmp_path
     assert (
         "Google   connected      the key in GOOGLE_APPLICATION_CREDENTIALS works" in out
     )
-    assert out.strip().splitlines()[-1] == "Next: indexwatch sync"
+    assert "Next:" not in out
 
     for text in (out, err):
         assert KEY not in text and PEM not in text and "BEGIN PRIVATE" not in text
@@ -459,7 +459,7 @@ def test_with_no_engine_and_no_host_it_still_writes_a_config(monkeypatch, capsys
     assert "Bing     not connected  run: indexwatch connect bing" in out
     assert "Google   not connected  run: indexwatch connect google" in out
     assert "none yet" in out
-    assert out.strip().splitlines()[-1] == "Next: indexwatch doctor"
+    assert "Next:" not in out
     assert not data_dir().exists()
 
 

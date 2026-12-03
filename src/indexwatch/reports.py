@@ -326,6 +326,7 @@ def parse_export(path, known, override=None):
     overview = bool(texts.keys() & {"critical", "non-critical"})
     try:
         chart, through = read_chart(texts.get("chart", ""))
+
         rows, reason, validation, urls = [], None, None, []
         if overview:
             rows = read_overview(texts)
@@ -573,6 +574,7 @@ def cmd_import(a):
 
     # Parsing ends before the history is opened for writing, so a refused export changes nothing.
     parsed = parse_scan(a, scan)
+
     lock = config.lock_sync()
     try:
         conn = config.open_store()
@@ -589,14 +591,16 @@ def cmd_import(a):
 
 def no_export():
     """Exit 2 with the steps for getting an export; the command to run stands on its own line, in bold."""
-    text = NO_EXPORT.format(
-        dirs=", ".join(url_list.with_tilde(x) for x in config.CFG["import_dirs"])
-    )
+    dirs = ", ".join(url_list.with_tilde(x) for x in config.CFG["import_dirs"])
+    text = NO_EXPORT.format(dirs=dirs)
     markup = escape(text).replace(
         "indexwatch import PATH", output.cmd("indexwatch import PATH")
     )
     output.err.print(markup, highlight=False, soft_wrap=True)
-    raise output.Die(text, 2)
+    raise output.Die(
+        f"No Search Console export found in {dirs}; export one, then run indexwatch import PATH.",
+        2,
+    )
 
 
 def parse_scan(a, scan):
@@ -655,6 +659,7 @@ def import_table(rows):
     """The table of an export's rows; the change column is left out when no row has a change to show."""
     changes = [output.trend(r["previous"], r["change"]) for r in rows]
     show_change = any(changes)
+
     t = output.table(
         "reason",
         "source",
@@ -707,11 +712,6 @@ def show_import(d):
 
     if d["refresh"] is not None:
         show_refresh(d["refresh"])
-    elif any(x["kind"] != "overview" for x in d["imported"]):
-        output.out.print(
-            output.next_line(output.cmd("indexwatch import --refresh"))
-            + "\n[muted](inspects the imported URLs again; uses the Google URL inspection quota)[/]"
-        )
 
 
 def show_refresh(r):

@@ -93,6 +93,7 @@ def config_sites(path, sites):
             output.die(
                 f'{path}: bad site "{host}": use the bare host, like [sites."example.com"]'
             )
+
         if key in checked:
             output.die(
                 f'{path}: [sites."{host}"] is listed twice (host names ignore case)'
@@ -136,6 +137,7 @@ def load_config():
 
     if set(raw) - TOP_KEYS:
         output.die(f"{path}: unknown key(s): {', '.join(sorted(set(raw) - TOP_KEYS))}")
+
     for key, (ok, expected) in CONFIG_RULES.items():
         if key in raw and not ok(raw[key]):
             output.die(f"{path}: {key} must be {expected}")

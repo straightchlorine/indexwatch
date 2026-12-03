@@ -296,6 +296,7 @@ def google_page_traffic(days, site, info=None, seen=None):
     for r in rows:
         if seen is not None:
             seen[r["keys"][0]] = seen.get(r["keys"][0], 0) + r["impressions"]
+
         t = traffic.setdefault(urltools.norm(r["keys"][0]), [0, 0, 0.0])
         t[0] += r["clicks"]
         t[1] += r["impressions"]

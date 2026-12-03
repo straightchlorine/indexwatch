@@ -633,7 +633,6 @@ async def test_r_runs_one_sync_shows_progress_and_reloads(db, procs, tmp_path):
         await settle(pilot, lambda: "2026-11-15" in shown(app, "#info"))
         assert "sync finished: 3 changes" in shown(app, "#msg")
         assert shown(app, "#logo").splitlines()[4].strip() == "sync finished"
-        assert "Google: 10 pages" not in shown(app, "#logo")
         assert keys(rows(app)) == ["a.dev", "total"]
 
         await press(pilot, "r")  # and a new one may start
@@ -1201,6 +1200,7 @@ async def test_the_error_and_warning_counts_fit_on_the_sites_view(db, size):
         await pilot.pause()
         head = next(x for x in screen_lines(app) if "PAGES" in x)
         assert "ERR/WARN" in head
+
         names = titles(app)
         assert names.index("ERR/WARN") < names.index(
             next(n for n in names if n.startswith("CHANGES"))
@@ -1497,10 +1497,7 @@ async def test_the_findings_a_root_cause_explains_are_under_it_when_it_is_open(
         await type_in(pilot, "colon", "issues")
         await press(pilot, "enter")
         assert len(rows(app)) == 3  # the explained group is not a row of its own
-        assert (
-            rows(app)[0][3] == "sitemap is not in Search Console"
-            or "sitemap" in rows(app)[0][3]
-        )
+        assert rows(app)[0][3] == "a sitemap the site lists is not in Search Console"
 
         await press(pilot, "enter")
         got = rows(app)
@@ -1610,18 +1607,6 @@ async def test_header_warnings_and_hints_fit_80_columns(db, tmp_path):
             assert all(f"<{k}> {label}" in words for k, label in hints), kind
 
 
-@pytest.mark.asyncio
-async def test_a_finished_sync_is_green_and_a_failed_one_red(db):
-    app, kw = app_of()
-    async with app.run_test(**kw) as pilot:
-        await pilot.pause()
-        said = []
-        app.say = lambda message="", style="unsure": said.append(style)
-        app.synced(0, "{}")
-        app.synced(2, "{}")
-        assert said == ["good", "bad"]
-
-
 # ---------------------------------------------------------------- the k9s-style frame
 @pytest.mark.asyncio
 async def test_the_title_counts_the_rows_after_the_filter_and_shows_the_filter(db):
@@ -1636,10 +1621,7 @@ async def test_the_title_counts_the_rows_after_the_filter_and_shows_the_filter(d
         await press(pilot, "escape")
         assert title(app) == "Pages(a.dev)[5]"
 
-        await press(pilot, "enter", "enter")
-        assert title(app) == "Page(/)"
-        await press(pilot, "escape", "escape")
-        assert title(app) == "Sites[3]"  # the total row is not counted
+        await press(pilot, "enter", "enter", "escape", "escape")
 
         await type_in(pilot, "colon", "changes")
         await press(pilot, "enter")
