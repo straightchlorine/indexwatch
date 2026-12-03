@@ -1,0 +1,355 @@
+"""init: write the config file, and take the credentials and the sites from the environment."""
+
+import contextlib
+import json
+import os
+import tomllib
+from pathlib import Path
+
+from indexwatch import config, connect, engines, output, urltools
+
+HEADER = """\
+# Config written by `indexwatch init`.
+# Every key is optional; the README lists them.
+"""
+
+
+def elsewhere():
+    """True when the config is not in the default config folder."""
+    return config.CFG["path"].parent.resolve() != config.default_dir().resolve()
+
+
+def bing_plan(raw):
+    """(the Bing entry of the document, the key to store or None). A key in BING_API_KEY is checked with Bing; it is
+    stored only when the env file holds no key, and a stored key is never replaced."""
+    path = config.CFG["env_file"]
+    stored = config.stored_bing_key(path)
+    env = os.environ.get("BING_API_KEY", "")
+    entry = {"state": "missing", "path": None, "differs": False}
+
+    if env:
+        output.KEY = env
+        connect.checked_bing_key(env)
+        if not stored:
+            return {**entry, "state": "stored", "path": str(path)}, env
+
+        return {
+            **entry,
+            "state": "kept",
+            "path": str(path),
+            "differs": stored != env,
+        }, None
+
+    if stored:
+        return {**entry, "state": "kept", "path": str(path)}, None
+
+    default = config.default_dir() / ".env"
+    if elsewhere() and "env_file" not in raw and config.stored_bing_key(default):
+        return {**entry, "state": "pointed", "path": str(default)}, None
+
+    return entry, None
+
+
+def check_google_key(src):
+    """The bytes of the service account key at src once Google accepts it; anything else ends the command with
+    nothing stored."""
+    connect.check_libraries()
+    _, creds = connect.load_service_account(src)
+    state, detail = connect.google_verdict(creds)
+    if state == "setup":
+        output.die(
+            "Google says the Search Console API is not enabled in this project.\n"
+            "Enable it (APIs & Services, Library, Google Search Console API), wait a minute, then run indexwatch init again. Nothing was stored."
+        )
+
+    if state == "network":
+        output.die(
+            f"could not reach Google ({detail}), so the key in GOOGLE_APPLICATION_CREDENTIALS could not be checked. Nothing was stored. Try again later.",
+            3,
+        )
+
+    if state == "rejected":
+        output.die(
+            f"Google did not accept the key in GOOGLE_APPLICATION_CREDENTIALS: {detail}\nNothing was stored."
+        )
+
+    return src.read_bytes()
+
+
+def google_plan(raw):
+    """(the Google entry of the document, the key file's bytes to store or None). The login token has no config key,
+    so it is only named when the default folder has one."""
+    path = config.CFG["credentials"]
+    env = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+    entry = {"state": "missing", "path": None, "differs": False, "token": None}
+
+    token = config.default_dir() / "google-token.json"
+    if elsewhere() and token.is_file() and not config.token_path().is_file():
+        entry["token"] = str(token)
+
+    if env:
+        key = check_google_key(Path(env).expanduser())
+        if not path.is_file():
+            return {**entry, "state": "stored", "path": str(path)}, key
+
+        try:
+            differs = path.read_bytes() != key
+        except OSError:
+            differs = True
+
+        return {**entry, "state": "kept", "path": str(path), "differs": differs}, None
+
+    if path.is_file():
+        return {**entry, "state": "kept", "path": str(path)}, None
+
+    default = config.default_dir() / "credentials.json"
+    if elsewhere() and "credentials" not in raw and default.is_file():
+        return {**entry, "state": "pointed", "path": str(default)}, None
+
+    return entry, None
+
+
+def settings(a, raw, bing, google):
+    """({top-level key: value} to add, [keys left as they are]). A key the config has is never changed."""
+    wanted = {}
+    if a.data_dir:
+        wanted["data_dir"] = os.path.abspath(os.path.expanduser(a.data_dir))
+
+    if a.url_list:
+        wanted["url_list"] = os.path.abspath(os.path.expanduser(a.url_list))
+
+    keys, left = {}, []
+    for key, value in wanted.items():
+        if key not in raw:
+            keys[key] = value
+        elif str(Path(raw[key]).expanduser()) != value:
+            left.append(key)
+
+    if bing["state"] == "pointed":
+        keys["env_file"] = bing["path"]
+
+    if google["state"] == "pointed":
+        keys["credentials"] = google["path"]
+
+    return keys, left
+
+
+def new_hosts(a):
+    """The hosts to add: the arguments, then the hosts the connected engines know, that the config does not have."""
+    found, _ = engines.discover()
+    named = [urltools.clean_host(h) for h in a.hosts]
+    every = dict.fromkeys(named + [s["host"] for s in found])
+    return [h for h in every if h not in config.CFG["sites"]]
+
+
+def first_table(lines):
+    """The index of the first table header; len(lines) when the file has none. A line that starts with [ inside an
+    array or a string is no header: only before a real header does the text parse."""
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith("["):
+            try:
+                tomllib.loads("".join(lines[:i]))
+            except tomllib.TOMLDecodeError:
+                continue
+
+            return i
+
+    return len(lines)
+
+
+def table(host):
+    return f"[sites.{json.dumps(host)}]\n"
+
+
+def key_lines(keys):
+    return "".join(f"{k} = {json.dumps(v)}\n" for k, v in keys.items())
+
+
+def updated_text(old, keys, hosts):
+    """The old text with the new keys before its first table and the new tables at its end; no line of it changes."""
+    lines = old.splitlines(keepends=True)
+    if keys:
+        at = first_table(lines)
+        if at == len(lines):
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+
+            lines.append(key_lines(keys))
+        else:
+            while at > 0 and lines[at - 1].lstrip().startswith("#"):
+                at -= 1  # the comment above a table belongs to it
+
+            lines.insert(at, key_lines(keys) + "\n")
+
+    text = "".join(lines)
+    if hosts:
+        if text and not text.endswith("\n"):
+            text += "\n"
+
+        if text.strip() and not text.endswith("\n\n"):
+            text += "\n"
+
+        text += "\n".join(table(h) for h in hosts)
+
+    return text
+
+
+def new_text(keys, hosts):
+    parts = [HEADER, *([key_lines(keys)] if keys else []), *map(table, hosts)]
+    return "\n".join(parts)
+
+
+def write_checked(path, text, old):
+    """Write the config and load it again. A file that does not load is put back as it was (no file, for a new one) and
+    the command ends with exit 2."""
+    real = path.resolve()
+    made = not real.parent.exists()
+    mode = real.stat().st_mode & 0o777 if old is not None else 0o600
+
+    config.write_private(path, text.encode())
+    real.chmod(mode)
+    try:
+        config.load_config()
+    except output.Die:
+        if old is None:
+            real.unlink(missing_ok=True)
+            if made:
+                with contextlib.suppress(OSError):
+                    real.parent.rmdir()
+        else:
+            config.write_private(path, old)
+            real.chmod(mode)
+
+        output.err.print(
+            "The config file was left as it was.", markup=False, highlight=False
+        )
+        raise
+
+
+def next_step(bing, google):
+    """sync when an engine is connected, else doctor, which says what is missing."""
+    connected = any(x["state"] != "missing" for x in (bing, google))
+    return "indexwatch sync" if connected else "indexwatch doctor"
+
+
+def bing_line(b):
+    where = b["path"]
+    if b["state"] == "stored":
+        return f"Bing: the key in BING_API_KEY works. Stored in {where} (only you can read it)."
+
+    if b["state"] == "kept" and b["differs"]:
+        return (
+            f"Bing: a different key is already stored in {where}. The stored key is kept.\n"
+            "  To replace it: indexwatch connect bing --replace"
+        )
+
+    if b["state"] == "kept":
+        return f"Bing: the key is already stored in {where}. Kept."
+
+    if b["state"] == "pointed":
+        return f"Bing: the config points at the key in {where}. It is not copied."
+
+    return "Bing: not connected. Run: indexwatch connect bing"
+
+
+def google_line(g):
+    where = g["path"]
+    if g["state"] == "stored":
+        return f"Google: the key in GOOGLE_APPLICATION_CREDENTIALS works. Stored in {where} (only you can read it)."
+
+    if g["state"] == "kept" and g["differs"]:
+        return (
+            f"Google: a different key is already stored in {where}. The stored key is kept.\n"
+            "  To replace it: indexwatch connect google --key-file PATH"
+        )
+
+    if g["state"] == "kept":
+        return f"Google: the key is already stored in {where}. Kept."
+
+    if g["state"] == "pointed":
+        return f"Google: the config points at the key in {where}. It is not copied."
+
+    return "Google: not connected. Run: indexwatch connect google"
+
+
+def render(a, d):
+    c = d["credentials"]
+    if d["created"]:
+        connect.say(a, f"Config created: {d['config']}")
+    elif d["keys_added"] or d["sites_added"]:
+        connect.say(a, f"Config updated: {d['config']}")
+    else:
+        connect.say(a, f"Config already complete, nothing changed: {d['config']}")
+
+    if d["keys_added"]:
+        connect.say(a, f"Settings added: {', '.join(d['keys_added'])}")
+
+    if d["keys_left"]:
+        connect.say(
+            a,
+            f"Settings left as they are, the config already has them: {', '.join(d['keys_left'])}",
+        )
+
+    connect.say(a, bing_line(c["bing"]))
+    connect.say(a, google_line(c["google"]))
+    if c["google"]["token"]:
+        connect.say(
+            a,
+            f"A Google login is stored in {c['google']['token']}. This config does not use it.\n"
+            "  To log in here: indexwatch connect google --oauth CLIENT_SECRETS",
+        )
+
+    if d["sites_added"]:
+        connect.say(
+            a,
+            f"Sites added ({len(d['sites_added'])}): {', '.join(d['sites_added'])}",
+        )
+    elif not config.CFG["sites"]:
+        connect.say(
+            a,
+            "No sites yet. Name them with: indexwatch init example.com, or connect an engine and run init again.",
+        )
+
+    connect.say(a, f"\nNext: {d['next']}")
+
+
+def cmd_init(a):
+    path = config.CFG["path"]
+    old = path.read_bytes() if path.exists() else None
+    raw = tomllib.loads(old.decode("utf-8")) if old is not None else {}
+
+    bing, bing_key = bing_plan(raw)
+    google, google_key = google_plan(raw)
+    keys, left = settings(a, raw, bing, google)
+
+    if bing["state"] == "pointed":
+        config.CFG["env_file"] = Path(bing["path"])
+
+    if google["state"] == "pointed":
+        config.CFG["credentials"] = Path(google["path"])
+
+    hosts = new_hosts(a)
+    text = (
+        new_text(keys, hosts)
+        if old is None
+        else updated_text(old.decode("utf-8"), keys, hosts)
+    )
+    if old is None or text.encode() != old:
+        write_checked(path, text, old)
+
+    if bing_key:
+        connect.put_env_key(config.CFG["env_file"], bing_key)
+
+    if google_key:
+        config.write_private(config.CFG["credentials"], google_key)
+
+    doc = {
+        "config": str(path),
+        "created": old is None,
+        "keys_added": list(keys),
+        "keys_left": left,
+        "credentials": {"bing": bing, "google": google},
+        "sites_added": hosts,
+        "next": next_step(bing, google),
+    }
+    return output.finish(a, doc, lambda d: render(a, d))

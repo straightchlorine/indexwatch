@@ -51,8 +51,9 @@ the API key from Bing Webmaster Tools (Settings, API Access).
 pip install indexwatch          # or: uv tool install indexwatch
 
 indexwatch check example.com    # no account needed
-indexwatch connect bing         # asks for the Bing Webmaster API key, checks and stores it
-indexwatch connect google       # stores a service account key file; --oauth for a browser login
+export BING_API_KEY='...'
+export GOOGLE_APPLICATION_CREDENTIALS=~/Downloads/service-account.json
+indexwatch init                 # writes ~/.config/indexwatch/config.toml, checks and stores both keys
 indexwatch doctor               # what is set up, what is missing
 indexwatch sync                 # takes a snapshot, then prints what changed
 indexwatch issues               # the findings in groups, each with a fix

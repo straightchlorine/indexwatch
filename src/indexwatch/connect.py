@@ -109,6 +109,23 @@ def already_connected(a, old):
     say(a, "The Bing key now in use is not accepted. Enter a new one.\n")
 
 
+def checked_bing_key(key):
+    """The site rows Bing answers with for this key. A key Bing does not accept ends the command with exit 2, a Bing
+    that cannot be reached with exit 3, both with nothing stored."""
+    state, rows = bing_api.bing_state(key)
+    if state == "network":
+        output.die(
+            "could not reach Bing, so the key could not be checked. Nothing was stored. Try again later.",
+            3,
+        )
+    if state == "rejected":
+        output.die(
+            f"Bing did not accept the key (HTTP {rows}). Nothing was stored.\nCopy the whole key from API Access, then run: indexwatch connect bing"
+        )
+
+    return rows
+
+
 def new_bing_key(a):
     """(the key the person gives, the site rows Bing answers with); a key Bing does not accept ends the command."""
     if os.environ.get("BING_API_KEY"):
@@ -129,18 +146,7 @@ def new_bing_key(a):
     if not key:
         output.die("no key given. Nothing was stored.")
 
-    state, rows = bing_api.bing_state(key)
-    if state == "network":
-        output.die(
-            "could not reach Bing, so the key could not be checked. Nothing was stored. Try again later.",
-            3,
-        )
-    if state == "rejected":
-        output.die(
-            f"Bing did not accept the key (HTTP {rows}). Nothing was stored.\nCopy the whole key from API Access, then run: indexwatch connect bing"
-        )
-
-    return key, rows
+    return key, checked_bing_key(key)
 
 
 def show_bing_stored(a, path, ok, bad):
@@ -197,12 +203,11 @@ def check_libraries():
         )
 
 
-def verify_google(a, creds, save, email=None):
-    """List the properties the credentials can see and tell the person what that means. save() writes the credentials.
-    It runs when they are good, and when only the project's setup or the network stands in the way; Google rejecting
-    them leaves what is stored as it was."""
+def google_verdict(creds):
+    """What Google says to these credentials: ("ok", the property entries), ("setup", None) when only the project's
+    setup stands in the way, ("network", the error) or ("rejected", the error)."""
     try:
-        entries = google_api.gsc_entries(google_api.client(creds))
+        return "ok", google_api.gsc_entries(google_api.client(creds))
     except Exception as e:
         status = getattr(getattr(e, "resp", None), "status", None)
         text = f"{e} {getattr(e, 'content', b'')!r}"
@@ -211,24 +216,40 @@ def verify_google(a, creds, save, email=None):
             or "accessNotConfigured" in text
             or "SERVICE_DISABLED" in text
         ):
-            save()
-            output.die(
-                "Google says the Search Console API is not enabled in this project.\nEnable it (APIs & Services, Library, Google Search Console API), wait a minute, then run this command again. The credentials are stored."
-            )
+            return "setup", None
 
         if web.transient(e):
-            save()
-            output.die(
-                f"could not reach Google ({output.msg(e, 100)}). The credentials are stored.\nRun indexwatch doctor when the network is back.",
-                3,
-            )
+            return "network", output.msg(e, 100)
 
+        return "rejected", output.msg(e, 150)
+
+
+def verify_google(a, creds, save, email=None):
+    """List the properties the credentials can see and tell the person what that means. save() writes the credentials.
+    It runs when they are good, and when only the project's setup or the network stands in the way; Google rejecting
+    them leaves what is stored as it was."""
+    state, found = google_verdict(creds)
+    if state == "setup":
+        save()
+        output.die(
+            "Google says the Search Console API is not enabled in this project.\nEnable it (APIs & Services, Library, Google Search Console API), wait a minute, then run this command again. The credentials are stored."
+        )
+
+    if state == "network":
+        save()
+        output.die(
+            f"could not reach Google ({found}). The credentials are stored.\nRun indexwatch doctor when the network is back.",
+            3,
+        )
+
+    if state == "rejected":
         in_use = config.google_source()
         output.die(
-            f"Google did not accept the credentials: {output.msg(e, 150)}\nNothing was stored."
+            f"Google did not accept the credentials: {found}\nNothing was stored."
             + (f" The credentials in use are still {in_use[1]}." if in_use else "")
         )
 
+    entries = found
     save()
     props = google_api.property_levels(entries)
     seen = [p for p in props if p["level"] != "unverified"]
@@ -369,6 +390,25 @@ def read_key_file(path):
     )
 
 
+def load_service_account(src):
+    """(the parsed key at src, its credentials with the read scope); a file that is no usable key ends the command
+    with exit 2."""
+    data = read_key_file(src)
+    from google.oauth2 import service_account
+
+    try:
+        creds = service_account.Credentials.from_service_account_info(
+            data, scopes=[google_api.READ]
+        )
+    except Exception as e:
+        output.die(
+            f"{src} cannot be loaded as a service account key ({type(e).__name__}). Nothing was stored.\n"
+            "Download a new key from the service account's Keys page."
+        )
+
+    return data, creds
+
+
 def cmd_connect_google(a):
     if a.write and not a.oauth:
         output.die(
@@ -385,20 +425,8 @@ def cmd_connect_google(a):
         given = ask(a, "Path of the downloaded key file: ", "--key-file PATH")
 
     src = Path(given.strip("\"' ")).expanduser()
-    data = read_key_file(src)
+    data, creds = load_service_account(src)
     path = config.CFG["credentials"]
-    from google.oauth2 import service_account
-
-    try:
-        creds = service_account.Credentials.from_service_account_info(
-            data, scopes=[google_api.READ]
-        )
-    except Exception as e:
-        output.die(
-            f"{src} cannot be loaded as a service account key ({type(e).__name__}). Nothing was stored.\n"
-            "Download a new key from the service account's Keys page."
-        )
-
     email = data["client_email"]
     props, render = verify_google(
         a, creds, lambda: config.write_private(path, src.read_bytes()), email

@@ -103,7 +103,8 @@ LAYERS = {
     "connect": 9,
     "doctor": 9,
     "tui": 9,
-    "cli": 10,
+    "init": 10,
+    "cli": 11,
 }
 
 SRC = Path(indexwatch.__file__).parent

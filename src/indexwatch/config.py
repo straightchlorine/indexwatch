@@ -110,14 +110,24 @@ def config_sites(path, sites):
     return checked
 
 
+def default_dir():
+    """The config folder when $INDEXWATCH_CONFIG is not set."""
+    return (
+        Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config").expanduser()
+        / "indexwatch"
+    )
+
+
+def config_path():
+    """The config file: $INDEXWATCH_CONFIG, else config.toml in the default folder."""
+    return Path(
+        os.environ.get("INDEXWATCH_CONFIG") or default_dir() / "config.toml"
+    ).expanduser()
+
+
 def load_config():
     env = os.environ
-    path = Path(
-        env.get("INDEXWATCH_CONFIG")
-        or Path(env.get("XDG_CONFIG_HOME") or "~/.config").expanduser()
-        / "indexwatch"
-        / "config.toml"
-    ).expanduser()
+    path = config_path()
 
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -188,14 +198,11 @@ def env_lines(path):
         )
 
 
-def find_bing_key():
-    """The Bing key from the environment, else the env file, else ""; exits 2 when the env file is not UTF-8 text."""
-    key = os.environ.get("BING_API_KEY", "")
-    if key:
-        return key
-
+def stored_bing_key(path):
+    """The key in an env file, else ""; exits 2 when the file is not UTF-8 text."""
+    key = ""
     try:
-        for line in env_lines(CFG["env_file"]):
+        for line in env_lines(path):
             val = env_key_value(line)
             if val is not None:  # the last matching line wins
                 key = val
@@ -203,6 +210,11 @@ def find_bing_key():
         return ""
 
     return key
+
+
+def find_bing_key():
+    """The Bing key from the environment, else the env file, else ""; exits 2 when the env file is not UTF-8 text."""
+    return os.environ.get("BING_API_KEY", "") or stored_bing_key(CFG["env_file"])
 
 
 def bing_connected():

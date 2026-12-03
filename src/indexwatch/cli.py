@@ -18,6 +18,7 @@ from indexwatch import (
     connect,
     doctor,
     engines,
+    init,
     output,
     reports,
     snapshots,
@@ -28,6 +29,7 @@ from indexwatch import (
 
 EPILOG = """\
 a first session, in this order:
+  indexwatch init                        write the config file, with the keys and sites the environment and the engines have
   indexwatch check example.com           check a site's pages and sitemap; no account or config needed
   indexwatch connect bing                store and check a Bing Webmaster key (a few minutes)
   indexwatch connect google              store and check Google Search Console access (15 to 25 minutes)
@@ -165,7 +167,34 @@ class Parser(argparse.ArgumentParser):
 
 
 def add_setup_commands(sub, add):
-    """`check`, `connect` and `doctor`: no history needed, no engine writes."""
+    """`init`, `check`, `connect` and `doctor`: no history needed, no engine writes."""
+    s = add(
+        sub,
+        "init",
+        init.cmd_init,
+        "write the config file and take the setup from the environment (reads; writes only its own files)\n"
+        "Safe to run again: a key, a file or a line that is there is never changed. BING_API_KEY is checked with Bing and stored "
+        "next to the config; GOOGLE_APPLICATION_CREDENTIALS is checked and stored as credentials.json. "
+        "When the config is not in the default config folder and that folder has a key, the config points at it. "
+        "Each HOST and each site the engines know gets a table of its own in the config. It creates no history and no data folder.",
+    )
+    s.add_argument(
+        "hosts",
+        nargs="*",
+        metavar="HOST",
+        help="sites to put in the config, besides the ones the connected engines know",
+    )
+    s.add_argument(
+        "--data-dir",
+        metavar="DIR",
+        help="write data_dir into the config (the folder is not created)",
+    )
+    s.add_argument(
+        "--url-list",
+        metavar="FILE",
+        help="write url_list into the config (the file is not created)",
+    )
+
     s = add(
         sub,
         "check",
