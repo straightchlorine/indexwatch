@@ -33,7 +33,7 @@ def send(name, method, body):
     )
     what = body["feedUrl"] if "feedUrl" in body else f"{len(body['urlList'])} urls"
 
-    output.note(
+    output.progress(
         f"{method} {body['siteUrl']} {what}: {res}"
     )  # logged now, so a later crash still leaves the record
     log_write(name, f"bing {method} {body['siteUrl']} {what}", res)
@@ -367,7 +367,7 @@ def send_google(svc, prop, sitemap):
     except Exception as e:
         res = output.msg(e, 80)
 
-    output.note(f"Google submit {sitemap}: {res}")
+    output.progress(f"Google submit {sitemap}: {res}")
     log_write("submit", f"google {prop} {sitemap}", res)
     return res
 
@@ -376,15 +376,17 @@ def plan_google_submit(a, svc, known, sites):
     """(the rows for the Google sitemaps to read again, the sites with no Search Console property); with --apply
     each row is submitted. known = {property: {sitemap: its Search Console row}}, sites = google_sites()."""
     rows, no_property = [], []
-    for site, sitemaps, prop in sites:
-        if prop is None:
-            no_property.append(urltools.bare(site).rstrip("/"))
-            continue
+    # each result is shown in the table afterwards and recorded in writes.log; meanwhile it passes on the status line
+    with output.live_progress("Google: checking sitemaps"):
+        for site, sitemaps, prop in sites:
+            if prop is None:
+                no_property.append(urltools.bare(site).rstrip("/"))
+                continue
 
-        for sm in sitemaps:
-            if why := google_sitemap_reason(a, known[prop].get(sm)):
-                res = send_google(svc, prop, sm) if a.apply else None
-                rows.append({"sitemap": sm, "reason": why, "result": res})
+            for sm in sitemaps:
+                if why := google_sitemap_reason(a, known[prop].get(sm)):
+                    res = send_google(svc, prop, sm) if a.apply else None
+                    rows.append({"sitemap": sm, "reason": why, "result": res})
 
     return rows, no_property
 

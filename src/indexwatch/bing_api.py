@@ -67,7 +67,8 @@ def bing(method, body=None, tries=4, base=2.0, key=None, **params):
     try:
         return web.retry(once, tries=tries, base=base)
     except urllib.error.HTTPError as e:
-        if web.transient(e):
+        # A throttled URL lookup is no failure: the lookups stop and a later run checks the rest (LookupStop).
+        if web.transient(e) and not (method == "GetUrlInfo" and throttled(e.body)):
             output.FAILS.append(
                 f"Bing {method}: "
                 + ("throttled" if throttled(e.body) else f"HTTP {e.code}")

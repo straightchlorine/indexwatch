@@ -385,7 +385,7 @@ async def test_pages_sort_filter_and_page_history(db):
         assert tui_data.history("https://a.dev/a") == [
             (
                 "2026-11-14 08:30",
-                "Google lost (Crawled - currently not indexed); new finding error google-not-indexed",
+                "Google lost (crawled); new finding error google-not-indexed",
             ),
             ("2026-11-08 08:30", "title A -> A page"),
             ("2026-11-01 08:30", "first seen"),
@@ -435,7 +435,7 @@ async def test_changes_view_and_enter(db):
 
         assert crumbs(app) == ["sites", "changes (snapshot 2 to 3)"]
         assert rows(app) == [
-            ["Google lost", "a.dev", "/a", "(Crawled - currently not indexed)"],
+            ["Google lost", "a.dev", "/a", "(crawled)"],
             ["Bing lost", "a.dev", "/install/", ""],
             ["removed", "b.dev", "/old", ""],
             ["new finding", "a.dev", "a.dev/a", "error google-not-indexed"],

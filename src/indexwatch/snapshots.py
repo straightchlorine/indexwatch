@@ -342,19 +342,22 @@ def change_text(kind, e, host=""):
     if kind.startswith("findings_"):
         text = f"{finding_label(e['severity'], e['code'])}  {escape(output.place_of(e['where'], host))}"
         # findings of one code differ by their own text: "Page with redirect", "Excluded by 'noindex' tag"
-        if e.get("finding") and e["finding"] != output.CODES.get(e["code"]):
+        if e["code"] in output.STATE_CODES and e.get("finding"):
             text += f"  [muted]({output.safe(diagnosis.short_state(e['finding']))})[/]"
         return text
 
-    text = output.short(e["url"])
+    bare = urltools.bare(e["url"])
+    text = escape(output.place_of(bare, host) if host else bare)
     if kind in ("google_lost", "google_gained"):
-        text += f"  ({escape(reason(e['state']))})"
+        text += f"  ({escape(diagnosis.short_state(e['state']))})"
     elif kind == "pages_added":
         g = {1: "indexed", 0: f"not indexed ({reason(e['google_state'])})"}.get(
             e["google_indexed"], "not checked"
         )
         b = {1: "known", 0: "unknown"}.get(e["bing_known"], "not checked")
         text += f"  Google {escape(g)}, Bing {b}"
+    elif kind == "google_state_changed":
+        a, b = (diagnosis.short_state(v) for v in (e["old"], e["new"]))
     elif "old" in e:
         a, b = (
             clip(urltools.bare(v) if kind == "canonical_changed" else v)
@@ -405,12 +408,10 @@ def change_lines(kind, entries, host=""):
 def traffic_text(t):
     parts = []
     for engine in ("google", "bing"):
-        bits = [
+        bits = [  # only what moved: a list of "(same)" hides the one number that did
             f"{m} {v['old']} -> {v['new']} ({v['diff']:+d})"
-            if v["diff"]
-            else f"{m} {v['new']} (same)"
             for m, v in t[engine].items()
-            if v["diff"] is not None
+            if v["diff"]
         ]
 
         if bits:
@@ -494,11 +495,12 @@ def show_changes(d, since=None, after_sync=False):
                     if kind == "findings_appeared" and severity
                     else color
                 )
-                output.out.print(f"  [{style}]{label:<13}[/] {text}")
+                output.hang(f"  [{style}]{label:<13}[/] ", text)
 
         if moved_traffic:
-            output.out.print(
-                f"  [muted]{'traffic':<13} {escape(traffic_text(s['traffic']))}[/]"
+            output.hang(
+                f"  [muted]{'traffic':<13}[/] ",
+                f"[muted]{escape(traffic_text(s['traffic']))}[/]",
             )
 
     for what, hosts in (

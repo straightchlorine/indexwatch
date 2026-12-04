@@ -630,7 +630,11 @@ def google_cell(g):
         + (f", [unsure]{g['left']} left[/]" if g["left"] else "")
         + (f", [bad]{g['failed']} failed[/]" if g["failed"] else "")
         + (f" [muted]+{o['inspected']} other URLs[/]" if o.get("inspected") else "")
-        + (f", [unsure]{o['left']} other URLs left[/]" if o.get("left") else "")
+        + (
+            f", [unsure]{output.plural(o['left'], 'other URL')} left[/]"
+            if o.get("left")
+            else ""
+        )
     )
 
 
@@ -706,15 +710,27 @@ def left_notes(d):
                 + f": {escape(c['why'])}"
             )
 
+    # One line per kind of work and reason, not per site: the table already says which sites have work left.
+    left = {}
     for x in d["skipped"]:
-        if not x["what"].startswith(
-            "the whole site"
-        ):  # a carried site has its line above
-            notes.append(
-                f"{escape(x['host'])}: {escape(x['what'])} left for the next run [muted]({escape(x['why'])})[/]"
-            )
+        if x["what"].startswith("the whole site"):  # a carried site has its line above
+            continue
+
+        n, kind = x["what"].split(" ", 1)
+        left.setdefault((kind, x["why"]), []).append((x["host"], int(n)))
+
+    for (kind, why), hosts in left.items():
+        total = sum(n for _, n in hosts)
+        where = hosts[0][0] if len(hosts) == 1 else output.plural(len(hosts), "site")
+        notes.append(
+            f"{escape(kind[0].upper() + kind[1:])} left for the next run: {total} on {escape(where)} "
+            f"[muted]({escape(WHY.get(why, why))})[/]"
+        )
 
     return notes
+
+
+WHY = {"inspect_budget": "the daily inspection budget, inspect_budget in the config"}
 
 
 def show_sync(d):

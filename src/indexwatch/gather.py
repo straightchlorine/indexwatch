@@ -715,6 +715,13 @@ def look_up_bing(run, bing):
         )
         values, why = bing_api.bing_lookup_values(code, d)
         stop.record(why)
+        if (
+            why == "throttled"
+        ):  # not checked, like the pages after it: the next run asks again
+            bing.now[p["host"]]["left"] += 1
+            bing.now[p["host"]]["stopped"] = why
+            continue
+
         if values is None:
             bing.now[p["host"]]["failed"] += 1
             reasons.append(why)

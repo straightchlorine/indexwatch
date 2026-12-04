@@ -289,7 +289,19 @@ def test_bings_throttle_answer_is_recognised(body, yes):
     assert bing_api.skip_reason(400, body) == ("throttled" if yes else "HTTP 400")
 
 
-def test_a_throttled_call_is_recorded_as_throttled_not_as_http_400(cfg, monkeypatch):
+@pytest.mark.parametrize(
+    ("method", "fails"),
+    [
+        ("GetCrawlStats", ["Bing GetCrawlStats: throttled"]),
+        (
+            "GetUrlInfo",
+            [],
+        ),  # a throttled lookup stops the lookups; the next run checks the rest
+    ],
+)
+def test_a_throttle_is_named_as_such_and_only_a_lookup_is_no_failure(
+    cfg, monkeypatch, method, fails
+):
     cfg("")
     monkeypatch.setenv("BING_API_KEY", KEY)
     monkeypatch.setattr(time, "sleep", lambda s: None)
@@ -299,9 +311,9 @@ def test_a_throttled_call_is_recorded_as_throttled_not_as_http_400(cfg, monkeypa
 
     monkeypatch.setattr(urllib.request, "urlopen", refuse)
 
-    st, body = bing_api.bing("GetUrlInfo", siteUrl=SITE, url=SITE + "x")
+    st, body = bing_api.bing(method, siteUrl=SITE, url=SITE + "x")
     assert st == 400 and bing_api.throttled(body)
-    assert output.FAILS == ["Bing GetUrlInfo: throttled"]
+    assert output.FAILS == fails
 
 
 def two_sites(monkeypatch, per_site=4):

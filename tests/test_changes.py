@@ -434,7 +434,7 @@ def test_changes_text_is_short_and_worst_news_first(cfg, monkeypatch, capsys, tm
     assert not any(x.startswith("Next:") for x in body)
     assert (
         body[-1]
-        == "traffic       Google impressions 10 -> 14 (+4), clicks 2 -> 3 (+1); Bing impressions 5 (same), clicks 1 (same)"
+        == "traffic       Google impressions 10 -> 14 (+4), clicks 2 -> 3 (+1)"  # Bing did not move
     )
     assert "b.dev" not in out  # a site without changes is left out
 

@@ -322,12 +322,11 @@ def render(a, d):
         )
 
     if d["sites_added"]:
-        row(
-            a,
-            "Sites",
-            f"{len(d['sites_added'])} added",
-            detail=escape(", ".join(d["sites_added"])),
-        )
+        # one host per line, under the detail column: a comma list of a dozen hosts wraps across the label column
+        first, *rest = d["sites_added"]
+        row(a, "Sites", f"{len(d['sites_added'])} added", detail=escape(first))
+        for host in rest:
+            row(a, "", detail=escape(host))
     elif not config.CFG["sites"]:
         row(
             a,

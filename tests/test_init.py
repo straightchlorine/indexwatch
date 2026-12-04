@@ -88,7 +88,8 @@ def test_first_run_with_both_environment_variables(monkeypatch, capsys, tmp_path
 
     assert (
         "Config   created" in out
-        and "Sites    3 added        a.dev, b.dev, c.dev" in out
+        and "Sites    3 added        a.dev\n" in out
+        and "\n                        b.dev\n                        c.dev\n" in out
     )
     assert "Bing     connected      the key in BING_API_KEY works" in out
     assert (

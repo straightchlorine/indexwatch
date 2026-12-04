@@ -1282,15 +1282,14 @@ def test_a_throttle_answer_ends_the_bing_lookups_and_the_rest_are_not_checked(
 
     code, out, _ = run_cli(monkeypatch, capsys, "sync")
 
-    assert code == 3 and set(w.lookups()) == {"https://a.dev/"}
-    assert row(out, "a.dev") == [
-        "a.dev",
-        "4",
-        "4",
-        "4",
-        "0, 3 not checked, 1 failed",
-    ]
-    assert "3 Bing lookups left for the next run (Bing throttled the lookups)" in out
+    # a throttle is a note, not a failure: exit 0, and the throttled page is not checked like the rest
+    assert code == 0 and set(w.lookups()) == {"https://a.dev/"}
+    assert row(out, "a.dev") == ["a.dev", "4", "4", "4", "0, 4 not checked"]
+    assert "failed" not in out
+    assert (
+        "Bing lookups left for the next run: 4 on a.dev (Bing throttled the lookups)"
+        in out
+    )
 
 
 def test_the_throttled_lookups_are_in_the_json_of_the_sync(
@@ -1301,15 +1300,15 @@ def test_the_throttled_lookups_are_in_the_json_of_the_sync(
     code, doc, _ = sync_json(monkeypatch, capsys)
 
     b = doc["sites"][0]["bing"]
-    assert code == 3
+    assert code == 0 and doc["errors"] == []
     assert (b["looked_up"], b["failed"], b["left"], b["stopped"]) == (
         0,
-        1,
-        3,
+        0,
+        4,
         "throttled",
     )
     assert doc["skipped"] == [
-        {"host": "a.dev", "what": "3 Bing lookups", "why": "Bing throttled the lookups"}
+        {"host": "a.dev", "what": "4 Bing lookups", "why": "Bing throttled the lookups"}
     ]
 
 
@@ -2141,8 +2140,7 @@ def test_sync_prints_the_changes_and_exits_1_when_something_got_worse(
     )  # the table, no repeated snapshot line
 
     tail = out[out.index("changes from") :]
-    assert "2 changes\n" in tail and "Google lost   a.dev/a" in tail
-    assert "(Crawled - currently not indexed)" in tail
+    assert "2 changes\n" in tail and "Google lost   /a  (crawled)" in tail
 
     # the same text `changes` prints for the same two snapshots
     again = run_cli(monkeypatch, capsys, "changes")[1]
@@ -2285,3 +2283,31 @@ def test_an_engine_with_nothing_to_ask_again_is_up_to_date_and_bing_names_no_eng
     b = {"known": True, "looked_up": 0, "left": 0, "failed": 0}
     assert sync.bing_cell(b) == sync.UP_TO_DATE
     assert sync.bing_cell({**b, "known": False}) == "[unsure]unknown[/]"
+
+
+def test_work_left_for_the_next_run_is_one_line_per_kind_and_reason():
+    d = {
+        "sites": [],
+        "skipped": [
+            {
+                "host": "a.example.dev",
+                "what": "6 Bing lookups",
+                "why": "Bing throttled the lookups",
+            },
+            {
+                "host": "b.example.dev",
+                "what": "3 Bing lookups",
+                "why": "Bing throttled the lookups",
+            },
+            {
+                "host": "b.example.dev",
+                "what": "1 Google inspections of other URLs",
+                "why": "inspect_budget",
+            },
+        ],
+    }
+    assert sync.left_notes(d) == [
+        "Bing lookups left for the next run: 9 on 2 sites [muted](Bing throttled the lookups)[/]",
+        "Google inspections of other URLs left for the next run: 1 on b.example.dev "
+        "[muted](the daily inspection budget, inspect_budget in the config)[/]",
+    ]
