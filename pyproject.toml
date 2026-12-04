@@ -1,6 +1,6 @@
 [project]
 name = "indexwatch"
-version = "0.1.0"
+version = "0.1.1"
 description = "Shows which pages of your websites Google and Bing have indexed, and what is wrong with their HTML"
 readme = "README.md"
 
