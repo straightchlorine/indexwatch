@@ -157,7 +157,11 @@ def load():
         pages,
         doc["findings"],
         {p["url"]: p for ps in pages.values() for p in ps},
-        doc["counts"],
+        # the total row counts as the site rows do: the findings no root cause explains, plus those of no site
+        {
+            s: sum(x["severity"] == s and not x.get("under") for x in doc["findings"])
+            for s in doc["counts"]
+        },
         doc["groups"],
         answers,
     )
@@ -215,13 +219,23 @@ def detail(kind, e):
     """The text of one change entry without the label and without the URL."""
     if kind.startswith("findings_"):
         return f"{e['severity']} {e['code']}"
+    if kind == "canonical_changed":
+        # the old and the new canonical are URLs: decode them before clipping, or the clip can cut an escape in half
+        a, b = (
+            snapshots.clip(output.readable(urltools.bare(e[v]))) for v in ("old", "new")
+        )
+        return f"{a} -> {b}"
+
     text = Text.from_markup(snapshots.change_text(kind, e)).plain
-    return text.removeprefix(urltools.bare(e["url"])).strip()
+    bare = urltools.bare(e["url"])
+
+    return text.removeprefix(output.readable(bare)).removeprefix(bare).strip()
 
 
 def path_of(url):
+    """The path and query of a URL as a person reads it: "/t/1984%E2%80%9385" shows as "/t/1984–85"."""
     p = urllib.parse.urlsplit(url)
-    return (p.path or "/") + (f"?{p.query}" if p.query else "")
+    return output.readable((p.path or "/") + (f"?{p.query}" if p.query else ""))
 
 
 def take(chars, n):
@@ -484,7 +498,14 @@ def pages_rows(data, host, sort, narrow):
         ]
 
         rows.append(
-            Row(p["url"], cells, ("page", p["url"]), p["url"], host, note=p["url"])
+            Row(
+                p["url"],
+                cells,
+                ("page", p["url"]),
+                p["url"],
+                host,
+                note=output.readable(p["url"]),
+            )
         )
 
     return cols, rows, "" if rows else "this site has no pages in the latest snapshot"
@@ -529,7 +550,7 @@ def changes_rows(data, narrow):
         sorted(found, key=lambda x: x[:2])
     ):
         if k.startswith("findings_"):
-            url, page = data.url_of(e["where"]), e["where"]
+            url, page = data.url_of(e["where"]), output.readable(e["where"])
         else:
             url, page = e["url"], path_of(e["url"])
 
@@ -548,7 +569,7 @@ def changes_rows(data, narrow):
                 target,
                 url if target else None,
                 host,
-                note=f"{label}: {e.get('url') or e['where']}  {full}",
+                note=f"{label}: {output.readable(e.get('url') or e['where'])}  {full}",
             )
         )
 
@@ -622,9 +643,9 @@ def group_row(g, open_, indent):
 def member_row(data, g, i, m, indent):
     """The row of one member of a group: where it is and what is said about it; Enter opens its page."""
     url = data.url_of(urltools.bare(m["where"]))
-    where = output.short_place(
-        urltools.bare(m["where"]), g["site"]
-    )  # a report's URLs have a scheme
+
+    # a report's URLs have a scheme; short_place decodes the escapes already
+    where = output.short_place(urltools.bare(m["where"]), g["site"])
 
     return Row(
         f"{g['id']}:{i}",
@@ -638,7 +659,7 @@ def member_row(data, g, i, m, indent):
         ],
         ("page", url) if url else None,
         url,
-        note=f"{m['detail'] or m['where']}  ->  {g['action']}",
+        note=f"{m['detail'] or output.readable(m['where'])}  ->  {g['action']}",
         group=g["id"],
         link=m["link"],
     )
@@ -728,7 +749,7 @@ def page_text(data, url):
     nc = data.sites.get(p["host"], {}).get("not_connected", [])
     out = Text()
 
-    out.append(f"{output.printable(url)}\n", style=output.STYLE["strong"])
+    out.append(f"{output.readable(url)}\n", style=output.STYLE["strong"])
     title = (p["title"] or "(no title)") if p["a_checked"] else NOT_CHECKED
     out.append(f"{output.printable(title)}\n\n", style=output.STYLE["muted"])
 
@@ -808,7 +829,7 @@ def google_lines(out, p, url, link, answer=None):
 
     page_line(out, "last crawl", checked_day(p["g_crawled"], p["g_checked"]))
     if p["g_canonical"] and p["g_canonical"] != url:
-        page_line(out, "Google chose", p["g_canonical"])
+        page_line(out, "Google chose", output.readable(p["g_canonical"]))
 
     page_line(out, "we checked", p["g_checked"] or NOT_CHECKED)
     idx = (answer or {}).get("indexStatusResult") or {}
@@ -816,7 +837,7 @@ def google_lines(out, p, url, link, answer=None):
     if link:
         page_line(out, "console link", link)
     if idx.get("userCanonical"):
-        page_line(out, "you declared", idx["userCanonical"])
+        page_line(out, "you declared", output.readable(idx["userCanonical"]))
     if idx.get("crawledAs"):
         page_line(out, "crawled as", idx["crawledAs"].capitalize())
 
@@ -828,7 +849,9 @@ def page_list(out, label, values, shown=3):
     """A line for a list of what Google names: the first few, and how many more there are."""
     if values:
         more = f" (and {len(values) - shown} more)" if len(values) > shown else ""
-        page_line(out, label, ", ".join(str(v) for v in values[:shown]) + more)
+        page_line(
+            out, label, ", ".join(output.readable(v) for v in values[:shown]) + more
+        )
 
 
 def bing_lines(out, p):
@@ -856,7 +879,9 @@ def audit_lines(out, p):
     page_line(out, "HTTP status", checked(p["status"]))
     page_line(out, "title", checked(t, f"{len(t or '')} characters"))
     page_line(out, "description", checked(de, f"{len(de or '')} characters"))
-    page_line(out, "canonical", checked(p["canonical"]))
+    page_line(
+        out, "canonical", checked(p["canonical"], output.readable(p["canonical"] or ""))
+    )
     page_line(out, "h1", checked(h1, f"{h1} on the page"))
     page_line(out, "words", checked(p["words"]))
     page_line(out, "we checked", p["a_checked"] or NOT_CHECKED)

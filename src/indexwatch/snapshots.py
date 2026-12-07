@@ -1,5 +1,6 @@
 """The `changes`, `status` and `issues` commands, which read the history database."""
 
+import collections
 import datetime
 import urllib.parse
 
@@ -274,6 +275,40 @@ def new_site_changes(conn, new, host, moves):
     }
 
 
+def move_page_findings(sites):
+    """Move the findings of a page that joined or left the sitemap onto that page's entry.
+
+    A finding whose place is a page added in the same comparison is no news besides the page, and neither is a resolved
+    finding of a removed page. Each moved finding leaves `findings_appeared` or `findings_resolved` and is listed under
+    the page's `findings` as {code, severity, finding}. Every added or removed entry gets `findings`, empty or not.
+    The count of each site is set again.
+    """
+    entries = {"pages_added": {}, "pages_removed": {}}
+    for site in sites:
+        for kind, by_place in entries.items():
+            for e in site[kind]:
+                e["findings"] = []
+                by_place[urltools.bare(e["url"])] = e
+
+    for site in sites:
+        for kind, page_kind in (
+            ("findings_appeared", "pages_added"),
+            ("findings_resolved", "pages_removed"),
+        ):
+            rest = []
+            for f in site[kind]:
+                if page := entries[page_kind].get(f["where"]):
+                    page["findings"].append(
+                        {k: f[k] for k in ("code", "severity", "finding")}
+                    )
+                else:
+                    rest.append(f)
+
+            site[kind] = rest
+
+        site["count"] = sum(len(site[k]) for k, _, _ in KINDS)
+
+
 def add_up(d, sites):
     """Add the sites to the changes doc, in order, and count them."""
     for site in sorted(sites, key=lambda x: (x["host"] == "", x["host"])):
@@ -317,14 +352,11 @@ def changes_doc(conn, old, new, note=None):
     for host in d["new_sites"]:
         sites.append(new_site_changes(conn, new, host, moves))
 
-    add_up(d, [site for site in sites if site])
+    sites = [site for site in sites if site]
+    move_page_findings(sites)
+    add_up(d, sites)
 
     return d
-
-
-def reason(state):
-    """Return the Google state text of a page, or a note that none was given."""
-    return state or "no reason given"
 
 
 def clip(text, n=40):
@@ -337,6 +369,20 @@ def finding_label(severity, code):
     return f"[{severity}]{output.LABELS[severity]:<4}[/] {escape(output.CODES.get(code, code))}"
 
 
+def page_findings_note(findings):
+    """Return the dim markup that sums up the findings of an added or removed page, "(ERR: label)" for one and
+    "(3 findings)" for more, or "" for none."""
+    if not findings:
+        return ""
+
+    if len(findings) == 1:
+        f = findings[0]
+        label = escape(output.CODES.get(f["code"], f["code"]))
+        return f"  [muted]({output.LABELS[f['severity']]}: {label})[/]"
+
+    return f"  [muted]({output.plural(len(findings), 'finding')})[/]"
+
+
 def change_text(kind, e, host=""):
     """Return the part of a change line after the label; a place on `host` is shown without it."""
     if kind.startswith("findings_"):
@@ -347,17 +393,22 @@ def change_text(kind, e, host=""):
         return text
 
     bare = urltools.bare(e["url"])
-    text = escape(output.place_of(bare, host) if host else bare)
+    text = escape(output.place_of(bare, host) if host else output.readable(bare))
     if kind in ("google_lost", "google_gained"):
         text += f"  ({escape(diagnosis.short_state(e['state']))})"
     elif kind == "pages_added":
-        g = {1: "indexed", 0: f"not indexed ({reason(e['google_state'])})"}.get(
-            e["google_indexed"], "not checked"
-        )
+        g = {
+            1: "indexed",
+            0: f"not indexed ({diagnosis.short_state(e['google_state'])})",
+        }.get(e["google_indexed"], "not checked")
         b = {1: "known", 0: "unknown"}.get(e["bing_known"], "not checked")
         text += f"  Google {escape(g)}, Bing {b}"
+        text += page_findings_note(e.get("findings"))
+    elif kind == "pages_removed":
+        text += page_findings_note(e.get("findings"))
     elif kind == "google_state_changed":
         a, b = (diagnosis.short_state(v) for v in (e["old"], e["new"]))
+        text += f"  {escape(a)} -> {escape(b)}"
     elif "old" in e:
         a, b = (
             clip(urltools.bare(v) if kind == "canonical_changed" else v)
@@ -504,13 +555,14 @@ def show_changes(d, since=None, after_sync=False):
             )
 
     for what, hosts in (
-        ("sites new in the later snapshot", d["new_sites"]),
-        ("sites no longer in the later snapshot", d["gone_sites"]),
+        (
+            "new in the later snapshot: {} (only their errors are compared)",
+            d["new_sites"],
+        ),
+        ("no longer in the later snapshot: {}", d["gone_sites"]),
     ):
         if hosts:
-            output.out.print(
-                f"[muted]{what}, not compared: {escape(', '.join(hosts))}[/]"
-            )
+            output.out.print(f"[muted]{what.format(escape(', '.join(hosts)))}[/]")
 
 
 def since_cutoff(text, newest):
@@ -589,6 +641,7 @@ def status_row(host, pages, findings, outside=()):
     """Return the status numbers of a host's pages.
 
     The engines in `outside` do not know the host, so their unasked pages count as "not in" that engine.
+    A finding that a root cause explains (it has `under`, see output.absorb) is not counted, as `issues` does not list it.
     """
 
     def known(col):
@@ -607,7 +660,7 @@ def status_row(host, pages, findings, outside=()):
         "bing_not_in": len(pages) - b["asked"] if "bing" in outside else 0,
         **{f"{e}_{m}": total(pages, col) for e, m, col in TRAFFIC},
         "findings": {
-            s: sum(x["severity"] == s for x in findings)
+            s: sum(x["severity"] == s and not x.get("under") for x in findings)
             for s in ("error", "warning", "info")
         },
     }
@@ -617,7 +670,9 @@ def status_doc(conn, snap, newer):
     """Plain data for `status`: the latest finished snapshot, one row per site and a total."""
     sites = store.sites(conn, snap["id"])
     pages = store.pages(conn, snap["id"])
-    finds = {h: store.get_findings(conn, snap["id"], h) for h in [*sites, ""]}
+    finds = {
+        h: output.absorb(store.get_findings(conn, snap["id"], h)) for h in [*sites, ""]
+    }
 
     rows = [
         status_row(
@@ -775,9 +830,13 @@ def missing_table(d):
     there is no such page."""
     google = {r["url"]: r["state"] for r in d["google_not_indexed"]}
     bing = {r["url"] for r in d["bing_unknown"]}
-    urls = sorted(google.keys() | bing, key=lambda u: (urltools.host(u), u))
+    urls = google.keys() | bing
     if not urls:
         return None
+
+    # sites with few missing pages first: those are the ones to fix, and one big site would hide the rest
+    per_site = collections.Counter(urltools.host(u) for u in urls)
+    urls = sorted(urls, key=lambda u: (per_site[urltools.host(u)], urltools.host(u), u))
 
     t = output.table(
         "page",
@@ -793,7 +852,16 @@ def missing_table(d):
             "unknown" if u in bing else "",
         )
 
-    return t, len(urls)
+    return t, len(urls), hidden_rows(urls[MISSING_ROWS:])
+
+
+def hidden_rows(urls):
+    """The sites of the pages left out of the missing table, biggest first and at most three, as "488 on a.dev, ..."."""
+    per_site = collections.Counter(urltools.host(u) for u in urls)
+    biggest = sorted(per_site.items(), key=lambda kv: (-kv[1], kv[0]))
+    named = [f"{n} on {escape(h)}" for h, n in biggest[:3]]
+
+    return ", ".join(named + ["…"] * (len(biggest) > 3))
 
 
 def show_status_footer(d):
@@ -828,7 +896,7 @@ def show_status_footer(d):
         )
 
     if got := missing_table(d):
-        t, n = got
+        t, n, where = got
         more = n - MISSING_ROWS
 
         # a heading of its own: a table title wraps when the table is narrower than it
@@ -837,7 +905,7 @@ def show_status_footer(d):
 
         if more > 0:
             output.out.print(
-                f"[muted]and {more} more; {escape('indexwatch ui')} lists every page[/]"
+                f"[muted]and {more} more: {where}; {escape('indexwatch ui')} lists every page[/]"
             )
 
 

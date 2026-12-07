@@ -1,9 +1,10 @@
 """The pure part of the terminal UI: shortening text to terminal cells, filtering rows, what a finished sync says. No Textual."""
 
+from helpers import T3, conf, put_snapshot
 from rich.cells import cell_len
 from rich.text import Text
 
-from indexwatch import output, snapshots, tui_data
+from indexwatch import output, snapshots, store, tui_data
 
 
 def test_cut_keeps_both_ends_of_a_path():
@@ -220,6 +221,58 @@ def test_the_page_title_has_its_path():
     assert title.plain == "Page(/docs/a)"
 
 
+def test_a_path_is_read_decoded_once():
+    url = "https://example.dev/t/1984%E2%80%9385_NFL%2541?q=%C3%A9"
+    assert tui_data.path_of(url) == "/t/1984–85_NFL%41?q=é"  # %25 is a % and stays one
+    assert tui_data.path_of("https://example.dev") == "/"
+
+
+def test_the_page_title_and_the_crumb_read_the_path_decoded():
+    url = "https://example.dev/t/1984%E2%80%9385"
+    assert tui_data.frame_title(None, frame("page", url), []).plain == (
+        "Page(/t/1984–85)"
+    )
+    stack = [{"kind": "page", "arg": url}]
+    assert tui_data.crumb_names(stack, None) == ["/t/1984–85"]
+
+
+def test_the_filter_matches_the_decoded_path():
+    cells = [Text(tui_data.path_of("https://example.dev/t/1984%E2%80%9385"))]
+    rows = [tui_data.Row("1", cells)]
+    assert [r.key for r in tui_data.filter_rows(rows, "1984–85", "")[0]] == ["1"]
+    assert not tui_data.filter_rows(rows, "%E2", "")[0]
+
+
+def test_a_member_is_shown_decoded_once_and_keeps_its_url():
+    data = type("D", (), {"url_of": lambda self, u: f"https://{u}"})()
+    g = {"id": "g1", "severity": "warning", "site": "example.dev", "action": "fix"}
+    m = {"where": "example.dev/t/a%E2%80%9385%2541", "detail": "", "link": None}
+    r = tui_data.member_row(data, g, 0, m, "")
+    assert r.cells[3].plain == "  /t/a–85%41"
+    assert r.url == "https://example.dev/t/a%E2%80%9385%2541"
+    assert r.note == "example.dev/t/a–85%41  ->  fix"
+
+
+def test_the_old_and_new_canonical_of_a_change_are_read_decoded():
+    e = {
+        "url": "https://example.dev/a",
+        "old": "https://example.dev/%E2%80%93",
+        "new": "https://example.dev/b",
+    }
+    assert tui_data.detail("canonical_changed", e) == ("example.dev/– -> example.dev/b")
+
+
+def test_a_long_canonical_is_decoded_before_it_is_clipped():
+    e = {
+        "url": "https://a.dev/x",
+        "old": "https://a.dev/t/" + "a" * 21 + "1984%E2%80%9385_NFL",
+        "new": "https://a.dev/b",
+    }
+    assert tui_data.detail("canonical_changed", e) == (
+        "a.dev/t/aaaaaaaaaaaaaaaaaaaaa1984–85_NFL -> a.dev/b"
+    )
+
+
 def sized(cols, texts, width):
     rows = [tui_data.Row(str(i), [Text(t) for t in r]) for i, r in enumerate(texts)]
     return [[c.plain for c in r] for r in tui_data.fit_cells(cols, rows, width)]
@@ -273,3 +326,34 @@ def test_a_capped_right_aligned_cell_that_is_cut_keeps_its_alignment():
 
 def test_the_issues_severity_uses_the_labels_of_the_cli():
     assert output.LABELS == {"error": "ERR", "warning": "WARN", "info": "INFO"}
+
+
+def test_the_total_counts_only_the_findings_no_root_cause_explains(cfg, tmp_path):
+    """The total row of the sites view counts as its site rows do, so the column adds up."""
+    conf(cfg, tmp_path)
+    snap = put_snapshot(tmp_path, T3, {"a.dev": {"/x": {}, "/y": {}}})
+    conn = store.open_db(tmp_path / "data")
+    try:
+        findings = [
+            output.fnd(
+                "app-shell",
+                "warning",
+                "Page",
+                "a.dev/set",
+                "t",
+                "a",
+                members=["a.dev/x"],
+            ),
+            output.fnd("title-length", "warning", "Page", "a.dev/x", "t", "a"),
+            output.fnd("title-length", "warning", "Page", "a.dev/y", "t", "a"),
+        ]
+        store.replace_findings(conn, snap, "a.dev", output.absorb(findings))
+        conn.commit()
+    finally:
+        conn.close()
+
+    data = tui_data.load()
+    site = data.status["sites"][0]["findings"]
+    assert (
+        data.counts["warning"] == site["warning"] == 2
+    )  # the explained /x is not counted twice

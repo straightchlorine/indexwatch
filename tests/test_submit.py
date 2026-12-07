@@ -1,10 +1,12 @@
 """submit, bing submit and the lines they write: dry runs, --apply, failures, the engines that are not connected."""
 
 import datetime
+import io
 import json
 
 import pytest
 from helpers import FakeBing, sub_args, submit_setup
+from rich.console import Console
 
 from indexwatch import bing_api, config, google_api, output, submit, web
 
@@ -204,3 +206,17 @@ def test_a_long_bing_error_body_is_cut_in_the_result(cfg, monkeypatch):
     )
 
     assert res == "HTTP 500 " + "x" * 80
+
+
+def test_a_place_in_the_plan_is_decoded_once_and_stays_text():
+    """A literal %5B in a URL ("%255B" encoded) shows as %5B, never as a live "[" in the markup."""
+    place = submit.site_place("https://a.dev/%255B%252F%255D/s.xml", "https://a.dev/")
+    assert place == "/%5B%2F%5D/s.xml"
+    assert (
+        submit.site_place("https://b.dev/t/1984%E2%80%9385", "https://a.dev/")
+        == "b.dev/t/1984–85"
+    )
+
+    Console(file=io.StringIO()).print(
+        submit.site_place("https://a.dev/[/]x", "https://a.dev/")
+    )  # no MarkupError

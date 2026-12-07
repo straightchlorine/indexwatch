@@ -9,6 +9,7 @@ import re
 import sys
 import time
 import types
+import urllib.parse
 
 from rich import box
 from rich.cells import cell_len
@@ -333,8 +334,15 @@ def age(days):
     return f"[{'good' if days <= 7 else 'unsure' if days <= 30 else 'bad'}]{days}d[/]"
 
 
+def readable(text):
+    """A URL or path as a person reads it: percent escapes decoded ("/t/1984%E2%80%9385" -> "/t/1984–85"), then
+    made printable, so a decoded control character or bidi override never reaches the terminal. For display only:
+    --json and the history keep the URL as it is."""
+    return printable(urllib.parse.unquote(str(text)))
+
+
 def short(url):
-    return safe(urltools.bare(url))
+    return escape(readable(urltools.bare(url)))
 
 
 def command_name(a):
@@ -790,7 +798,7 @@ def findings_table(findings, title=None, site=None, source=True):
     t.columns[0].justify = "center"
 
     for x in findings:
-        where = place_of(x["where"], site)
+        where = place_of(x["where"], site, x["finding"])
         src = (
             f"[{x['source'].lower()}]{x['source']}[/]"
             if x["source"] in ("Google", "Bing")
@@ -809,8 +817,10 @@ def findings_table(findings, title=None, site=None, source=True):
 
 
 def short_place(where, site):
-    """The place of a finding without its host, when it starts with `site`."""
-    return where[len(site) :] if site and where.startswith(f"{site}/") else where
+    """The place of a finding without its host, when it starts with `site`, with its percent escapes decoded."""
+    return readable(
+        where[len(site) :] if site and where.startswith(f"{site}/") else where
+    )
 
 
 def trend(previous, change):
@@ -879,7 +889,7 @@ def show_group(g, full=False, indent=""):
     # One finding whose detail says what the title says, and more, is one line: its detail, then its place.
     one = n == 1 and len(shown) == 1 and says_title(shown[0]["detail"] or "", label)
     head = (
-        f"{safe(place_of(shown[0]['where'], g['site']))}  {safe(shown[0]['detail'])}"
+        f"{safe(place_of(shown[0]['where'], g['site'], shown[0]['detail'] or ''))}  {safe(shown[0]['detail'])}"
         if one
         else safe(label)
         + (f": {count_text(g)}" if n > 1 else "")  # one member below says it is one
@@ -901,7 +911,7 @@ def show_group(g, full=False, indent=""):
         what = repeat_trimmed(e["detail"] or "", label)
         hang(
             f"{indent}  ",
-            f"{safe(place_of(e['where'], g['site']))}"
+            f"{safe(place_of(e['where'], g['site'], e['detail'] or ''))}"
             + (f"  [muted]{safe(what)}[/]" if what else ""),
             2,
         )
@@ -916,8 +926,15 @@ def show_group(g, full=False, indent=""):
     )
 
 
-def place_of(where, site):
-    """A place under its site's heading: the path ("/" for the home page), "(site)" for a finding about the site itself."""
+def place_of(where, site, detail=""):
+    """A place under its site's heading: the path ("/" for the home page), "(site)" for a finding about the site itself.
+
+    A root cause has the place "<host>: <key>". Under the heading the host is noise, so it shows the key, or "(site)"
+    when the `detail` of the finding already quotes the key (a title)."""
+    if site and where.startswith(f"{site}: "):
+        key = where[len(site) + 2 :]
+        return "(site)" if f'"{key}"' in detail else printable(key)
+
     return "(site)" if site and where == site else short_place(where, site)
 
 

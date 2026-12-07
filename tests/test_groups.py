@@ -701,7 +701,7 @@ def test_changes_shows_many_findings_of_one_pattern_as_one_line(
     )
     assert "a.dev/en/p0" not in out
     assert out.count("WARN not exactly one h1  /x") == 3  # three are listed one by one
-    assert "WARN no lang on html  a.dev: one" in out
+    assert "WARN no lang on html  one" in out
 
     code, doc, _ = changes(monkeypatch, capsys)
     assert len(doc["sites"][0]["findings_appeared"]) == 9  # the JSON is unchanged
@@ -863,3 +863,39 @@ def test_a_finding_about_the_site_is_site_and_the_home_page_is_a_slash():
     assert output.place_of("a.dev", "a.dev") == "(site)"
     assert output.place_of("a.dev/", "a.dev") == "/"
     assert output.place_of("a.dev/work", "a.dev") == "/work"
+
+
+def test_a_place_shows_its_percent_escapes_decoded():
+    assert output.place_of("a.dev/t/1984%E2%80%9385_NFL", "a.dev") == "/t/1984–85_NFL"
+    assert output.short_place("a.dev/t/Avengers%3A_X", "a.dev") == "/t/Avengers:_X"
+    assert output.place_of("a.dev/t/%1B%5B31m", "a.dev") == "/t/[31m"
+
+
+def test_a_place_is_decoded_once():
+    assert output.place_of("a.dev/p%2541", "a.dev") == "/p%41"
+    assert output.short_place("a.dev/p%2541", "a.dev") == "/p%41"
+
+
+def test_a_root_cause_place_drops_the_host_under_its_heading():
+    title = "a.dev: WKE: Explorer"
+    says = 'pages serve the same HTML: title "WKE: Explorer"'
+
+    assert output.place_of(title, "a.dev", says) == "(site)"
+    assert (
+        output.place_of("a.dev: ?budget=", "a.dev", "2055 URLs carry ?budget=")
+        == "?budget="
+    )
+
+
+def test_a_root_cause_group_is_printed_without_its_host(capsys):
+    f = nf(
+        "a.dev: ?budget=",
+        code="google-query-duplicates",
+        finding="2055 URLs Google knows carry ?size=",
+    )
+    (g,) = output.group_findings([f])
+
+    output.show_group(g)
+    out = capsys.readouterr().out
+
+    assert "a.dev:" not in out and "?budget=" in out

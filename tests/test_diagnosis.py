@@ -1165,11 +1165,11 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
 
 
 def test_r15_where_a_redirect_goes_also_for_a_url_outside_the_sitemaps():
-    url = f"{WIKI.replace('https', 'http')}/"
-    idx = idx_of(url)
+    url = f"{WIKI}/old"
+    idx = idx_of("http://wiki.example.dev/", googleCanonical=f"{WIKI}/new")
 
     assert diagnosis.rule_redirect_target(url, idx, None, facts([])) == (
-        "redirects to wiki.example.dev/",
+        "redirects to wiki.example.dev/new",
         None,
         None,
     )
@@ -1181,8 +1181,32 @@ def test_r15_where_a_redirect_goes_also_for_a_url_outside_the_sitemaps():
     )
 
 
+@pytest.mark.parametrize(
+    ("url", "target", "expected"),
+    [
+        ("http://a.example.dev/x", "https://a.example.dev/x", True),
+        ("https://a.example.dev", "https://a.example.dev/", True),
+        ("http://a.example.dev", "https://a.example.dev/", True),
+        ("http://A.example.dev/", "https://a.example.dev/", True),
+        ("https://a.example.dev/old", "https://a.example.dev/new", False),
+        ("http://a.example.dev/", "https://b.example.dev/", False),
+        ("https://a.example.dev/x", "http://a.example.dev/x", False),
+        ("https://a.example.dev/x", "https://a.example.dev/x/", False),
+        ("http://a.example.dev/x?a=1", "https://a.example.dev/x", False),
+    ],
+)
+def test_r15_an_http_to_https_or_bare_host_slash_redirect_is_expected(
+    url, target, expected
+):
+    assert diagnosis.is_expected_redirect(url, target) is expected
+
+    idx = idx_of("http://wiki.example.dev/", googleCanonical=target)
+    got = diagnosis.rule_redirect_target(url, idx, None, facts([]))
+    assert (got is None) is expected
+
+
 def test_r15_says_nothing_of_a_redirect_whose_target_google_does_not_name():
-    url = f"{WIKI.replace('https', 'http')}/"
+    url = f"{WIKI}/old"
     idx = {"coverageState": "Page with redirect"}
 
     assert diagnosis.rule_redirect_target(url, idx, None, facts([])) is None
@@ -1582,11 +1606,15 @@ def test_known_urls_become_one_finding_per_state_and_pattern():
     urls += [
         f"{WIKI}/t/Balcony_on_the_Moon",
         f"{WIKI}/t/Brian_Greenspan",
-        "http://wiki.example.dev/",
+        f"{WIKI}/old",
     ]
 
     rows = [known(u, i) for i, u in enumerate(urls)]
-    found = diagnosis.known_url_findings("wiki.example.dev", rows, RAW, facts([]))
+    moved = {
+        **RAW,
+        f"{WIKI}/old": answer("http://wiki.example.dev/", googleCanonical=f"{WIKI}/new"),
+    }
+    found = diagnosis.known_url_findings("wiki.example.dev", rows, moved, facts([]))
     by = {(f["finding"], f["where"]): f for f in found}
     unknown = by[("URL is unknown to Google", "wiki.example.dev/t/{slug}")]
     assert unknown["code"] == "google-urls-not-indexed" and unknown["severity"] == "info"
@@ -1608,7 +1636,7 @@ def test_known_urls_become_one_finding_per_state_and_pattern():
     crawled = by[("Crawled - currently not indexed", "wiki.example.dev/t/{slug}")]
     assert crawled["count"] == 2 and crawled["severity"] == "info"
 
-    redirect = by[("Page with redirect", "wiki.example.dev/")]
+    redirect = by[("Page with redirect", "wiki.example.dev/old")]
     assert (
         redirect["count"] == 1
         and redirect["detail"] == "1 URL Google knows outside the sitemap"
@@ -1617,8 +1645,8 @@ def test_known_urls_become_one_finding_per_state_and_pattern():
 
     assert redirect["examples"] == [
         {
-            "where": "wiki.example.dev/",
-            "detail": "redirects to wiki.example.dev/",
+            "where": "wiki.example.dev/old",
+            "detail": "redirects to wiki.example.dev/new",
             "link": RAW["http://wiki.example.dev/"]["inspectionResultLink"],
         }
     ]

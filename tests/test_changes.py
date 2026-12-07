@@ -335,9 +335,10 @@ def test_changes_reports_every_kind_once(cfg, monkeypatch, capsys, tmp_path):
             "google_indexed": 0,
             "google_state": "URL is unknown to Google",
             "bing_known": 0,
+            "findings": [],
         }
     ]
-    assert a["pages_removed"] == [{"url": "https://a.dev/gone"}]
+    assert a["pages_removed"] == [{"url": "https://a.dev/gone", "findings": []}]
 
     assert a["google_gained"] == [
         {"url": "https://a.dev/gain", "state": "Submitted and indexed"}
@@ -541,7 +542,7 @@ def test_a_new_page_is_added_once_and_not_gained_and_a_removed_one_once(
         == a["bing_lost"]
         == []
     )
-    assert a["pages_removed"] == [{"url": "https://a.dev/old"}]
+    assert a["pages_removed"] == [{"url": "https://a.dev/old", "findings": []}]
 
 
 @pytest.mark.parametrize(
@@ -733,7 +734,7 @@ def test_changes_prints_a_site_traffic_line_exactly_when_traffic_differs(
 
     blocks = {}
     for x in lines[1:]:
-        if x and not x.startswith("sites new"):
+        if x and not x.startswith("new in the later"):
             blocks.setdefault(x if "  " not in x else list(blocks)[-1], []).append(x)
 
     assert list(blocks) == ["both.dev", "only.dev", "pages.dev"]
@@ -744,7 +745,10 @@ def test_changes_prints_a_site_traffic_line_exactly_when_traffic_differs(
     assert [x.split("  ")[0] for x in blocks["only.dev"][1:]] == ["traffic"]
     assert not any(x.startswith("traffic") for x in blocks["pages.dev"])
     assert "quiet.dev" not in out
-    assert lines[-1] == "sites new in the later snapshot, not compared: new.dev"
+    assert (
+        lines[-1]
+        == "new in the later snapshot: new.dev (only their errors are compared)"
+    )
 
 
 def test_changes_header_when_only_traffic_moved(cfg, monkeypatch, capsys, tmp_path):
@@ -812,7 +816,7 @@ def test_the_errors_of_a_new_site_count_as_appeared_and_make_the_change_worse(
     assert (
         code == 1 and "ERR  no sitemap in robots.txt and no /sitemap.xml  /s.xml" in out
     )
-    assert "sites new in the later snapshot, not compared: b.dev" in out
+    assert "new in the later snapshot: b.dev (only their errors are compared)" in out
 
 
 def test_a_new_site_with_only_warnings_is_no_change(cfg, monkeypatch, capsys, tmp_path):
@@ -862,3 +866,84 @@ def test_a_new_site_with_an_error_makes_sync_exit_1(
     assert [
         f["code"] for s in doc["changes"]["sites"] for f in s["findings_appeared"]
     ] == ["page-status"]
+
+
+def test_the_findings_of_a_swapped_page_are_listed_on_its_line_and_are_no_news(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    put_snapshot(
+        tmp_path,
+        T2,
+        {"a.dev": {"/old": {"g_indexed": 1}, "/stay": {"g_indexed": 1}}},
+        {"a.dev": [("title-length", "warning", "a.dev/old")]},
+    )
+    put_snapshot(
+        tmp_path,
+        T3,
+        {
+            "a.dev": {
+                "/new": {"g_indexed": 0, "g_state": "Crawled - currently not indexed"},
+                "/stay": {"g_indexed": 1},
+            }
+        },
+        {
+            "a.dev": [
+                ("title-length", "warning", "a.dev/new"),
+                ("page-status", "error", "a.dev/new"),
+            ]
+        },
+    )
+
+    code, d, _ = changes(monkeypatch, capsys)
+    [site] = d["sites"]
+    assert code == 0 and d["worse"] is False
+    assert site["findings_appeared"] == site["findings_resolved"] == []
+    assert d["counts"]["total"] == site["count"] == 2
+
+    [new] = site["pages_added"]
+    assert sorted((f["code"], f["severity"]) for f in new["findings"]) == [
+        ("page-status", "error"),
+        ("title-length", "warning"),
+    ]
+    [old] = site["pages_removed"]
+    assert [f["code"] for f in old["findings"]] == ["title-length"]
+
+    code, out, _ = run_cli(monkeypatch, capsys, "changes")
+    lines = [x.strip() for x in out.splitlines()]
+    assert "2 changes" in lines[0]
+    assert any(
+        x.startswith("added")
+        and "/new" in x
+        and "not indexed (crawled)" in x
+        and x.endswith("(2 findings)")
+        for x in lines
+    )
+    assert any(
+        x.startswith("removed")
+        and "/old" in x
+        and "(WARN: title outside 50-60 characters)" in x
+        for x in lines
+    )
+    assert not any(x.startswith(("new finding", "resolved")) for x in lines)
+
+
+def test_a_finding_of_a_page_that_stays_still_counts(cfg, monkeypatch, capsys, tmp_path):
+    conf(cfg, tmp_path)
+    pages = {"a.dev": {"/stay": {"g_indexed": 1}}}
+    put_snapshot(tmp_path, T2, pages)
+    put_snapshot(
+        tmp_path, T3, pages, {"a.dev": [("title-length", "warning", "a.dev/stay")]}
+    )
+
+    code, d, _ = changes(monkeypatch, capsys)
+    assert code == 1 and d["sites"][0]["findings_appeared"][0]["where"] == "a.dev/stay"
+
+
+def test_an_encoded_percent_in_a_place_is_decoded_once():
+    page = {"url": "https://a.dev/p%2541", "findings": []}
+    found = {"where": "a.dev/p%2541", "code": "title-length", "severity": "warning"}
+
+    assert snapshots.change_text("pages_removed", page, "a.dev").endswith("/p%41")
+    assert snapshots.change_text("pages_removed", page).endswith("/p%41")
+    assert snapshots.change_text("findings_appeared", found, "a.dev").endswith("/p%41")

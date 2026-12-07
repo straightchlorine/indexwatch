@@ -279,30 +279,33 @@ async def test_sites_view_rows_and_header(db):
             "CHANGES SINCE PREVIOUS",
         ]
 
-        assert rows(app) == [
-            [
-                "a.dev",
-                "5",
-                "3/4+1?",
-                "3/4+1?",
-                "1/2",
-                "78",
-                "7",
-                "2 lost, 1 new, 2 other",
-            ],
-            ["b.dev", "1", "1/1", "1/1", "0/0", "7", "2", "2 other"],
-            ["empty.dev", "0", "-", "-", "0/0", "-", "-", "new site"],
-            [
-                "total",
-                "6",
-                "4/5+1?",
-                "4/5+1?",
-                "1/2",
-                "85",
-                "9",
-                "2 lost, 1 new, 4 other",
-            ],
-        ]
+        assert (
+            rows(app)
+            == [
+                [
+                    "a.dev",
+                    "5",
+                    "3/4+1?",
+                    "3/4+1?",
+                    "1/2",
+                    "78",
+                    "7",
+                    "2 lost, 1 new, 1 other",  # the warning of the added /new rides on its added row
+                ],
+                ["b.dev", "1", "1/1", "1/1", "0/0", "7", "2", "2 other"],
+                ["empty.dev", "0", "-", "-", "0/0", "-", "-", "new site"],
+                [
+                    "total",
+                    "6",
+                    "4/5+1?",
+                    "4/5+1?",
+                    "1/2",
+                    "85",
+                    "9",
+                    "2 lost, 1 new, 3 other",
+                ],
+            ]
+        )
 
         snapshot_line, taken, traffic, sites = shown(app, "#info").splitlines()
         assert re.fullmatch(r"Snapshot: +3 \(.+ ago\)", snapshot_line.strip())
@@ -434,15 +437,18 @@ async def test_changes_view_and_enter(db):
         await press(pilot, "enter")
 
         assert crumbs(app) == ["sites", "changes (snapshot 2 to 3)"]
-        assert rows(app) == [
+        shown_rows = rows(app)
+        assert shown_rows[:-1] == [
             ["Google lost", "a.dev", "/a", "(crawled)"],
             ["Bing lost", "a.dev", "/install/", ""],
             ["removed", "b.dev", "/old", ""],
             ["new finding", "a.dev", "a.dev/a", "error google-not-indexed"],
-            ["new finding", "a.dev", "a.dev/new", "warning title-length"],
+            # the warning of /new joined with the page: it is on the added row, no new finding of its own
             ["new finding", "b.dev", "b.dev", "info lastmod-missing"],
-            ["added", "a.dev", "/new", "Google not checked, Bing not checked"],
         ]
+        kind, host, path, note = shown_rows[-1]
+        assert (kind, host, path) == ("added", "a.dev", "/new")
+        assert note.startswith("Google not checked, Bing not checked  (WARN: tit")
 
         await press(pilot, "down", "down", "enter")  # a page that is gone
         assert crumbs(app)[:2] == ["sites", "changes (snapshot 2 to 3)"]
@@ -1626,7 +1632,9 @@ async def test_the_title_counts_the_rows_after_the_filter_and_shows_the_filter(d
 
         await type_in(pilot, "colon", "changes")
         await press(pilot, "enter")
-        assert title(app) == "Changes[7]"
+        assert (
+            title(app) == "Changes[6]"
+        )  # six rows: the finding of the added page is on its row
         await type_in(pilot, "colon", "issues")
         await press(pilot, "enter")
         assert title(app) == "Issues[4 groups]"
@@ -1773,3 +1781,46 @@ async def test_the_help_has_a_titled_frame_and_its_keys_in_bold_blue(db):
             text.plain[s.start : s.end] for s in text.spans if "4aa3ff" in str(s.style)
         }
         assert {"<enter>", "<esc>", "</>", "<:>", "<G/B/I/U>", "<q>"} <= keyed
+
+
+ENCODED = "/t/1984%E2%80%9385_NFL%2541"
+READABLE = (
+    "/t/1984–85_NFL%41"  # one decode: the literal %25 becomes %, not a second escape
+)
+
+
+@pytest.mark.asyncio
+async def test_an_encoded_url_is_read_decoded_on_screen_and_opened_encoded(
+    cfg, tmp_path, web
+):
+    where = f"https://a.dev{ENCODED}"
+    lone_site(
+        cfg,
+        tmp_path,
+        {"/": page(), ENCODED: page()},
+        [find("title-length", "warning", where)],
+    )
+
+    app, kw = app_of()
+    async with app.run_test(**kw) as pilot:
+        await press(pilot, "enter")
+        assert READABLE in keys(rows(app))
+        assert not any("%E2" in c for r in rows(app) for c in r)
+
+        await type_filter(pilot, "NFL%41")  # the filter reads the decoded text
+        assert keys(rows(app)) == [READABLE]
+        await press(pilot, "enter")  # keeps the filter
+        assert note(app) == f"https://a.dev{READABLE}"
+        await press(pilot, "o")
+        assert web[-1] == where  # the browser gets the real URL
+
+        await press(pilot, "enter")
+        assert crumbs(app)[-1] == READABLE
+        assert shown(app, "#body").startswith(f"https://a.dev{READABLE}")
+
+        await press(pilot, "escape", "escape")
+        await type_in(pilot, "colon", "issues")
+        await press(pilot, "enter", "enter")
+        assert any(READABLE in r[3] for r in rows(app)) and not any(
+            "%E2" in c for r in rows(app) for c in r
+        )

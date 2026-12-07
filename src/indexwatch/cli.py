@@ -300,7 +300,7 @@ def add_snapshot_commands(sub, add):
         "Compares the latest snapshot with the one before it. Exit 1 when something got worse:\n"
         "  a page lost in Google or Bing\n"
         "  a page that no longer answers 200\n"
-        "  a new error or warning finding\n"
+        "  a new error or warning finding (not one of a page that joined the sitemap)\n"
         "  an error finding of a site that is new",
     )
     s.add_argument(

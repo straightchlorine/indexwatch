@@ -19,7 +19,7 @@ from helpers import (
     two_syncs,
 )
 
-from indexwatch import config, diagnosis, store
+from indexwatch import config, diagnosis, output, store
 
 pytestmark = pytest.mark.usefixtures("engines_connected")
 
@@ -205,7 +205,7 @@ def test_status_cuts_the_missing_table_at_fifteen_rows(
     assert len(rows) == 15 and rows[0].startswith("| a.dev/00")
     assert rows[-1].startswith("| a.dev/14")
     assert all("discovered" in x and "unknown" in x for x in rows)
-    assert "and 5 more; indexwatch ui lists every page" in out
+    assert "and 5 more: 5 on a.dev; indexwatch ui lists every page" in out
     assert not any(x.startswith("| a.dev/ok") for x in out)
 
     code, d, _ = status(monkeypatch, capsys)
@@ -301,7 +301,7 @@ def test_issues_with_no_snapshot(cfg, monkeypatch, capsys, tmp_path):
     assert code == 0 and d["snapshot"] is None and d["findings"] == []
 
 
-def test_status_missing_table_mixes_sites_sorted_by_host_then_url(
+def test_status_missing_table_mixes_sites_with_few_missing_pages_first(
     cfg, monkeypatch, capsys, tmp_path
 ):
     conf(cfg, tmp_path)
@@ -351,3 +351,91 @@ def test_a_google_state_has_a_short_name_and_a_new_one_stays_as_google_wrote_it(
     assert set(diagnosis.SHORT_STATES) == set(
         diagnosis.GOOGLE_STATES
     )  # every known state has one
+
+
+def test_status_missing_table_lists_the_smallest_site_first_and_names_where_the_rest_hides(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    gone = {
+        "g_indexed": 0,
+        "g_state": "Discovered - currently not indexed",
+        "b_known": 0,
+    }
+    put_snapshot(
+        tmp_path,
+        T3,
+        {
+            "a.dev": {f"/{n:02d}": gone for n in range(20)},
+            "b.dev": {f"/{n:02d}": gone for n in range(2)},
+        },
+    )
+
+    out = run_cli(monkeypatch, capsys, "status")[1].splitlines()
+    rows = [
+        x.split("|")[1].strip() for x in out if x.startswith("| ") and "unknown" in x
+    ]
+    assert (
+        rows[:2] == ["b.dev/00", "b.dev/01"]
+        and rows[2] == "a.dev/00"
+        and len(rows) == 15
+    )
+    assert "and 7 more: 7 on a.dev; indexwatch ui lists every page" in out
+
+
+def test_status_names_at_most_three_sites_among_the_hidden_rows(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    gone = {
+        "g_indexed": 0,
+        "g_state": "Discovered - currently not indexed",
+        "b_known": 0,
+    }
+    put_snapshot(
+        tmp_path,
+        T3,
+        {f"s{n:02d}.dev": {f"/{m}": gone for m in range(3)} for n in range(10)},
+    )
+
+    out = run_cli(monkeypatch, capsys, "status")[1].splitlines()
+    assert (
+        "and 15 more: 3 on s05.dev, 3 on s06.dev, 3 on s07.dev, …; indexwatch ui lists every page"
+        in out
+    )
+
+
+def test_status_counts_only_the_findings_no_root_cause_explains(
+    cfg, monkeypatch, capsys, tmp_path
+):
+    conf(cfg, tmp_path)
+    snap = put_snapshot(tmp_path, T3, {"a.dev": {"/x": {}, "/y": {}}})
+    conn = store.open_db(tmp_path / "data")
+    try:
+        store.replace_findings(
+            conn,
+            snap,
+            "a.dev",
+            output.absorb(
+                [
+                    output.fnd(
+                        "app-shell",
+                        "warning",
+                        "Page",
+                        "a.dev/set",
+                        "t",
+                        "a",
+                        members=["a.dev/x"],
+                    ),
+                    output.fnd("title-length", "warning", "Page", "a.dev/x", "t", "a"),
+                    output.fnd("title-length", "warning", "Page", "a.dev/y", "t", "a"),
+                ]
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    d = status(monkeypatch, capsys)[1]
+    assert d["sites"][0]["findings"] == {"error": 0, "warning": 2, "info": 0}
+    assert d["total"]["findings"]["warning"] == 2

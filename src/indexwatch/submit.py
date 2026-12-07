@@ -213,7 +213,10 @@ def banner(apply, stale_days):
 
 def site_place(url, site):
     """A sitemap or page URL without the scheme, and without the host too when it is on `site`."""
-    return output.short_place(output.short(url), urltools.bare(site).rstrip("/"))
+    # short_place decodes the raw place; escaping comes last, once, so a decoded "[" stays text in the markup
+    return escape(
+        output.short_place(urltools.bare(url), urltools.bare(site).rstrip("/"))
+    )
 
 
 def show_bing_submit(d):

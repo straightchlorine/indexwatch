@@ -679,3 +679,11 @@ def test_force_color_on_a_pipe_gives_plain_progress_lines(terminal):
     assert "\r" not in text and "\x1b" not in text
     assert text.split("\n")[:3] == ["start", "a", "b"]
     assert output.STATUS is None
+
+
+def test_short_decodes_percent_escapes_and_keeps_markup_safe():
+    assert (
+        output.short("https://a.dev/t/Avengers%3A_Doomsday")
+        == "a.dev/t/Avengers:_Doomsday"
+    )
+    assert output.short("https://a.dev/%5Bb%5D") == r"a.dev/\[b]"

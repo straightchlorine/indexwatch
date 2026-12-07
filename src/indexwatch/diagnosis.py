@@ -806,10 +806,27 @@ def rule_no_referrers(url, idx, page, site):
     return None
 
 
+def is_expected_redirect(url, target):
+    """True when a redirect only upgrades http to https and/or adds the slash after a bare host: nothing to fix."""
+    a, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(target)
+
+    return (
+        a.scheme.lower() in (b.scheme.lower(), "http")
+        and a.netloc.lower() == b.netloc.lower()
+        and (a.path or "/") == (b.path or "/")
+        and a.query == b.query
+    )
+
+
 def rule_redirect_target(url, idx, page, site):
-    """Where the redirect goes. Also runs for URLs outside the sitemaps."""
-    if state_of(idx) == "Page with redirect" and idx.get("googleCanonical"):
-        return f"redirects to {urltools.bare(idx['googleCanonical'])}", None, None
+    """Where the redirect goes. Also runs for URLs outside the sitemaps. Says nothing of an expected redirect."""
+    gc = idx.get("googleCanonical")
+    if (
+        state_of(idx) == "Page with redirect"
+        and gc
+        and not is_expected_redirect(url, gc)
+    ):
+        return f"redirects to {urltools.bare(gc)}", None, None
     return None
 
 
@@ -1061,6 +1078,13 @@ def known_url_groups(known, kanswers, site, patterns):
 
         idx = answer.get("indexStatusResult") or {}
         state = state_of(idx)
+        if (
+            state == "Page with redirect"
+            and idx.get("googleCanonical")
+            and is_expected_redirect(k["url"], idx["googleCanonical"])
+        ):
+            continue
+
         indexed = is_indexed(idx.get("verdict"), state)
         found = GOOGLE_STATES.get(state) or (QUIET_STATE if indexed else UNKNOWN_STATE)
         if found.url_severity is None:
