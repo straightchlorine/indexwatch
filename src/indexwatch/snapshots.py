@@ -961,6 +961,17 @@ def issues_doc(conn, snap, old, sites, host=None, members=False):
     return doc
 
 
+def chosen_host(arg, snap, sites):
+    """The host of a --site argument, None without one. Exits 2 when it is not among `sites`, those of `snap`."""
+    host = web.site_host(arg) if arg else None
+    if host is not None and host not in sites:
+        output.die(
+            f"{host} is not in snapshot {snap['id']} (sites: {', '.join(sites) or 'none'})"
+        )
+
+    return host
+
+
 def site_properties(sites, host):
     """Return the Search Console properties of `host` as a set, or None for all hosts."""
     return {(sites[host].get("google") or {}).get("property")} if host else None
@@ -973,11 +984,7 @@ def cmd_issues(a):
         snap, old = (done + [None, None])[:2]
 
         sites = store.sites(conn, snap["id"]) if snap else {}
-        host = web.site_host(a.site) if a.site else None
-        if snap and host is not None and host not in sites:
-            output.die(
-                f"{host} is not in snapshot {snap['id']} (sites: {', '.join(sites) or 'none'})"
-            )
+        host = chosen_host(a.site, snap, sites) if snap else None
 
         doc = (
             issues_doc(conn, snap, old, sites, host, not getattr(a, "json", False))

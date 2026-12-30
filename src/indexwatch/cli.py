@@ -24,6 +24,7 @@ from indexwatch import (
     snapshots,
     submit,
     sync,
+    triage,
     web,
 )
 
@@ -41,6 +42,7 @@ a first session, in this order:
   indexwatch ui                          browse the snapshots in the terminal
   indexwatch issues                      the findings of the latest snapshot in groups, with a suggested action
   indexwatch issues --all                every finding, also those a root cause explains
+  indexwatch triage -o FILE              every finding group labelled against the live HTML, with a default decision
   indexwatch import                      read the Search Console exports (Indexing > Pages) in ~/Downloads not read yet
   indexwatch import --refresh            ... then inspect its URLs again within the daily budget: how many are fixed
   indexwatch sites                       the sites the engines and the config know, and which are tracked
@@ -70,7 +72,7 @@ colors and bold switch off by themselves when piped; set NO_COLOR=1 for plain te
 
 exit codes:
   0  ran, nothing to act on
-  1  ran and found problems: an error finding, something worse, a failed submission, changes to make, import --refresh with URLs still bad
+  1  ran and found problems: an error finding, something worse, a failed submission, changes to make, triage rows to do, import --refresh with URLs still bad
   2  usage or setup error: missing key, bad config, a key the engine rejects, a sync or import started while another one runs, a file that is no export
   3  an API or the network failed, or lookups kept failing; 3 wins over 1, the JSON still has the findings
   130  interrupted (Ctrl-C)
@@ -213,6 +215,11 @@ def add_setup_commands(sub, add):
         default=200,
         help="check the first N sitemap URLs of a site, 0 = all (default %(default)s)",
     )
+    s.add_argument(
+        "--social",
+        action="store_true",
+        help="also check the Open Graph and Twitter card tags, and that each og:image resolves",
+    )
 
     c = add(
         sub,
@@ -332,6 +339,31 @@ def add_snapshot_commands(sub, add):
 
     s = add(
         sub,
+        "triage",
+        triage.cmd_triage,
+        "every finding group of the latest snapshot with a label and a default decision (reads the history and the live sites)\n"
+        "The label: LIVE (the live HTML has it), FIXED (gone from it), NEW (only in the live check), "
+        "ENGINE (not about the HTML: from Google, Bing, the URL list or the config), "
+        "SNAPSHOT (not checked live, or not completely enough to say that it is gone). The decision: FIX-REPO, BY-HAND, WAIT, IGNORE, ASK-OWNER, or JUDGE when no rule knows it.\n"
+        "Checks every sitemap page of each site with an error or warning, like check --social --limit 0: minutes on big sites. "
+        'For "Google names only X as linking here" it also reads the home page, and says when the home page links the page.\n'
+        "Exit 1 when a row needs doing now (any decision but IGNORE and WAIT).",
+    )
+    s.add_argument("--site", metavar="HOST", help="only this site")
+    s.add_argument(
+        "--no-live",
+        action="store_true",
+        help="read no site: page findings are labelled SNAPSHOT, and the home page is not looked at",
+    )
+    s.add_argument(
+        "-o",
+        "--output",
+        metavar="FILE",
+        help="write the table to FILE and print its path, line count and totals (not with --json)",
+    )
+
+    s = add(
+        sub,
         "import",
         reports.cmd_import,
         "read a Search Console Page indexing export into the history (reads the export; writes only its own files)\n"
@@ -392,12 +424,17 @@ def add_submit_commands(sub, add):
         sub,
         "submit",
         submit.cmd_submit,
-        "resubmit sitemaps to Bing and Google: only stale or pending ones, or all with --force (writes with --apply)",
+        "resubmit sitemaps to Bing and Google: only stale or pending ones, all with --force, or the one named with --sitemap (writes with --apply)",
     )
     s.add_argument(
         "--apply", action="store_true", help="actually submit (default is a dry run)"
     )
     s.add_argument("--force", action="store_true", help="resubmit every sitemap")
+    s.add_argument(
+        "--sitemap",
+        metavar="URL",
+        help="only this sitemap, stale or not: one that your sites declare",
+    )
     s.add_argument(
         "--stale-days",
         type=whole_number(0),

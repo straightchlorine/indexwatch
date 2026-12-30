@@ -50,6 +50,7 @@ STYLE = {
     "bing": "cyan",
     "apply": "bold green",  # the APPLY and DRY RUN banners
     "dry": "bold yellow",
+    "force": "bold red",  # the "forced" reason of a submission
 }
 THEME = Theme(STYLE)
 
@@ -413,6 +414,10 @@ CODES = {
     "viewport-missing": "no viewport meta",
     "img-alt-missing": "images without alt",
     "og-image-missing": "pages without og:image",
+    "og-missing": "missing Open Graph tags",
+    "og-mismatch": "Open Graph tags disagree with the page",
+    "og-image-broken": "og:image does not resolve to an image",
+    "twitter-missing": "no twitter:card",
     "jsonld-invalid": "JSON-LD does not parse",
     "robots-blocks-api": "robots.txt blocks the configured API",
     "robots-disallows-api": "robots.txt disallows an /api path",

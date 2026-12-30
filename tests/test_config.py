@@ -125,7 +125,7 @@ def test_submit_bing_only_does_not_report_google_missing(
     cfg()
     monkeypatch.setenv("BING_API_KEY", "k")
     monkeypatch.setattr(
-        submit, "plan_bing_submit", lambda a, urls, reserve: {"sitemaps": [], "urls": []}
+        submit, "plan_bing_submit", lambda *a: {"sitemaps": [], "urls": []}
     )
     code, out, _ = run_cli(monkeypatch, capsys, "submit", "--bing-only", "--json")
     assert code == 0 and json.loads(out)["not_connected"] == []

@@ -28,7 +28,8 @@ machine.
 
 - Checks a site without any account: status codes and redirects, noindex,
   canonicals, robots.txt, sitemap dates, icons, and pages with little text
-  before JavaScript runs
+  before JavaScript runs; with `--social`, also the Open Graph and Twitter card
+  tags and whether each `og:image` loads
 - Asks Google's URL inspection and Bing Webmaster about every page, within
   Google's 2000 inspections a day and Bing's throttling; a large site is
   covered over several days
@@ -42,8 +43,9 @@ machine.
 - Reads the Page indexing report you export from Search Console
   (`indexwatch import`), and with `--refresh` asks Google again about its URLs
   after you deploy a fix
-- Resubmits stale sitemaps to Bing and Google and submits URLs to Bing; these
-  are dry runs until you add `--apply`, and every write is logged
+- Resubmits stale sitemaps to Bing and Google, or only the one you name with
+  `submit --sitemap URL`, and submits URLs to Bing; these are dry runs until you
+  add `--apply`, and every write is logged
 - A terminal UI on the stored snapshots, which needs no network
 - `--json` on every command but `ui`, and fixed exit codes, for scripts and cron
 
@@ -101,6 +103,12 @@ Toward Google and Bing everything is read-only, except `submit --apply`,
 
 `indexwatch --help` lists every command, the files it uses, the exit codes and
 the environment variables.
+
+`indexwatch triage -o FILE` writes every finding group of the latest snapshot
+with a label (still in the live HTML, fixed since, new, not checked, or not about
+the HTML) and a default decision. An AI agent can run that pass, read-only, from
+`skills/indexwatch/SKILL.md` (a Claude Code skill: copy or link the folder into
+`~/.claude/skills/`).
 
 ## Configuration
 

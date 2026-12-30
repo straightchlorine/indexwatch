@@ -100,6 +100,7 @@ LAYERS = {
     "sync": 8,
     "reports": 8,
     "tui_data": 8,
+    "triage": 8,
     "connect": 9,
     "doctor": 9,
     "tui": 9,

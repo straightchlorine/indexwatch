@@ -1101,3 +1101,155 @@ def test_one_url_sitemap_says_1_url_not_1_urls():
     f = audit.sitemap_findings("a.dev/s.xml", [("https://a.dev/", "")])
 
     assert f[0]["finding"] == "1 of 1 URL has no lastmod"
+
+
+SOCIAL = (
+    '<meta property="og:title" content="Shared title">'
+    '<meta property="og:description" content="Shared description">'
+    '<meta property="og:url" content="https://example.com/a">'
+    '<meta property="og:site_name" content="Example">'
+    '<meta property="og:image" content="https://example.com/og.png">'
+    '<meta property="og:locale" content="en_US">'
+    '<meta name="twitter:card" content="summary_large_image">'
+)
+
+PAGE_META = (
+    "<title>Shared title</title>"
+    '<meta name="description" content="Shared description">'
+    f'<link rel="canonical" href="{PAGE}">'
+)
+
+PNG = {"https://example.com/og.png": (200, {"content-type": "image/png"}, b"png")}
+
+
+def social(monkeypatch, head, images=None, url=PAGE):
+    table = {url: (200, {"content-type": "text/html"}, html(head))}
+    table.update(images or {})
+    fake_net(monkeypatch, table)
+    config.CFG.setdefault("min_words", 0)
+    return audit.social_findings({url: audit.audit_page(url)[2]})
+
+
+def test_complete_open_graph_and_twitter_tags_pass(monkeypatch):
+    assert social(monkeypatch, PAGE_META + SOCIAL, PNG) == []
+
+
+def test_missing_open_graph_tags_are_listed(monkeypatch):
+    (x,) = [
+        x for x in social(monkeypatch, "<title>x</title>") if x["code"] == "og-missing"
+    ]
+    assert x["finding"] == (
+        "missing og:title, og:description, og:url, og:site_name, og:locale"
+    )
+    assert x["severity"] == "warning"
+
+
+def test_open_graph_that_disagrees_with_the_page_is_noted(monkeypatch):
+    head = (
+        "<title>Page title</title>"
+        '<meta name="description" content="Page description">'
+        f'<link rel="canonical" href="{PAGE}">' + SOCIAL
+    )
+    (x,) = [x for x in social(monkeypatch, head, PNG) if x["code"] == "og-mismatch"]
+    assert "og:title differs from the title" in x["finding"]
+    assert "og:description differs from the description" in x["finding"]
+    assert x["severity"] == "info"
+
+
+def test_og_url_must_match_the_canonical(monkeypatch):
+    head = PAGE_META + SOCIAL.replace(
+        'content="https://example.com/a"', 'content="https://example.com/b"'
+    )
+    (x,) = [x for x in social(monkeypatch, head, PNG) if x["code"] == "og-mismatch"]
+    assert "og:url differs from the canonical" in x["finding"]
+
+
+def test_relative_og_url_is_resolved_against_the_page(monkeypatch):
+    head = PAGE_META + SOCIAL.replace('content="https://example.com/a"', 'content="/a"')
+    assert not [x for x in social(monkeypatch, head, PNG) if x["code"] == "og-mismatch"]
+
+
+def test_og_url_equal_to_a_canonical_on_another_page_is_no_mismatch(monkeypatch):
+    head = (PAGE_META + SOCIAL).replace(PAGE, "https://example.com/main")
+    assert not [x for x in social(monkeypatch, head, PNG) if x["code"] == "og-mismatch"]
+
+
+def test_malformed_og_addresses_do_not_end_the_run(cfg, monkeypatch):
+    cfg("")
+    head = PAGE_META + SOCIAL.replace("https://example.com/", "http://[")
+    serve(monkeypatch, {PAGE: (200, html(head).encode(), HTMLH)})
+
+    found = audit.social_findings({PAGE: audit.audit_page(PAGE)[2]})
+
+    assert [x["finding"] for x in found] == [
+        "og:url differs from the canonical",
+        "og:image is not an http(s) URL: http://[og.png",
+    ]
+
+
+def test_one_meta_tag_can_be_the_description_and_og_description(monkeypatch):
+    head = PAGE_META.replace(
+        'name="description"', 'name="description" property="og:description"'
+    ) + SOCIAL.replace(
+        '<meta property="og:description" content="Shared description">', ""
+    )
+    assert social(monkeypatch, head, PNG) == []
+
+
+@pytest.mark.parametrize("status", [0, 429, 500])
+def test_an_og_image_that_gave_no_answer_is_not_called_broken(monkeypatch, status):
+    images = {"https://example.com/og.png": (status, {}, "")}
+    assert social(monkeypatch, PAGE_META + SOCIAL, images) == []
+
+
+def test_broken_og_image_is_reported(monkeypatch):
+    (x,) = [
+        x
+        for x in social(monkeypatch, PAGE_META + SOCIAL)
+        if x["code"] == "og-image-broken"
+    ]
+    assert "answers HTTP 404" in x["finding"]
+    assert x["severity"] == "warning"
+
+
+def test_a_broken_image_is_fetched_once_and_reported_for_each_page(cfg, monkeypatch):
+    cfg("")
+    other = "https://example.com/b"
+    pages = {u: (200, html(PAGE_META + SOCIAL).encode(), HTMLH) for u in (PAGE, other)}
+    seen = serve(monkeypatch, pages)
+
+    found = audit.social_findings({u: audit.audit_page(u)[2] for u in pages})
+
+    broken = [x["where"] for x in found if x["code"] == "og-image-broken"]
+    assert broken == ["example.com/a", "example.com/b"]
+    assert seen.count("https://example.com/og.png") == 1
+
+
+def test_og_image_that_is_not_an_image_is_reported(monkeypatch):
+    (x,) = [
+        x
+        for x in social(
+            monkeypatch,
+            PAGE_META + SOCIAL,
+            {"https://example.com/og.png": (200, {"content-type": "text/html"}, b"x")},
+        )
+        if x["code"] == "og-image-broken"
+    ]
+    assert "not an image" in x["finding"]
+
+
+@pytest.mark.parametrize("image", ["data:image/png;base64,AA", ""])
+def test_og_image_that_is_not_an_http_url_is_reported(monkeypatch, image):
+    head = PAGE_META + SOCIAL.replace(
+        'content="https://example.com/og.png"', f'content="{image}"'
+    )
+    (x,) = [x for x in social(monkeypatch, head) if x["code"] == "og-image-broken"]
+    assert "not an http(s) URL" in x["finding"]
+
+
+def test_missing_twitter_card_is_noted(monkeypatch):
+    head = PAGE_META + SOCIAL.replace(
+        '<meta name="twitter:card" content="summary_large_image">', ""
+    )
+    (x,) = [x for x in social(monkeypatch, head, PNG) if x["code"] == "twitter-missing"]
+    assert x["severity"] == "info"

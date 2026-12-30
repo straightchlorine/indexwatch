@@ -245,3 +245,46 @@ def test_an_unreachable_site_says_to_check_the_address_and_nothing_else(
     text = " ".join(out.split())
     assert "Check the address and that the site is up, then run check again." in text
     assert "Next:" not in text and "Fix the errors" not in text
+
+
+def test_check_social_flag_is_opt_in(bare_env, monkeypatch, capsys):
+    serve(monkeypatch, world(["/"]))
+
+    _, out, _ = run_cli(monkeypatch, capsys, "check", "a.dev", "--json")
+    plain = {x["code"] for x in json.loads(out)["sites"][0]["findings"]}
+    assert not plain & {"og-missing", "og-image-broken", "twitter-missing"}
+
+    _, out, _ = run_cli(monkeypatch, capsys, "check", "a.dev", "--social", "--json")
+    social = {x["code"] for x in json.loads(out)["sites"][0]["findings"]}
+    assert {"og-missing", "og-image-broken", "twitter-missing"} <= social
+
+
+PAGE_LOST = {"https://a.dev/a": (503, b"busy")}
+ROBOTS_LOST = {"https://a.dev/robots.txt": (503, b"busy")}
+SITEMAP_GONE = {
+    "https://a.dev/robots.txt": b"User-agent: *",
+    "https://a.dev/s.xml": (404, b""),
+}
+
+
+@pytest.mark.parametrize(
+    "broken, argv, complete",
+    [
+        ({}, [], True),
+        ({}, ["--limit", "1"], False),
+        (PAGE_LOST, [], False),
+        (ROBOTS_LOST, [], False),
+        (SITEMAP_GONE, [], False),
+        ({"https://a.dev/s.xml": (500, b"")}, [], False),
+        ({"https://a.dev/i.png": (503, b"")}, [], False),
+    ],
+)
+def test_check_is_complete_only_when_every_page_was_read_and_nothing_failed(
+    cfg, monkeypatch, capsys, broken, argv, complete
+):
+    cfg("")
+    serve(monkeypatch, {**world(["/", "/a"]), **broken})
+
+    _, out, _ = run_cli(monkeypatch, capsys, "check", "a.dev", "--json", *argv)
+
+    assert json.loads(out)["sites"][0]["complete"] is complete

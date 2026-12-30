@@ -230,6 +230,7 @@ def sub_args(**kw):
             "apply": False,
             "force": False,
             "stale_days": 30,
+            "sitemap": None,
             "bing_only": True,
             "google_only": False,
             "json": True,

@@ -3,6 +3,7 @@
 import datetime
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -19,6 +20,8 @@ from indexwatch import (
     urltools,
     web,
 )
+
+NAMED = "named with --sitemap"  # the reason to submit a sitemap that is fresh
 
 
 def send(name, method, body):
@@ -41,9 +44,25 @@ def send(name, method, body):
     return res
 
 
-def plan_bing_submit(a, urls, reserve):
+def named_sitemap(arg):
+    """The sitemap `arg` names, with or without its scheme, among those the sites declare. Exits 2 when none is it."""
+    declared = dict.fromkeys(
+        sm for site in engines.all_sites() for sm in web.sitemaps_of(site)
+    )
+    for sm in declared:
+        if urltools.bare(sm) == urltools.bare(arg.strip()):
+            return sm
+
+    output.die(
+        f"{arg or 'an empty name'} is not a sitemap of your sites. They declare:\n  "
+        + ("\n  ".join(declared) or "none")
+        + "".join(f"\nfailed: {x}" for x in output.FAILS)
+    )
+
+
+def plan_bing_submit(a, urls, reserve, only=None):
     """Work out (and with --apply do) the Bing sitemap submissions, and with `urls` the URL submissions, which
-    leave `reserve` of the day's quota unused."""
+    leave `reserve` of the day's quota unused. With `only`, no other sitemap is submitted."""
     sites = bing_api.bing_sites()
     name = output.command_name(a)
 
@@ -60,7 +79,7 @@ def plan_bing_submit(a, urls, reserve):
         "checking sitemaps"
     ):  # the URL lookups update the same line
         for site in sites:
-            d["sitemaps"] += plan_sitemaps(a, name, site)
+            d["sitemaps"] += plan_sitemaps(a, name, site, only)
             if urls:
                 d["urls"].append(plan_urls(a, name, site, reserve, stop))
 
@@ -68,8 +87,15 @@ def plan_bing_submit(a, urls, reserve):
     return d
 
 
-def plan_sitemaps(a, name, site):
-    """The rows for the sitemaps of a site that Bing should read again; with --apply each is submitted."""
+def plan_sitemaps(a, name, site, only=None):
+    """The rows for the sitemaps of a site that Bing should read again; with --apply each is submitted.
+    With `only`, the row of that sitemap, fresh or not."""
+    sitemaps = web.sitemaps_of(site)
+    if only:
+        sitemaps = [sm for sm in sitemaps if sm == only]
+        if not sitemaps:
+            return []
+
     rows, feeds_ok = bing_api.bing_ok("GetFeeds", siteUrl=site)
     if not feeds_ok:
         return [
@@ -84,8 +110,8 @@ def plan_sitemaps(a, name, site):
     feeds = {f["Url"]: f for f in rows}
 
     planned = []
-    for sm in web.sitemaps_of(site):
-        if why := sitemap_reason(a, feeds.get(sm)):
+    for sm in sitemaps:
+        if why := sitemap_reason(a, feeds.get(sm)) or (NAMED if only else None):
             result = (
                 send(name, "SubmitFeed", {"siteUrl": site, "feedUrl": sm})
                 if a.apply
@@ -293,18 +319,35 @@ def fmt_result(res):
     )
 
 
+def force_reason(text):
+    """A reason as a table cell. The reason "--force" shows as a bold red "forced"."""
+    return "[force]forced[/]" if text == "--force" else escape(text)
+
+
+LANG_SITEMAP = re.compile(r"/([a-z]{2}(?:-[A-Za-z]{2})?)/(?=[^/\[]*sitemap[^/\[]*\.xml)")
+
+
+def sitemap_cell(markup):
+    """A sitemap cell with the language folder of a per-language sitemap in bold, such as the en in /en/sitemap.xml."""
+    return LANG_SITEMAP.sub(r"/[strong]\1[/]/", markup)
+
+
 def show_results(rows, cols):
     """Table of planned submissions; cols are data keys."""
     t = output.table(*cols)
     for r in rows:
         t.add_row(
             *(
-                site_place(r[c], r["site"])
+                sitemap_cell(site_place(r[c], r["site"]))
                 if c == "sitemap" and "site" in r
+                else sitemap_cell(output.short(r[c]))
+                if c == "sitemap"
                 else output.short(r[c])
-                if c in ("site", "sitemap")
+                if c == "site"
                 else fmt_result(r[c])
                 if c == "result"
+                else force_reason(r[c])
+                if c == "reason"
                 else escape(r[c])
                 for c in cols
             )
@@ -375,19 +418,26 @@ def send_google(svc, prop, sitemap):
     return res
 
 
-def plan_google_submit(a, svc, known, sites):
+def plan_google_submit(a, svc, known, sites, only=None):
     """(the rows for the Google sitemaps to read again, the sites with no Search Console property); with --apply
-    each row is submitted. known = {property: {sitemap: its Search Console row}}, sites = google_sites()."""
+    each row is submitted. known = {property: {sitemap: its Search Console row}}, sites = google_sites().
+    With `only`, the row of that sitemap, fresh or not."""
     rows, no_property = [], []
     # each result is shown in the table afterwards and recorded in writes.log; meanwhile it passes on the status line
     with output.live_progress("Google: checking sitemaps"):
         for site, sitemaps, prop in sites:
+            if only:
+                sitemaps = [sm for sm in sitemaps if sm == only]
+                if not sitemaps:
+                    continue
+
             if prop is None:
                 no_property.append(urltools.bare(site).rstrip("/"))
                 continue
 
             for sm in sitemaps:
-                if why := google_sitemap_reason(a, known[prop].get(sm)):
+                why = google_sitemap_reason(a, known[prop].get(sm))
+                if why := why or (NAMED if only else None):
                     res = send_google(svc, prop, sm) if a.apply else None
                     rows.append({"sitemap": sm, "reason": why, "result": res})
 
@@ -412,7 +462,7 @@ def show_submit(d, a):
         )
         if rows is not None
     ]
-    if shown and not any(rows for _, rows in shown):
+    if shown and not d["sitemap"] and not any(rows for _, rows in shown):
         output.out.print("\n[good]Every sitemap is fresh. Nothing to submit.[/]")
     else:
         for name, rows in shown:
@@ -424,12 +474,17 @@ def show_submit(d, a):
 
 def show_engine(d, name, rows):
     """One engine's section of `submit`: its header, then its table, or that it has nothing to submit."""
+    nothing = (
+        "[unsure]The sitemap is on no site of this engine: not submitted.[/]"
+        if d["sitemap"]
+        else "[good]Every sitemap is fresh.[/]"
+    )
     if name == "bing":
         output.out.print("\n[bing]BING[/]")
         if rows:
             show_results(rows, ("site", "sitemap", "reason", "result"))
         else:
-            output.out.print("[good]Every sitemap is fresh.[/]")
+            output.out.print(nothing)
         return
 
     note = (
@@ -442,7 +497,7 @@ def show_engine(d, name, rows):
     if rows:
         show_results(rows, ("sitemap", "reason", "result"))
     else:
-        output.out.print("[good]Every sitemap is fresh.[/]")
+        output.out.print(nothing)
 
 
 def chosen_engines(a):
@@ -477,6 +532,7 @@ def cmd_submit(a):
     """Resubmit sitemaps to Bing and Google (dry run unless --apply)."""
     d = {
         "apply": a.apply,
+        "sitemap": None,
         "bing": None,
         "google": None,
         "no_property": [],
@@ -484,6 +540,8 @@ def cmd_submit(a):
     }
 
     do_bing, do_google, d["not_connected"] = chosen_engines(a)
+    if a.sitemap is not None:
+        d["sitemap"] = named_sitemap(a.sitemap)
 
     if do_google:  # a config problem must fail before the first write, so Google is set up before Bing submits anything
         svc = google_api.gsc(write=a.apply)
@@ -494,13 +552,14 @@ def cmd_submit(a):
         }
 
     if do_bing:
-        d["bing"] = plan_bing_submit(a, False, 5)
+        d["bing"] = plan_bing_submit(a, False, 5, d["sitemap"])
     if do_google:
-        d["google"], d["no_property"] = plan_google_submit(a, svc, known, sites)
+        d["google"], d["no_property"] = plan_google_submit(
+            a, svc, known, sites, d["sitemap"]
+        )
 
-    bad = failed(
-        (d["bing"] or {"sitemaps": [], "urls": []})["sitemaps"] + (d["google"] or [])
-    )
+    rows = (d["bing"] or {"sitemaps": []})["sitemaps"] + (d["google"] or [])
+    bad = failed(rows) or (d["sitemap"] and not rows)
     return output.finish(a, d, lambda doc: show_submit(doc, a), 1 if bad else 0)
 
 

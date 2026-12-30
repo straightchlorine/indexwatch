@@ -5,10 +5,10 @@ import io
 import json
 
 import pytest
-from helpers import FakeBing, sub_args, submit_setup
+from helpers import FakeBing, run_cli, sub_args, submit_setup
 from rich.console import Console
 
-from indexwatch import bing_api, config, google_api, output, submit, web
+from indexwatch import bing_api, config, engines, google_api, output, submit, web
 
 pytestmark = pytest.mark.usefixtures("engines_connected")
 
@@ -220,3 +220,150 @@ def test_a_place_in_the_plan_is_decoded_once_and_stays_text():
     Console(file=io.StringIO()).print(
         submit.site_place("https://a.dev/[/]x", "https://a.dev/")
     )  # no MarkupError
+
+
+def test_submit_sitemap_sends_that_one_only_even_when_it_is_fresh(
+    cfg, monkeypatch, capsys
+):
+    cfg("")
+    fb = FakeBing()
+    submit_setup(monkeypatch, fb)
+    monkeypatch.setattr(engines, "all_sites", bing_api.bing_sites)
+    monkeypatch.setattr(config, "TODAY", datetime.date(2026, 11, 13))
+    monkeypatch.setattr(bing_api, "day", lambda s: datetime.date(2026, 11, 10))
+
+    a = sub_args(sitemap="b.dev/old.xml", apply=True)  # crawled 3 days ago: fresh
+    assert submit.cmd_submit(a) == 0
+
+    assert [c[1]["feedUrl"] for c in fb.submits()] == ["https://b.dev/old.xml"]
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["sitemap"] == "https://b.dev/old.xml"
+    assert [x["reason"] for x in doc["bing"]["sitemaps"]] == ["named with --sitemap"]
+
+
+def test_submit_sitemap_sends_google_that_one_only(cfg, monkeypatch, capsys):
+    cfg("")
+    submit_setup(monkeypatch, FakeBing())
+    monkeypatch.setattr(engines, "all_sites", lambda: ["https://b.dev/"])
+    monkeypatch.setattr(config, "google_connected", lambda: True)
+    monkeypatch.setattr(google_api, "gsc", lambda write=False: None)
+    monkeypatch.setattr(google_api, "gsc_props", lambda svc: [])
+    monkeypatch.setattr(google_api, "property_of", lambda url, props: "sc-domain:b.dev")
+    monkeypatch.setattr(google_api, "gsc_sitemaps", lambda svc, prop: [])
+    sent = []
+    monkeypatch.setattr(
+        submit, "send_google", lambda svc, prop, sm: sent.append(sm) or "submitted"
+    )
+
+    def run(*argv):
+        sent.clear()
+        argv = ["submit", "--google-only", "--apply", *argv]
+        return run_cli(monkeypatch, capsys, *argv)[0], list(sent)
+
+    both = ["https://b.dev/old.xml", "https://b.dev/new.xml"]
+    assert run() == (0, both)
+    assert run("--sitemap", "https://b.dev/new.xml") == (0, both[1:])
+    assert run("--sitemap", "") == (2, [])  # an unset variable in a script
+
+
+def test_a_sitemap_that_could_not_be_looked_up_says_what_failed(
+    cfg, monkeypatch, capsys
+):
+    cfg("")
+    submit_setup(monkeypatch, FakeBing())
+    monkeypatch.setattr(engines, "all_sites", lambda: ["https://b.dev/"])
+    monkeypatch.setattr(web, "sitemaps_of", lambda site: [])
+    output.FAILS.append("fetch b.dev/robots.txt: HTTP 503")
+
+    with pytest.raises(SystemExit):
+        submit.cmd_submit(sub_args(sitemap="b.dev/old.xml"))
+
+    assert "failed: fetch b.dev/robots.txt: HTTP 503" in capsys.readouterr().err
+
+
+def test_submit_sitemap_that_no_site_declares_exits_2_and_sends_nothing(
+    cfg, monkeypatch, capsys
+):
+    cfg("")
+    fb = FakeBing()
+    submit_setup(monkeypatch, fb)
+    monkeypatch.setattr(engines, "all_sites", bing_api.bing_sites)
+
+    with pytest.raises(SystemExit) as e:
+        submit.cmd_submit(sub_args(sitemap="https://b.dev/typo.xml", apply=True))
+
+    assert e.value.code == 2 and fb.submits() == []
+    err = capsys.readouterr().err
+    assert "b.dev/typo.xml is not a sitemap of your sites" in err
+    assert "https://b.dev/old.xml" in err
+
+
+def test_google_plans_the_named_sitemap_only(cfg):
+    cfg("")
+    prop, fresh = "sc-domain:a.dev", {"lastDownloaded": str(config.TODAY)}
+    sites = [
+        ("https://a.dev/", ["https://a.dev/s.xml", "https://a.dev/t.xml"], prop),
+        ("https://b.dev/", ["https://b.dev/s.xml"], None),
+    ]
+    known = {prop: {"https://a.dev/s.xml": fresh, "https://a.dev/t.xml": fresh}}
+
+    def plan(only):
+        return submit.plan_google_submit(sub_args(), None, known, sites, only)
+
+    assert plan("https://a.dev/t.xml") == (
+        [
+            {
+                "sitemap": "https://a.dev/t.xml",
+                "reason": "named with --sitemap",
+                "result": None,
+            }
+        ],
+        [],
+    )
+    assert plan("https://b.dev/s.xml") == ([], ["b.dev"])
+    assert plan(None) == ([], ["b.dev"])
+
+
+def test_a_named_sitemap_on_no_site_of_the_engine_is_not_called_fresh(
+    cfg, monkeypatch, capsys
+):
+    cfg("")
+    submit_setup(monkeypatch, FakeBing())
+    monkeypatch.setattr(engines, "all_sites", lambda: ["https://b.dev/"])
+    monkeypatch.setattr(bing_api, "bing_sites", lambda: ["https://a.dev/"])
+
+    assert submit.cmd_submit(sub_args(sitemap="b.dev/old.xml", json=False)) == 1
+
+    out = capsys.readouterr().out
+    assert "on no site of this engine: not submitted" in out and "fresh" not in out
+
+
+def test_force_shows_as_bold_red_forced_and_the_language_folder_is_bold(monkeypatch):
+    con = output.console(force_terminal=True, file=io.StringIO(), width=100)
+    monkeypatch.setattr(output, "out", con)
+
+    submit.show_results(
+        [
+            {
+                "site": "https://a.example.test/",
+                "sitemap": "https://a.example.test/en/sitemap.xml",
+                "reason": "--force",
+                "result": None,
+            },
+            {
+                "site": "https://a.example.test/",
+                "sitemap": "https://a.example.test/sitemap.xml",
+                "reason": "pending",
+                "result": None,
+            },
+        ],
+        ("site", "sitemap", "reason", "result"),
+    )
+
+    lines = con.file.getvalue().splitlines()
+    forced = next(line for line in lines if "forced" in line)
+    plain = next(line for line in lines if "pending" in line)
+    assert "--force" not in forced
+    assert "\x1b[1;31mforced" in forced
+    assert "/\x1b[1men\x1b[0m/sitemap.xml" in forced
+    assert "\x1b[" not in plain.split("|")[2]

@@ -39,7 +39,8 @@ class PageFacts(HTMLParser):
         self.imgs_no_alt = 0
         self.noindex = False
         self.viewport = False
-        self.og_image = False
+        self.og = {}
+        self.twitter = {}
 
         self.ld = []
         self._in = None
@@ -56,10 +57,13 @@ class PageFacts(HTMLParser):
         self.hreflang = []
 
     def resolve(self, href):
-        """`href` made absolute against the page URL and its <base href>."""
-        return urllib.parse.urljoin(
-            urllib.parse.urljoin(self.url, self.base or ""), href
-        )
+        """`href` made absolute against the page URL and its <base href>; a malformed one is returned as it is."""
+        try:
+            return urllib.parse.urljoin(
+                urllib.parse.urljoin(self.url, self.base or ""), href
+            )
+        except ValueError:
+            return href
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -90,16 +94,25 @@ class PageFacts(HTMLParser):
             self._in, self._buf = tag, ""
 
     def _meta(self, a):
-        """The description, robots, viewport and og:image of one <meta> tag."""
-        n, p = (a.get("name") or "").lower(), a.get("property")
-        if n == "description":
-            self.desc = output.printable(a.get("content") or "")
-        elif n in ("robots", "googlebot", "bingbot") and noindex(a.get("content") or ""):
+        """The description, robots, viewport, Open Graph and Twitter card of one <meta> tag."""
+        name = (a.get("name") or "").lower()
+        prop = (a.get("property") or "").lower()
+        content = output.printable(a.get("content") or "")
+        if prop.startswith("og:"):
+            self.og.setdefault(prop, content)
+
+        card = name if name.startswith("twitter:") else prop
+        if card.startswith("twitter:"):
+            self.twitter.setdefault(card, content)
+
+        if name == "description":
+            self.desc = content
+        elif name in ("robots", "googlebot", "bingbot") and noindex(
+            a.get("content") or ""
+        ):
             self.noindex = True
-        elif n == "viewport":
+        elif name == "viewport":
             self.viewport = True
-        elif p == "og:image":
-            self.og_image = True
 
     def _link(self, a):
         """The canonical, hreflang alternate or icon of one <link> tag; a canonical link is nothing else."""
@@ -703,7 +716,7 @@ def note_page(extras, u, p):
     extras["icons"].setdefault(host, {}).update(dict.fromkeys(p.icons))
     if p.icon_inline:
         extras["inline"].add(host)
-    if not p.og_image:
+    if "og:image" not in p.og:
         extras["no_og"].setdefault(host, []).append(urltools.bare(u))
 
 
@@ -719,6 +732,115 @@ def og_findings(extras):
         )
         for host, ws in extras["no_og"].items()
     ]
+
+
+# The Open Graph tags a page meant for sharing should carry. og:image is left out:
+# og-image-missing reports it, in check and sync alike, so a snapshot and a live check name it the same way.
+SOCIAL_REQUIRED = (
+    "og:title",
+    "og:description",
+    "og:url",
+    "og:site_name",
+    "og:locale",
+)
+
+
+def social_findings(pages):
+    """Opt-in Open Graph and Twitter card findings for pages that answered 200, and whether each og:image resolves.
+    `pages` maps a page URL to its PageFacts. An image shared by several pages is fetched once."""
+    f, images = [], {}
+    for u, p in pages.items():
+        w = urltools.bare(u)
+        missing = [tag for tag in SOCIAL_REQUIRED if not (p.og.get(tag) or "").strip()]
+        if missing:
+            f.append(
+                output.fnd(
+                    "og-missing",
+                    "warning",
+                    "Page",
+                    w,
+                    "missing " + ", ".join(missing),
+                    "add them for link previews in social apps and chat",
+                )
+            )
+
+        differs = []
+        if p.og.get("og:title") and p.title and p.og["og:title"] != p.title:
+            differs.append("og:title differs from the title")
+        if p.og.get("og:description") and p.desc and p.og["og:description"] != p.desc:
+            differs.append("og:description differs from the description")
+        og_url = (p.og.get("og:url") or "").strip()
+        if og_url and not urltools.same_page(p.resolve(og_url), p.canonical or u):
+            differs.append("og:url differs from the canonical")
+        if differs:
+            f.append(
+                output.fnd(
+                    "og-mismatch",
+                    "info",
+                    "Page",
+                    w,
+                    "; ".join(differs),
+                    "keep the Open Graph tags equal to the page's title, description and canonical",
+                )
+            )
+
+        if not (p.twitter.get("twitter:card") or "").strip():
+            f.append(
+                output.fnd(
+                    "twitter-missing",
+                    "info",
+                    "Page",
+                    w,
+                    "no twitter:card",
+                    "add summary_large_image, or summary, for X and Slack previews",
+                )
+            )
+
+        if "og:image" in p.og:
+            image = p.og["og:image"].strip()
+            url = p.resolve(image) if image else ""
+            if urltools.is_url(url):
+                images.setdefault(url, []).append(w)
+            else:
+                f.append(
+                    output.fnd(
+                        "og-image-broken",
+                        "warning",
+                        "Page",
+                        w,
+                        f"og:image is not an http(s) URL: {image or '(empty)'}",
+                        "use an absolute URL to an image that answers 200",
+                    )
+                )
+
+    for url, where in images.items():
+        st, _, hd, _ = web.fetch_full(url, limit=0)
+        ctype = hd.get("content-type", "").split(";")[0].strip().lower()
+        if (
+            st == 0 or st == 429 or st >= 500
+        ):  # no answer: fetch_full recorded it in FAILS
+            continue
+
+        if st != 200:
+            why = f"answers HTTP {st}"
+        elif not ctype.startswith("image/"):
+            why = f"is {ctype or 'no content type'}, not an image"
+        else:
+            continue
+
+        for w in where:
+            f.append(
+                output.fnd(
+                    "og-image-broken",
+                    "warning",
+                    "Page",
+                    w,
+                    f"og:image {why}: {urltools.bare(url)}",
+                    "point og:image at a 1200x630 image that answers 200",
+                )
+            )
+
+    return f
 
 
 def rule_app_shell(pages):
@@ -790,9 +912,11 @@ def cross_findings(pages):
     return f
 
 
-def audit_findings(urls, guess_api=True):
-    """Audit the live HTML of urls and return the page, host and cross-page findings."""
-    f, extras, facts = [], new_extras(), {}
+def audit_findings(urls, guess_api=True, social=False, read=None):
+    """Audit the live HTML of urls and return the page, host and cross-page findings.
+    With `social`, also check the Open Graph and Twitter card tags and that each og:image resolves.
+    `read` gets the place of each page that answered."""
+    f, extras, facts, pages = [], new_extras(), {}, {}
     start = time.monotonic()
     with output.status("auditing pages") as st:
         for n, u in enumerate(urls, 1):
@@ -801,12 +925,17 @@ def audit_findings(urls, guess_api=True):
             )
 
             if got := audit_page(u):
+                if read is not None:
+                    read.append(urltools.bare(u))
                 facts[u] = got[0]
                 f += got[1]
                 if got[2]:
                     note_page(extras, u, got[2])
+                    if social:
+                        pages[u] = got[2]
 
-    f += og_findings(extras) + cross_findings(facts)
+    f += og_findings(extras) + (social_findings(pages) if social else [])
+    f += cross_findings(facts)
 
     with output.status("checking robots.txt and icons"):
         for base in dict.fromkeys(urltools.origin(u) for u in urls):
@@ -896,17 +1025,21 @@ def sitemap_findings(sm, rows):
     ]
 
 
-def check_site(base, page, limit):
-    """The plain-data result of `check` for one site: one page, or the pages of its sitemaps."""
+def check_site(base, page, limit, social=False, read=None):
+    """The plain-data result of `check` for one site: one page, or the pages of its sitemaps.
+    `complete` says that every page of its sitemaps was checked and no fetch failed. `read` is filled as in
+    audit_findings."""
     doc = {
         "site": base,
         "reachable": True,
         "pages_total": 0,
         "pages_checked": 0,
+        "complete": False,
         "sitemaps": [],
     }
 
-    first = len(output.FAILS)
+    before = list(output.FAILS)
+    first = len(before)
     if web.fetch_full(base + "/robots.txt")[0] == 0:  # status 0 means no answer at all
         why = re.sub(
             r"^fetch \S+: ",
@@ -918,9 +1051,9 @@ def check_site(base, page, limit):
         output.FAILS.append(f"{urltools.bare(base)}: cannot connect: {why}")
         return {**doc, "reachable": False, **output.findings_doc([])}
 
-    findings, urls = [], [page]
+    findings, urls, failed = [], [page], []
     if not page:
-        failed, urls = [], []
+        urls = []
         for sm, rows in web.site_sitemaps(base + "/", failed):
             if rows is None:
                 findings += missing_findings([base])
@@ -933,7 +1066,10 @@ def check_site(base, page, limit):
     doc["pages_total"] = len(urls)
     todo = urls[:limit] if limit else urls
     doc["pages_checked"] = len(todo)
-    findings += audit_findings(todo, guess_api=False)
+    findings += audit_findings(todo, guess_api=False, social=social, read=read)
+    doc["complete"] = bool(
+        doc["sitemaps"] and todo == urls and not failed and output.FAILS == before
+    )
 
     return {**doc, **output.findings_doc(findings)}
 
@@ -947,7 +1083,9 @@ def cmd_check(a):
     ]  # parse every argument before the first fetch
 
     d = {
-        "sites": [check_site(base, page, a.limit) for base, page in targets],
+        "sites": [
+            check_site(base, page, a.limit, social=a.social) for base, page in targets
+        ],
         "connected": {
             "bing": config.bing_connected(),
             "google": config.google_connected(),
