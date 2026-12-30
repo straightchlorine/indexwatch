@@ -46,7 +46,7 @@ NS = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
         "<lastmod>2026-01-02</lastmod></url></urlset>",
         f"<urlset {NS}><!-- <url><loc>https://a.dev/old</loc></url> -->"
         "<url><loc>https://a.dev/x</loc><lastmod>2026-01-02</lastmod></url></urlset>",
-        f'﻿<?xml version="1.0" encoding="UTF-8"?>\n<urlset {NS}><url><loc>https://a.dev/x</loc>'
+        f'\ufeff<?xml version="1.0" encoding="UTF-8"?>\n<urlset {NS}><url><loc>https://a.dev/x</loc>'
         "<lastmod>2026-01-02</lastmod></url></urlset>",
     ],
 )
@@ -319,7 +319,7 @@ def robots_sitemaps(monkeypatch, text, site="https://a.dev/"):
 
 def test_robots_bom_before_a_sitemap_on_the_first_line(cfg, monkeypatch):
     cfg("")
-    text = "﻿Sitemap: https://a.dev/sm.xml\r\nUser-agent: *\r\n"
+    text = "\ufeffSitemap: https://a.dev/sm.xml\r\nUser-agent: *\r\n"
     assert robots_sitemaps(monkeypatch, text) == ["https://a.dev/sm.xml"]
 
 
@@ -849,6 +849,32 @@ def test_site_matches_by_host_not_prefix():
 )
 def test_split_site(arg, want):
     assert web.split_site(arg) == want
+
+
+def test_a_malformed_address_is_a_failed_fetch_and_no_sitemap_url(cfg):
+    cfg("")
+    assert web.fetch_full("http://[x")[0] == 0
+    assert output.FAILS == ["fetch [x: ValueError: Invalid IPv6 URL"]
+
+    skipped = []
+    xml = "<urlset><url><loc>http://[x</loc></url><url><loc>https://a.dev/</loc></url></urlset>"
+    assert web.parse_sitemap(xml, skipped=skipped) == [("https://a.dev/", "")]
+    assert skipped == ["http://[x"]
+
+
+def test_a_page_address_with_a_space_is_one_page():
+    assert web.split_site("https://a.dev/my page?q=a b") == (
+        "https://a.dev",
+        "https://a.dev/my page?q=a b",
+    )
+
+
+@pytest.mark.parametrize("arg", ["a.dev b.dev", "https://a.dev/ https://b.dev/"])
+def test_several_sites_in_one_argument_are_a_usage_error(arg):
+    with pytest.raises(output.Die) as e:
+        web.split_site(arg)
+
+    assert e.value.code == 2
 
 
 def test_more_than_200_child_sitemaps_marks_the_run_incomplete(cfg, monkeypatch):

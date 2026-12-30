@@ -9,7 +9,12 @@ def bare(url):
 
 
 def is_url(t):
-    """What counts as a URL in the URL list, the sitemaps and the pages: http:// or https://."""
+    """What counts as a URL in the URL list, the sitemaps and the pages: http:// or https://, and it parses."""
+    try:
+        urllib.parse.urlsplit(t).port  # noqa: B018  (raises ValueError on a bad host or port)
+    except ValueError:
+        return False
+
     return t[:8].lower().startswith(("http://", "https://"))
 
 

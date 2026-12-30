@@ -360,8 +360,10 @@ NOINDEX_STATES = ("BLOCKED_BY_META_TAG", "BLOCKED_BY_HTTP_HEADER")
 # A path segment that is a language code.
 LANGUAGE = re.compile(r"^[a-z]{2}(-[a-z]{2})?$")
 RECRAWL = "request indexing in Search Console"
+GOOGLE_NAMES = "Google names only"  # triage finds the referrer findings by it
 LINKS_FIX = (
-    "link to it from other pages of the site, such as the home page and the navigation"
+    "Google lists only a sample of the pages that link here: if no page of the site links here, "
+    "link to it from the home page or the navigation"
 )
 RICH_FIX = "fix this structured data, then test it with the Rich Results Test"
 ONE_URL_FIX = "make the canonical, the links and the sitemap name one URL"
@@ -760,32 +762,40 @@ def is_sitemap(ref, idx, site):
     )
 
 
+def is_home(url):
+    """True for the home page. A site links it as a rule, so Google's sample of referrers says nothing about it."""
+    u = urllib.parse.urlsplit(url)
+    return u.path in ("", "/") and not u.query
+
+
 def rule_only_sitemap_links(url, idx, page, site):
-    """The only referrer of the page is a sitemap."""
+    """Every referrer Google names is a sitemap."""
     refs = idx.get("referringUrls") or []
     if (
         page
         and state_of(idx) in LINK_STATES
         and refs
+        and not is_home(url)
         and all(is_sitemap(r, idx, site) for r in refs)
     ):
-        return "linked only from the sitemap", "links", LINKS_FIX
+        return f"{GOOGLE_NAMES} the sitemap as linking here", "links", LINKS_FIX
 
     return None
 
 
 def rule_one_referrer(url, idx, page, site):
-    """Exactly one page links to it."""
+    """Google names exactly one referrer of the page, and it is not a sitemap."""
     refs = idx.get("referringUrls") or []
     if (
         page
         and state_of(idx) in LINK_STATES
         and len(refs) == 1
+        and not is_home(url)
         and not is_sitemap(refs[0], idx, site)
     ):
         same = urltools.host(refs[0]) == urltools.host(url)
         return (
-            f"linked only from {path_query(refs[0]) if same else urltools.bare(refs[0])}",
+            f"{GOOGLE_NAMES} {path_query(refs[0]) if same else urltools.bare(refs[0])} as linking here",
             "links",
             LINKS_FIX,
         )

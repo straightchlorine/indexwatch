@@ -22,9 +22,7 @@ ACTION_HREFLANG = (
     'declare the pair in the page head (<link rel="alternate" hreflang>) or in the sitemap (<xhtml:link>), '
     "in both versions"
 )
-ACTION_LINKS = (
-    "link to it from other pages of the site, such as the home page and the navigation"
-)
+ACTION_LINKS = "Google lists only a sample of the pages that link here: if no page of the site links here, link to it from the home page or the navigation"
 ACTION_RECRAWL = (
     "request indexing in Search Console, and link to it from a page Google has indexed"
 )
@@ -162,7 +160,7 @@ def test_blog_english_page_with_an_indexed_polish_twin_and_no_hreflang():
     assert f["finding"] == "Crawled - currently not indexed"
     assert f["detail"] == (
         "PL version /02-eda/ is indexed, no hreflang between them; "
-        "linked only from the sitemap"
+        "Google names only the sitemap as linking here"
     )
 
     assert (
@@ -184,10 +182,10 @@ def test_blog_pages_with_one_referrer_say_which_and_share_the_action():
 
     assert got["03-regression-laptime"]["detail"] == (
         "PL version /03-regression-laptime/ is indexed, no hreflang between them; "
-        "linked only from /en/05-error-analysis/"
+        "Google names only /en/05-error-analysis/ as linking here"
     )
     assert got["04-classification-podium"]["detail"].endswith(
-        "linked only from /en/05-error-analysis/"
+        "Google names only /en/05-error-analysis/ as linking here"
     )
 
     assert len({f["action"] for f in got.values()}) == 1  # one group
@@ -222,7 +220,10 @@ def test_docs_portal_thin_pages_with_one_referrer():
     for n, w in (("about", 109), ("architecture", 242)):
         f = finding(f"{PORTAL}/{n}/", RAW[f"{PORTAL}/{n}/"], pages[n], site)
         assert f["finding"] == "Crawled - currently not indexed"
-        assert f["detail"] == f"{w} words of text; linked only from /getting-started/"
+        assert (
+            f["detail"]
+            == f"{w} words of text; Google names only /getting-started/ as linking here"
+        )
         assert f["action"] == f"add text that is not on other pages; {ACTION_LINKS}"
 
 
@@ -233,7 +234,7 @@ def test_a_page_crawled_before_its_last_change_with_only_the_sitemap_linking():
     f = finding(url, RAW[url], row, facts([row]))
     assert (
         f["detail"]
-        == "crawled 2026-09-15, before the page changed 2026-10-12; linked only from the sitemap"
+        == "crawled 2026-09-15, before the page changed 2026-10-12; Google names only the sitemap as linking here"
     )
     assert (
         f["action"]
@@ -247,7 +248,9 @@ def test_a_page_discovered_and_never_crawled():
     row = page(url, lastmod="2026-10-01")
     f = finding(url, RAW[url], row, facts([row], {url: f"{HOME}/sitemap.xml"}, SITEMAPS))
     assert f["finding"] == DISCOVERED
-    assert f["detail"] == "not crawled yet; linked only from the sitemap"
+    assert (
+        f["detail"] == "not crawled yet; Google names only the sitemap as linking here"
+    )
     assert f["action"] == ACTION_LINKS
 
 
@@ -284,7 +287,7 @@ def test_a_tracked_wiki_page_whose_canonical_only_javascript_sets():
     assert f["detail"] == (
         "your canonical wiki.example.dev/t/Rojda_Sekers%C3%B6z is set only by JavaScript; the server HTML has none; "
         "Google chose /t/Rojda_Sekers%C3%B6z?size=8000 over your canonical /t/Rojda_Sekers%C3%B6z; "
-        "linked only from /t/Evil_(Swedish_TV_series)?size=8000"
+        "Google names only /t/Evil_(Swedish_TV_series)?size=8000 as linking here"
     )
     assert f["action"] == (
         "put the canonical link in the server HTML; "
@@ -618,7 +621,7 @@ def test_the_fix_of_a_state_with_no_choice_survives_the_rules(state, more):
     ]
     assert f["action"] == diagnosis.GOOGLE_STATES[state][3]
 
-    for said in ("before the page changed", "words of text", "linked only from"):
+    for said in ("before the page changed", "words of text", "Google names only"):
         assert said not in f.get("detail", ""), (
             said
         )  # no rule of the other states speaks
@@ -1093,7 +1096,7 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
     sitemap = {**idx_of(url), "referringUrls": [f"{PORTAL}/sitemap.xml"]}
 
     assert diagnosis.rule_only_sitemap_links(url, sitemap, row, site) == (
-        "linked only from the sitemap",
+        "Google names only the sitemap as linking here",
         "links",
         ACTION_LINKS,
     )
@@ -1126,14 +1129,19 @@ def test_r12_r13_and_r14_the_links_that_google_knows():
     one = idx_of(url)
     assert (
         diagnosis.rule_one_referrer(url, one, row, site)[0]
-        == "linked only from /getting-started/"
+        == "Google names only /getting-started/ as linking here"
     )
 
     elsewhere = {**one, "referringUrls": ["https://github.com/acme/wiki/pull/37"]}
     assert diagnosis.rule_one_referrer(url, elsewhere, row, site)[0] == (
-        "linked only from github.com/acme/wiki/pull/37"
+        "Google names only github.com/acme/wiki/pull/37 as linking here"
     )
     assert diagnosis.rule_one_referrer(url, one, None, site) is None
+
+    home = f"{PORTAL}/"
+    assert diagnosis.rule_one_referrer(home, one, row, site) is None
+    assert diagnosis.rule_only_sitemap_links(home, sitemap, row, site) is None
+    assert diagnosis.rule_one_referrer(f"{home}?p=12", one, row, site) is not None
 
     none = {**one, "referringUrls": []}
     assert (
@@ -1455,7 +1463,7 @@ def test_google_url_findings_uses_the_answer_or_what_the_row_keeps():
         got[0]["link"] and got[1]["link"] is None
     )  # a stored answer has the link of its row only
     assert (
-        "linked only from /getting-started/" in got[0]["detail"]
+        "Google names only /getting-started/ as linking here" in got[0]["detail"]
         and got[1]["detail"]
         == (diagnosis.GOOGLE_STATES["Crawled - currently not indexed"][2])
     )

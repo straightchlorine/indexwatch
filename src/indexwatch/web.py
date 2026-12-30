@@ -133,8 +133,12 @@ def fetch_full(url, limit=PAGE_MAX, whole=False):
     """Return (status, final_url, headers, text), where status 0 is a failure and headers have lower-case names.
     A body over `limit` bytes is cut, or is a failure when `whole` is set.
     A gzip body, found by its first bytes, is decompressed up to SITEMAP_MAX."""
-    host = urllib.parse.urlsplit(url).netloc
-    if urllib.parse.urlsplit(url).scheme.lower() not in ("http", "https"):
+    try:
+        scheme, host = urllib.parse.urlsplit(url)[:2]
+    except ValueError as e:
+        return fetch_failed(url, output.msg(e))
+
+    if scheme.lower() not in ("http", "https"):
         return fetch_failed(url, "only http and https URLs are fetched")
 
     if skip_dead(host):
@@ -414,9 +418,16 @@ def split_site(arg):
     except ValueError:
         sp = None
 
-    if sp is None or sp.scheme.lower() not in ("http", "https") or not sp.hostname:
+    if (
+        sp is None
+        or sp.scheme.lower() not in ("http", "https")
+        or not sp.hostname
+        # several sites in one quoted argument
+        or re.search(r"\s", sp.netloc)
+        or re.search(r"\shttps?://", t)
+    ):
         output.die(
-            f"not a site address: {arg} (examples: example.com, https://example.com, http://localhost:8000)"
+            f"not a site address: {arg} (one site per argument; examples: example.com, https://example.com, http://localhost:8000)"
         )
 
     return urltools.origin(t), (None if sp.path in ("", "/") and not sp.query else t)

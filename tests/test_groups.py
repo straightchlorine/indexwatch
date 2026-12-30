@@ -9,9 +9,7 @@ from indexwatch import output, snapshots, store
 
 pytestmark = pytest.mark.usefixtures("engines_connected")
 CRAWLED = "Crawled - currently not indexed"
-LINKS = (
-    "link to it from other pages of the site, such as the home page and the navigation"
-)
+LINKS = "Google lists only a sample of the pages that link here: if no page of the site links here, link to it from the home page or the navigation"
 
 
 def nf(
@@ -346,7 +344,7 @@ def test_issues_prints_a_group_with_three_examples_the_fix_and_the_link(
 
 LONG = (
     "PL version /03-regression-laptime/ is indexed; pair declared in the sitemap; "
-    "linked only from /en/05-error-analysis/"
+    "Google names only /en/05-error-analysis/ as linking here"
 )
 
 
@@ -379,7 +377,7 @@ def test_a_wrapped_detail_continues_under_its_item_not_at_its_indent(
     assert len(rest) >= 2  # it did wrap
     assert all(x.startswith("    ") and not x.startswith("     ") for x in rest)
     assert " ".join(x.strip() for x in [lines[i], *rest]).endswith(
-        "linked only from /en/05-error-analysis/"
+        "Google names only /en/05-error-analysis/ as linking here"
     )
 
 
